@@ -274,9 +274,19 @@ export const App: React.FC = () => {
     onCancel: () => void;
   } | null>(null);
 
-  // 起動時の自動保存リカバリ状態 (期限切れ自動整理付き)
+  const [commonSettings, setCommonSettings] = useState<CommonSettingsModel>(() => {
+    try {
+      const saved = localStorage.getItem('sakura_common_settings');
+      if (saved) {
+        return sanitizeCommonSettings(JSON.parse(saved));
+      }
+    } catch {}
+    return DEFAULT_COMMON_SETTINGS;
+  });
+
+  // 起動時の自動保存リカバリ状態 (設定のバックアップ世代数と自動保存TTLを反映して整理)
   const [recoveryItems] = useState<AutoSaveItem[]>(() => {
-    PlatformService.pruneBackups();
+    PlatformService.pruneBackups(Date.now(), commonSettings.backup.maxGenerations);
     return PlatformService.listAutoSaves().map((item) => ({
       key: item.key,
       title: item.title,
@@ -432,15 +442,6 @@ export const App: React.FC = () => {
     }, 50);
   }, []);
 
-  const [commonSettings, setCommonSettings] = useState<CommonSettingsModel>(() => {
-    try {
-      const saved = localStorage.getItem('sakura_common_settings');
-      if (saved) {
-        return sanitizeCommonSettings(JSON.parse(saved));
-      }
-    } catch {}
-    return DEFAULT_COMMON_SETTINGS;
-  });
   const [pageSetup, setPageSetup] = useState<PageSetupSettings>(DEFAULT_PAGE_SETUP_SETTINGS);
 
   // インクリメンタルサーチ状態
@@ -1156,19 +1157,32 @@ export const App: React.FC = () => {
 
     const skippedNote =
       folderSummary && folderSummary.skippedFileCount > 0
-        ? ` (バイナリ/サイズ上限超過により ${folderSummary.skippedFileCount} ファイルをスキップ)`
+        ? ` (バイナリ/サイズ上限/文字コード変換不能等により ${folderSummary.skippedFileCount} ファイルをスキップ)`
+        : '';
+    const backupNote =
+      params.isReplaceMode && params.targetScope === 'folder' && folderSummary && folderSummary.backedUpFileCount > 0
+        ? ` [置換前バックアップ ${folderSummary.backedUpFileCount} 件をブラウザ内ストレージへ退避]`
         : '';
     const footerSummary = params.isReplaceMode
       ? `置換終了: ${totalReplacedCount} 箇所置換しました${
           params.targetScope === 'folder' && folderSummary
             ? ` (${folderSummary.modifiedFileCount} ファイル更新)`
             : ''
-        }${skippedNote}`
+        }${backupNote}${skippedNote}`
       : `検索終了: ${resultItems.length} 個見つかりました${skippedNote}`;
+
+    const encodingSkipLines =
+      folderSummary && folderSummary.encodingSkippedFiles.length > 0
+        ? [
+            `※以下のファイルは元の文字コードで表現できない文字が含まれるため文字化け防止でスキップしました:`,
+            ...folderSummary.encodingSkippedFiles.map((f) => `  - ${f}`),
+          ]
+        : [];
 
     const footerLines = [
       `================================================================`,
       footerSummary,
+      ...encodingSkipLines,
     ];
 
     const grepText = [...headerLines, ...bodyLines, ...footerLines].join('\r\n');
@@ -1298,19 +1312,25 @@ export const App: React.FC = () => {
     };
   }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab]);
 
+  // 自動保存タイマー用タブ参照（入力ごとのタイマーリセットを防止）
+  const tabsRef = useRef<TabDoc[]>(tabs);
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
+
   // 自動保存タイマー (共通設定連動・TTL/上限付き)
   useEffect(() => {
     if (!commonSettings.file.autoSave || commonSettings.file.autoSaveIntervalMinutes <= 0) return;
     const interval = commonSettings.file.autoSaveIntervalMinutes * 60 * 1000;
     const timer = setInterval(() => {
-      tabs.forEach((tab) => {
+      tabsRef.current.forEach((tab) => {
         if (tab.isModified) {
           PlatformService.saveAutoSave(tab.title, tab.buffer.getText());
         }
       });
     }, interval);
     return () => clearInterval(timer);
-  }, [commonSettings.file.autoSave, commonSettings.file.autoSaveIntervalMinutes, tabs]);
+  }, [commonSettings.file.autoSave, commonSettings.file.autoSaveIntervalMinutes]);
 
   const handleRecoverAutoSave = (items: AutoSaveItem[]) => {
     const recoveredTabs: TabDoc[] = items.map((item, idx) => {
@@ -4270,6 +4290,7 @@ export const App: React.FC = () => {
         isOpen={isGrepOpen}
         isReplaceMode={isGrepReplaceMode}
         currentFileName={currentDoc.title}
+        maxBackupGenerations={commonSettings.backup.maxGenerations}
         onClose={() => { setIsGrepOpen(false); restoreEditorFocus(); }}
         onExecuteGrep={handleExecuteGrep}
       />
@@ -4392,6 +4413,7 @@ export const App: React.FC = () => {
 
         <HtmlPreviewDialog
           isOpen={isBrowsePreviewOpen}
+          docKey={`${currentDoc.id}:${currentDoc.title}`}
           title={currentDoc.title}
           content={currentDoc.buffer.getText()}
           onClose={() => { setIsBrowsePreviewOpen(false); restoreEditorFocus(); }}

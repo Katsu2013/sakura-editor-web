@@ -504,7 +504,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   };
 
   const handleOpenBackupList = () => {
-    const list = PlatformService.listBackups();
+    const list = PlatformService.listBackups(Date.now(), data.backup.maxGenerations);
     setBackupList(list);
     if (list.length > 0) {
       setSelectedBackupKey(list[0].key);
@@ -519,7 +519,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const handleDeleteBackup = (key: string) => {
     if (window.confirm('このバックアップを削除しますか？')) {
       PlatformService.deleteBackup(key);
-      const list = PlatformService.listBackups();
+      const list = PlatformService.listBackups(Date.now(), data.backup.maxGenerations);
       setBackupList(list);
       if (list.length > 0) {
         setSelectedBackupKey(list[0].key);
@@ -2240,7 +2240,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         </button>
                       </div>
                       <div style={{ fontSize: '10px', color: '#666' }}>
-                        ※自動保存データはブラウザ内ストレージ（平文）に最大10件・7日間・合計2MBまで保持され、起動時に復元できます。機密情報の編集時はオフを推奨します。
+                        ※自動保存データはブラウザ内ストレージ（平文）に最大10件・7日間・1件25万文字/合計100万文字（約2MB）まで保持され、起動時に復元できます。機密情報の編集時はオフを推奨します。
                       </div>
                       <label style={{ display: 'flex', alignItems: 'center' }}>
                         <input
@@ -2420,7 +2420,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </div>
 
                       <div style={{ fontSize: '10px', color: '#666' }}>
-                        ※ブラウザ版: バックアップはブラウザ内ストレージ（平文）に世代数上限・最大20件・30日間・合計2MBまで保持されます。「バックアップ一覧・復元」から確認・ダウンロード・削除が可能です。
+                        ※ブラウザ版: バックアップはブラウザ内ストレージ（平文）に世代数上限・最大20件・30日間・1件25万文字/合計100万文字（約2MB）まで保持されます。「バックアップ一覧・復元」から確認・ダウンロード・削除が可能です。
                       </div>
 
                       <label style={{ display: 'flex', alignItems: 'center' }}>

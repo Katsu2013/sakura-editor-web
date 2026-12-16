@@ -34,16 +34,16 @@ export interface StoredAutoSaveItem {
   savedAt: number;
 }
 
-/** 自動保存・バックアップの容量上限と保持期限（localStorage 圧迫・無期限残留を防止） */
+/** 自動保存・バックアップの容量上限と保持期限（localStorage 約5MB 枠内に収まるよう管理） */
 export const AUTOSAVE_PREFIX = 'sakura_autosave_';
 export const BACKUP_PREFIX = 'sakura_backup_';
 export const AUTOSAVE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7日
 export const BACKUP_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30日
-export const MAX_STORAGE_ENTRY_CHARS = 512_000; // 1件あたり最大約512K文字
+export const MAX_STORAGE_ENTRY_CHARS = 250_000; // 1件あたり最大25万文字 (UTF-16 約500KB)
 export const MAX_AUTOSAVE_ENTRIES = 10;
-export const MAX_TOTAL_AUTOSAVE_CHARS = 2_000_000;
+export const MAX_TOTAL_AUTOSAVE_CHARS = 1_000_000; // 合計100万文字 (UTF-16 約2MB)
 export const MAX_TOTAL_BACKUPS = 20;
-export const MAX_TOTAL_BACKUP_CHARS = 2_000_000;
+export const MAX_TOTAL_BACKUP_CHARS = 1_000_000; // 合計100万文字 (UTF-16 約2MB)
 
 interface AutoSaveEnvelope {
   v: 1;
@@ -56,6 +56,17 @@ function getBackupBaseName(key: string): string {
   const body = key.slice(BACKUP_PREFIX.length);
   const lastUnderscore = body.lastIndexOf('_');
   return lastUnderscore > 0 ? body.slice(0, lastUnderscore) : body;
+}
+
+/**
+ * 同一元ファイルに属するバックアップ群を厳密にグルーピングするための正規化名
+ * (datetime の _YYYYMMDD_HHMMSS や serial の _001 サフィックスのみ除去し、別ファイルとの前方一致衝突を防ぐ)
+ */
+function getBackupGroupName(key: string): string {
+  const baseName = getBackupBaseName(key);
+  return baseName
+    .replace(/_\d{8}_\d{6}(\.[^.]*)?$/, '$1')
+    .replace(/_\d{3}(\.[^.]*)?$/, '$1');
 }
 
 function getBackupTimestamp(key: string): number {
@@ -248,13 +259,20 @@ export class PlatformService {
         String(d.getMinutes()).padStart(2, '0') +
         String(d.getSeconds()).padStart(2, '0');
       finalExt = `_${yyyymmdd}${finalExt}`;
+    } else if (backupType === 'serial') {
+      const groupTarget = `${filename}${finalExt}`;
+      const existingCount = this.listBackupsRaw().filter(
+        (b) => getBackupGroupName(b.key) === groupTarget
+      ).length;
+      const serial = String((existingCount % 999) + 1).padStart(3, '0');
+      finalExt = `_${serial}${finalExt}`;
     }
     const storageKey = `${BACKUP_PREFIX}${filename}${finalExt}_${now}`;
 
     try {
       this.pruneBackups(now, clampedMaxGen);
       localStorage.setItem(storageKey, content);
-      this.pruneBackups(now, clampedMaxGen, filename);
+      this.pruneBackups(now, clampedMaxGen);
       return storageKey;
     } catch (e) {
       console.warn('Backup storage error (localStorage full?):', e);
@@ -263,12 +281,12 @@ export class PlatformService {
   }
 
   /**
-   * 期限切れ・世代超過・容量超過のバックアップを古いものから自動削除する
+   * 期限切れ・世代超過・容量超過のバックアップを古いものから自動削除する。
+   * maxGenerationsPerFile を省略した場合は TTL・全体上限のみ適用し、ユーザー設定の世代数を勝手に5世代へ切り詰めない。
    */
   public static pruneBackups(
     now: number = Date.now(),
-    maxGenerationsPerFile: number = 5,
-    targetFilename?: string
+    maxGenerationsPerFile?: number
   ): number {
     let removed = 0;
     try {
@@ -285,21 +303,25 @@ export class PlatformService {
         }
       }
 
-      // 2. ファイルごとの世代上限を適用（新しい順）
-      const perFileCounts = new Map<string, number>();
-      const afterGenCap: BackupItem[] = [];
-      for (const item of kept) {
-        const groupKey = targetFilename && item.filename.startsWith(targetFilename)
-          ? targetFilename
-          : getBackupBaseName(item.key).replace(/_\d{8}_\d{6}(\.[^.]*)?$/, '$1');
-        const count = perFileCounts.get(groupKey) || 0;
-        if (count >= maxGenerationsPerFile) {
-          localStorage.removeItem(item.key);
-          removed++;
-        } else {
-          perFileCounts.set(groupKey, count + 1);
-          afterGenCap.push(item);
+      // 2. ファイルごとの世代上限を適用（指定時のみ、新しい順）
+      let afterGenCap: BackupItem[];
+      if (maxGenerationsPerFile !== undefined) {
+        const clampedMaxGen = Math.max(1, Math.min(50, Math.floor(maxGenerationsPerFile)));
+        const perFileCounts = new Map<string, number>();
+        afterGenCap = [];
+        for (const item of kept) {
+          const groupKey = getBackupGroupName(item.key);
+          const count = perFileCounts.get(groupKey) || 0;
+          if (count >= clampedMaxGen) {
+            localStorage.removeItem(item.key);
+            removed++;
+          } else {
+            perFileCounts.set(groupKey, count + 1);
+            afterGenCap.push(item);
+          }
         }
+      } else {
+        afterGenCap = kept;
       }
 
       // 3. 全体件数・全体容量上限を適用（新しい順に残し、古いものを削除）
@@ -342,10 +364,10 @@ export class PlatformService {
   }
 
   /**
-   * 保存済みバックアップ一覧の取得（期限切れを自動整理して返す）
+   * 保存済みバックアップ一覧の取得（設定世代数・期限切れを反映して整理後に返す）
    */
-  public static listBackups(now: number = Date.now()): BackupItem[] {
-    this.pruneBackups(now, MAX_TOTAL_BACKUPS);
+  public static listBackups(now: number = Date.now(), maxGenerationsPerFile?: number): BackupItem[] {
+    this.pruneBackups(now, maxGenerationsPerFile);
     return this.listBackupsRaw();
   }
 
@@ -423,6 +445,7 @@ export class PlatformService {
 
         let text = raw;
         let savedAt = now;
+        let isLegacyPlain = true;
         try {
           const parsed = JSON.parse(raw);
           if (
@@ -434,14 +457,22 @@ export class PlatformService {
           ) {
             text = parsed.text;
             savedAt = parsed.savedAt;
+            isLegacyPlain = false;
           }
         } catch {
-          // 旧形式（プレーン文字列）のまま扱う
+          // 旧形式（プレーン文字列）
         }
 
         if (!text || now - savedAt > AUTOSAVE_TTL_MS) {
           expiredKeys.push(key);
         } else {
+          // 旧形式の平文自動保存は初回読み取り時にタイムスタンプ付き新形式へ移行し、7日TTLが確実に効くようにする
+          if (isLegacyPlain) {
+            try {
+              const migrated: AutoSaveEnvelope = { v: 1, savedAt, text };
+              localStorage.setItem(key, JSON.stringify(migrated));
+            } catch {}
+          }
           items.push({ key, title, text, savedAt });
         }
       }

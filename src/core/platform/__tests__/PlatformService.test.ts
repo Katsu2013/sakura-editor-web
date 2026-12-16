@@ -71,35 +71,52 @@ describe('PlatformService storage retention & limits', () => {
     expect(list[0].title).toBe(`file_${MAX_AUTOSAVE_ENTRIES + 3}.txt`);
   });
 
-  it('remains backward-compatible with legacy plain-string autosave entries', () => {
+  it('migrates legacy plain-string autosave entries so 7-day TTL expires them', () => {
+    const baseTime = 1_700_000_000_000;
     localStorage.setItem(`${AUTOSAVE_PREFIX}legacy.txt`, 'plain legacy text');
-    const items = PlatformService.listAutoSaves();
+
+    // 初回読み取りでタイムスタンプ付き新形式へ移行される
+    const items = PlatformService.listAutoSaves(baseTime);
     expect(items).toHaveLength(1);
     expect(items[0].title).toBe('legacy.txt');
     expect(items[0].text).toBe('plain legacy text');
+
+    // 7日経過後は自動削除される
+    const afterExpiry = PlatformService.listAutoSaves(baseTime + AUTOSAVE_TTL_MS + 1000);
+    expect(afterExpiry).toHaveLength(0);
   });
 
-  it('enforces backup generation limits and TTL expiration', async () => {
+  it('enforces configured backup generations consistently without cross-file collision and respects TTL', async () => {
     const baseTime = 1_700_000_000_000;
 
-    for (let i = 0; i < 6; i++) {
+    // 8世代設定で8件保存
+    for (let i = 0; i < 8; i++) {
       await PlatformService.saveBackup(
         'memo.txt',
         `gen ${i}`,
         'fixed_ext',
         '.bak',
         '',
-        3,
+        8,
         baseTime + i * 1000
       );
     }
 
-    const backups = PlatformService.listBackups(baseTime + 10_000);
-    expect(backups).toHaveLength(3);
-    expect(PlatformService.getBackupContent(backups[0].key)).toBe('gen 5');
+    // 起動時や一覧取得時にユーザー設定 (8世代) が5世代へ勝手に切り詰められないこと
+    PlatformService.pruneBackups(baseTime + 10_000, 8);
+    expect(PlatformService.listBackups(baseTime + 10_000, 8)).toHaveLength(8);
+    // 引数省略時も勝手に5世代へ切り詰めない
+    PlatformService.pruneBackups(baseTime + 10_000);
+    expect(PlatformService.listBackups(baseTime + 10_000)).toHaveLength(8);
+
+    // 前方一致する別ファイル (a.txt と a.txt2) が同一グループ扱いされないこと
+    PlatformService.clearAllBackups();
+    await PlatformService.saveBackup('a.txt', 'a1', 'fixed_ext', '.bak', '', 1, baseTime + 1000);
+    await PlatformService.saveBackup('a.txt2', 'a2', 'fixed_ext', '.bak', '', 1, baseTime + 2000);
+    expect(PlatformService.listBackups(baseTime + 3000, 1)).toHaveLength(2);
 
     // 30日超経過で期限切れ自動削除
-    const afterExpiry = PlatformService.listBackups(baseTime + BACKUP_TTL_MS + 100_000);
+    const afterExpiry = PlatformService.listBackups(baseTime + BACKUP_TTL_MS + 100_000, 8);
     expect(afterExpiry).toHaveLength(0);
   });
 });

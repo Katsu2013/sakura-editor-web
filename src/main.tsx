@@ -9,10 +9,10 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 )
 
-// PWA Service Worker の登録
+// PWA Service Worker の登録 (サブディレクトリ配備 base: './' 対応の相対パス)
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
       console.warn('ServiceWorker registration failed: ', err);
     });
   });

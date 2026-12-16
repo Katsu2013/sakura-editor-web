@@ -7,6 +7,7 @@ import {
 } from '../../../core/search/GrepEngine';
 import { CharEncoding } from '../../../core/encoding/CharEncoding';
 import { MAX_GREP_FILE_SIZE_BYTES } from '../../../core/platform/FileLimits';
+import { PlatformService } from '../../../core/platform/PlatformService';
 
 export interface GrepExecuteParams {
   query: string;
@@ -34,12 +35,15 @@ export interface GrepFolderSummary {
   replacedCount: number;
   modifiedFileCount: number;
   skippedFileCount: number;
+  encodingSkippedFiles: string[];
+  backedUpFileCount: number;
 }
 
 interface GrepDialogProps {
   isOpen: boolean;
   isReplaceMode?: boolean;
   currentFileName: string;
+  maxBackupGenerations?: number;
   onClose: () => void;
   onExecuteGrep: (
     params: GrepExecuteParams,
@@ -52,6 +56,7 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
   isOpen,
   isReplaceMode = false,
   currentFileName,
+  maxBackupGenerations = 5,
   onClose,
   onExecuteGrep,
 }) => {
@@ -112,7 +117,9 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
           if (isReplaceMode) {
             const ok = window.confirm(
               `フォルダ「${dirHandle.name}」内の対象ファイル（${filePattern || '*.*'}）を直接書き換えて置換します。\n` +
-                `この操作は元に戻せません。実行しますか？`
+                `・置換前の内容はブラウザ内バックアップへ自動退避を試みます（25万文字以内）。\n` +
+                `・元の文字コードで表現できない文字が含まれるファイルは文字化け防止のためスキップされます。\n\n` +
+                `実行しますか？`
             );
             if (!ok) return;
           }
@@ -123,6 +130,8 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
             replacedCount: 0,
             modifiedFileCount: 0,
             skippedFileCount: 0,
+            encodingSkippedFiles: [],
+            backedUpFileCount: 0,
           };
 
           await scanDirectory(dirHandle, dirHandle.name, searchOptions, summary);
@@ -209,6 +218,26 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
           if (isReplaceMode) {
             const repRes = replaceTextForGrep(decoded.text, options, replaceText);
             if (repRes.replacedCount > 0 && repRes.newText !== decoded.text) {
+              // Shift_JIS / EUC-JP / ISO-2022-JP 等で変換不能文字による文字化けが発生する場合は上書きを中止
+              if (!CharEncoding.canEncodeLosslessly(repRes.newText, decoded.encoding)) {
+                summary.encodingSkippedFiles.push(`${currentPath}\\${entry.name} (${decoded.encoding})`);
+                summary.skippedFileCount++;
+                continue;
+              }
+
+              // 上書き前にブラウザ内バックアップへ退避（サイズ上限内）
+              const backupKey = await PlatformService.saveBackup(
+                entry.name,
+                decoded.text,
+                'datetime',
+                '.bak',
+                '',
+                maxBackupGenerations
+              );
+              if (backupKey) {
+                summary.backedUpFileCount++;
+              }
+
               const encoded = CharEncoding.encode(repRes.newText, decoded.encoding);
               const writable = await entry.createWritable();
               await writable.write(encoded);

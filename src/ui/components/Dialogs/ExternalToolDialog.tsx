@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { evaluateSafeCommand } from '../../../core/tools/SafeCommandEvaluator';
 
 interface ExternalToolDialogProps {
   isOpen: boolean;
@@ -21,21 +22,11 @@ export const ExternalToolDialog: React.FC<ExternalToolDialogProps> = ({
     if (!command.trim()) return;
 
     try {
-      // 安全なコンソール/JS式実行またはシェルコマンドシミュレーション
-      let result = '';
-      if (command.startsWith('echo ')) {
-        result = command.slice(5);
-      } else if (command === 'date' || command === 'time') {
-        result = new Date().toLocaleString('ja-JP');
-      } else {
-        // 式の計算評価 (例: 123 * 456, JSON.stringify, etc.)
-        const evalResult = new Function(`return (${command})`)();
-        result = typeof evalResult === 'object' ? JSON.stringify(evalResult, null, 2) : String(evalResult);
-      }
+      const result = evaluateSafeCommand(command);
       setOutputConsole(`> ${command}\n${result}\n`);
       onExecute(result);
     } catch (err: any) {
-      setOutputConsole(`> ${command}\n[エラー]: ${err.message}\n`);
+      setOutputConsole(`> ${command}\n[エラー]: ${err?.message || String(err)}\n`);
     }
   };
 
@@ -44,10 +35,10 @@ export const ExternalToolDialog: React.FC<ExternalToolDialogProps> = ({
       <div
         className="sakura-dialog-window"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: '480px', display: 'flex', flexDirection: 'column' }}
+        style={{ width: '500px', display: 'flex', flexDirection: 'column' }}
       >
         <div className="sakura-dialog-titlebar">
-          <span>外部コマンド実行</span>
+          <span>外部コマンド実行（内蔵ユーティリティ / 計算式）</span>
           <span style={{ cursor: 'pointer', padding: '0 4px' }} onClick={onClose}>✕</span>
         </div>
 
@@ -60,10 +51,13 @@ export const ExternalToolDialog: React.FC<ExternalToolDialogProps> = ({
               type="text"
               value={command}
               onChange={(e) => setCommand(e.target.value)}
-              placeholder="例: echo Hello, 256 * 1024, new Date().toISOString()"
-              style={{ width: '100%', padding: '4px', border: '1px solid #7f9db9', fontSize: '12px' }}
+              placeholder="例: echo Hello / date / iso / uuid / 256 * 1024 / hex(255) / json {&quot;a&quot;:1}"
+              style={{ width: '100%', padding: '4px', border: '1px solid #7f9db9', fontSize: '12px', boxSizing: 'border-box' }}
               autoFocus
             />
+            <div style={{ fontSize: '10.5px', color: '#555555', marginTop: '4px', lineHeight: '1.4' }}>
+              対応: <code>echo</code>, <code>date</code>, <code>iso</code>, <code>timestamp</code>, <code>uuid</code>, <code>json</code>, <code>base64</code>/<code>unbase64</code>, <code>urlencode</code>/<code>urldecode</code>, 四則演算・<code>Math.*</code>/<code>hex()</code>/<code>bin()</code>（任意JSコード実行は無効）
+            </div>
           </div>
 
           <div style={{ marginBottom: '10px' }}>
@@ -82,6 +76,7 @@ export const ExternalToolDialog: React.FC<ExternalToolDialogProps> = ({
                 fontFamily: 'Consolas, monospace',
                 fontSize: '11px',
                 resize: 'none',
+                boxSizing: 'border-box',
               }}
             />
           </div>

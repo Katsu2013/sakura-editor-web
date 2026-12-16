@@ -252,6 +252,28 @@ export class CharEncoding {
   }
 
   /**
+   * 指定エンコーディングでテキストを文字化け・欠損なく往復エンコードできるかを検証する
+   * (Shift_JIS / EUC-JP / ISO-2022-JP で変換不能文字による破壊を防ぐ)
+   */
+  public static canEncodeLosslessly(text: string, targetEncoding: CharacterEncoding): boolean {
+    if (
+      targetEncoding === 'UTF-8' ||
+      targetEncoding === 'UTF-8-BOM' ||
+      targetEncoding === 'UTF-16LE' ||
+      targetEncoding === 'UTF-16BE'
+    ) {
+      return true;
+    }
+    try {
+      const encoded = this.encode(text, targetEncoding);
+      const decoded = this.decodeWithEncoding(encoded, targetEncoding);
+      return decoded.text === text;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * 文字コードのラベル（サクラエディタのステータスバー・ダイアログ表示用）
    */
   public static getEncodingLabel(enc: CharacterEncoding): string {

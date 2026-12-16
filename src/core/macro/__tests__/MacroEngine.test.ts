@@ -136,7 +136,7 @@ describe('MacroEngine', () => {
     expect(parseSafeCommandMacro('(function(){}).constructor("return localStorage")()')).toBeNull();
   });
 
-  it('validates sandbox ops strictly and rejects disallowed or excessive ops', () => {
+  it('validates sandbox ops strictly and rejects disallowed, oversized, or excessive ops', () => {
     expect(() => validateMacroOps([{ type: 'EvalCode' }])).toThrow();
     expect(() => validateMacroOps([{ type: 'InsText', text: 123 }])).toThrow();
     expect(() =>
@@ -145,6 +145,46 @@ describe('MacroEngine', () => {
         3
       )
     ).toThrow();
+    // 1回あたり挿入文字数上限
+    expect(() =>
+      validateMacroOps([{ type: 'InsText', text: 'a'.repeat(50) }], 100, 20, 1000)
+    ).toThrow();
+    // 総挿入文字数上限
+    expect(() =>
+      validateMacroOps(
+        [
+          { type: 'InsText', text: 'a'.repeat(15) },
+          { type: 'InsText', text: 'b'.repeat(15) },
+        ],
+        100,
+        20,
+        25
+      )
+    ).toThrow();
+  });
+
+  it('batches UI callbacks during replayMacroOps to avoid per-op re-render storms', () => {
+    const buffer = new TextBuffer('');
+    const setCursor = vi.fn();
+    const setSelection = vi.fn();
+    const triggerChange = vi.fn();
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor,
+      setSelection,
+      triggerChange,
+    };
+
+    const ops = Array.from({ length: 50 }, () => ({ type: 'InsText' as const, text: 'a' }));
+    replayMacroOps(ops, context);
+
+    expect(buffer.getLine(0)).toBe('a'.repeat(50));
+    expect(triggerChange).toHaveBeenCalledTimes(1);
+    expect(setCursor).toHaveBeenCalledTimes(1);
+    expect(setCursor).toHaveBeenCalledWith({ line: 0, column: 50 });
   });
 
   it('builds sandbox iframe HTML with strict CSP and without allow-same-origin', () => {

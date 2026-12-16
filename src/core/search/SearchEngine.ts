@@ -63,8 +63,54 @@ export class SearchEngine {
       hasAlternation: boolean;
       branchStart: number;
       branches: string[];
+      lastUnboundedAtom: string | null;
     }
     const groupStack: GroupFrame[] = [];
+    let topLevelLastUnboundedAtom: string | null = null;
+
+    const getLastUnboundedAtom = (): string | null =>
+      groupStack.length > 0 ? groupStack[groupStack.length - 1].lastUnboundedAtom : topLevelLastUnboundedAtom;
+
+    const setLastUnboundedAtom = (atom: string | null) => {
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1].lastUnboundedAtom = atom;
+      } else {
+        topLevelLastUnboundedAtom = atom;
+      }
+    };
+
+    const atomsCanOverlap = (a: string, b: string, isTrailingDotWildcard = false): boolean => {
+      if (a === b) return true;
+      if (a === '.' || b === '.') {
+        // 末尾の .* / .+ (例: \bTODO:\s+.*) は後続がなくバックトラックしないため許容する（.*.* は a === b で拒否済み）
+        if (b === '.' && isTrailingDotWildcard) return false;
+        return true;
+      }
+      // よく使われる重なり得る文字クラス shorthand
+      if ((a === '\\w' && b === '\\d') || (a === '\\d' && b === '\\w')) return true;
+      if (a.startsWith('[') && b.startsWith('[')) return true;
+      if ((a === '\\w' || a === '\\d' || a === '\\s') && (b.startsWith('[') || b.length === 1)) {
+        if (b.startsWith('[')) {
+          if (a === '\\d') return /[0-9]|\\d|\\w/.test(b);
+          if (a === '\\s') return /\s|\\s/.test(b);
+          return true;
+        }
+        if (a === '\\w') return /\w/.test(b);
+        if (a === '\\d') return /\d/.test(b);
+        if (a === '\\s') return /\s/.test(b);
+      }
+      if ((b === '\\w' || b === '\\d' || b === '\\s') && (a.startsWith('[') || a.length === 1)) {
+        if (a.startsWith('[')) {
+          if (b === '\\d') return /[0-9]|\\d|\\w/.test(a);
+          if (b === '\\s') return /\s|\\s/.test(a);
+          return true;
+        }
+        if (b === '\\w') return /\w/.test(a);
+        if (b === '\\d') return /\d/.test(a);
+        if (b === '\\s') return /\s/.test(a);
+      }
+      return false;
+    };
 
     const readQuantifierAt = (index: number): { endIndex: number; unbounded: boolean; repeats: boolean; tooLarge: boolean } | null => {
       const ch = pattern[index];
@@ -96,7 +142,44 @@ export class SearchEngine {
         continue;
       }
       if (ch === '\\') {
-        escaped = true;
+        const next = pattern[i + 1];
+        if (next !== undefined) {
+          const atom = `\\${next}`;
+          const isBackref = /[1-9]/.test(next);
+          const q = readQuantifierAt(i + 2);
+          if (q) {
+            if (q.tooLarge) {
+              return { safe: false, reason: `正規表現の繰り返し回数が大きすぎます（上限 ${MAX_REGEX_QUANTIFIER}）。` };
+            }
+            if (isBackref && q.repeats) {
+              return {
+                safe: false,
+                reason: '後方参照に対する繰り返し（ReDoSリスク）が検出されたため実行を中止しました。',
+              };
+            }
+            if (q.unbounded) {
+              const prevAtom = getLastUnboundedAtom();
+              if (prevAtom && atomsCanOverlap(prevAtom, atom)) {
+                return {
+                  safe: false,
+                  reason: '重複しうる隣接量指定子（ReDoSリスク）が検出されたため実行を中止しました。',
+                };
+              }
+              setLastUnboundedAtom(atom);
+              if (groupStack.length > 0) {
+                groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+              }
+            } else {
+              setLastUnboundedAtom(null);
+            }
+            i = q.endIndex - 1;
+          } else {
+            setLastUnboundedAtom(null);
+            i++;
+          }
+        } else {
+          escaped = true;
+        }
         continue;
       }
       if (inCharClass) {
@@ -104,15 +187,59 @@ export class SearchEngine {
         continue;
       }
       if (ch === '[') {
-        inCharClass = true;
+        // 文字クラス全体を読み取って隣接量指定子判定に使う
+        let end = i + 1;
+        let clsEsc = false;
+        while (end < pattern.length) {
+          if (clsEsc) {
+            clsEsc = false;
+          } else if (pattern[end] === '\\') {
+            clsEsc = true;
+          } else if (pattern[end] === ']') {
+            break;
+          }
+          end++;
+        }
+        if (end < pattern.length && pattern[end] === ']') {
+          const atom = pattern.slice(i, end + 1);
+          const q = readQuantifierAt(end + 1);
+          if (q) {
+            if (q.tooLarge) {
+              return { safe: false, reason: `正規表現の繰り返し回数が大きすぎます（上限 ${MAX_REGEX_QUANTIFIER}）。` };
+            }
+            if (q.unbounded) {
+              const prevAtom = getLastUnboundedAtom();
+              if (prevAtom && atomsCanOverlap(prevAtom, atom)) {
+                return {
+                  safe: false,
+                  reason: '重複しうる隣接量指定子（ReDoSリスク）が検出されたため実行を中止しました。',
+                };
+              }
+              setLastUnboundedAtom(atom);
+              if (groupStack.length > 0) {
+                groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+              }
+            } else {
+              setLastUnboundedAtom(null);
+            }
+            i = q.endIndex - 1;
+          } else {
+            setLastUnboundedAtom(null);
+            i = end;
+          }
+        } else {
+          inCharClass = true;
+        }
         continue;
       }
       if (ch === '(') {
+        setLastUnboundedAtom(null);
         groupStack.push({
           hasUnboundedQuantifier: false,
           hasAlternation: false,
           branchStart: i + 1,
           branches: [],
+          lastUnboundedAtom: null,
         });
         if (groupStack.length > maxGroupDepth) {
           maxGroupDepth = groupStack.length;
@@ -122,11 +249,14 @@ export class SearchEngine {
         }
         continue;
       }
-      if (ch === '|' && groupStack.length > 0) {
-        const top = groupStack[groupStack.length - 1];
-        top.hasAlternation = true;
-        top.branches.push(pattern.slice(top.branchStart, i));
-        top.branchStart = i + 1;
+      if (ch === '|') {
+        setLastUnboundedAtom(null);
+        if (groupStack.length > 0) {
+          const top = groupStack[groupStack.length - 1];
+          top.hasAlternation = true;
+          top.branches.push(pattern.slice(top.branchStart, i));
+          top.branchStart = i + 1;
+        }
         continue;
       }
       if (ch === ')') {
@@ -169,11 +299,42 @@ export class SearchEngine {
             if (groupStack.length > 0 && (q.unbounded || popped.hasUnboundedQuantifier)) {
               groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
             }
+            setLastUnboundedAtom(q.unbounded ? '.' : null);
             i = q.endIndex - 1;
-          } else if (popped.hasUnboundedQuantifier && groupStack.length > 0) {
-            groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+          } else {
+            if (popped.hasUnboundedQuantifier && groupStack.length > 0) {
+              groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+            }
+            setLastUnboundedAtom(null);
           }
         }
+        continue;
+      }
+
+      // 通常文字アトム (例: a*a*a*b, .*.*a)
+      const qNext = readQuantifierAt(i + 1);
+      if (qNext) {
+        if (qNext.tooLarge) {
+          return { safe: false, reason: `正規表現の繰り返し回数が大きすぎます（上限 ${MAX_REGEX_QUANTIFIER}）。` };
+        }
+        if (qNext.unbounded) {
+          const prevAtom = getLastUnboundedAtom();
+          const restAfter = pattern.slice(qNext.endIndex);
+          const isTrailingDot = ch === '.' && (restAfter === '' || restAfter === '$');
+          if (prevAtom && atomsCanOverlap(prevAtom, ch, isTrailingDot)) {
+            return {
+              safe: false,
+              reason: '重複しうる隣接量指定子（ReDoSリスク）が検出されたため実行を中止しました。',
+            };
+          }
+          setLastUnboundedAtom(ch);
+          if (groupStack.length > 0) {
+            groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+          }
+        } else {
+          setLastUnboundedAtom(null);
+        }
+        i = qNext.endIndex - 1;
         continue;
       }
 
@@ -186,6 +347,8 @@ export class SearchEngine {
           groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
         }
         i = q.endIndex - 1;
+      } else if (ch !== '?') {
+        setLastUnboundedAtom(null);
       }
     }
 

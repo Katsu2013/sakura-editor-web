@@ -17,6 +17,8 @@ export interface MacroContext {
 export interface MacroExecutionOptions {
   timeoutMs?: number;
   maxOps?: number;
+  maxTextPerOp?: number;
+  maxTotalInsertedChars?: number;
 }
 
 export type MacroOp =
@@ -42,6 +44,8 @@ export type MacroOp =
 export const DEFAULT_MACRO_TIMEOUT_MS = 5000;
 export const DEFAULT_MAX_MACRO_OPS = 10000;
 export const MAX_MACRO_SCRIPT_LENGTH = 200_000;
+export const MAX_MACRO_TEXT_PER_OP = 100_000;
+export const MAX_MACRO_TOTAL_INSERTED_CHARS = 1_000_000;
 
 const ZERO_ARG_COMMANDS = new Set<string>([
   'Delete',
@@ -196,9 +200,14 @@ export function parseSafeCommandMacro(script: string): MacroOp[] | null {
 }
 
 /**
- * サンドボックスから返却された操作ログを厳格に検証する
+ * サンドボックスから返却された操作ログを厳格に検証する（操作数・単一挿入文字数・総挿入文字数上限を含む）
  */
-export function validateMacroOps(rawOps: unknown, maxOps: number = DEFAULT_MAX_MACRO_OPS): MacroOp[] {
+export function validateMacroOps(
+  rawOps: unknown,
+  maxOps: number = DEFAULT_MAX_MACRO_OPS,
+  maxTextPerOp: number = MAX_MACRO_TEXT_PER_OP,
+  maxTotalInsertedChars: number = MAX_MACRO_TOTAL_INSERTED_CHARS
+): MacroOp[] {
   if (!Array.isArray(rawOps)) {
     throw new Error('マクロ実行結果が不正です。');
   }
@@ -206,6 +215,7 @@ export function validateMacroOps(rawOps: unknown, maxOps: number = DEFAULT_MAX_M
     throw new Error(`マクロの操作回数が上限（${maxOps}回）を超えました。`);
   }
 
+  let totalInsertedChars = 0;
   const validated: MacroOp[] = [];
   for (const item of rawOps) {
     if (!item || typeof item !== 'object') {
@@ -223,6 +233,13 @@ export function validateMacroOps(rawOps: unknown, maxOps: number = DEFAULT_MAX_M
       if (typeof op.text !== 'string') {
         throw new Error('InsText の引数が文字列ではありません。');
       }
+      if (op.text.length > maxTextPerOp) {
+        throw new Error(`InsText の1回あたり挿入文字数が上限（${maxTextPerOp.toLocaleString()}文字）を超えました。`);
+      }
+      totalInsertedChars += op.text.length;
+      if (totalInsertedChars > maxTotalInsertedChars) {
+        throw new Error(`マクロの総挿入文字数が上限（${maxTotalInsertedChars.toLocaleString()}文字）を超えました。`);
+      }
       validated.push({ type: 'InsText', text: op.text });
     } else if (type === 'Jump') {
       const line = typeof op.line === 'number' && Number.isFinite(op.line) ? Math.floor(op.line) : 1;
@@ -236,10 +253,30 @@ export function validateMacroOps(rawOps: unknown, maxOps: number = DEFAULT_MAX_M
 }
 
 /**
- * 検証済みの MacroOp 列をホスト側の MacroContext へ適用する
+ * 検証済みの MacroOp 列をホスト側の MacroContext へ適用する。
+ * 大量操作時の再描画嵐を防ぐため、UIコールバック (setCursor / setSelection / triggerChange) はバッチ化して末尾で反映する。
  */
 export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
   const { buffer, bookmarkManager, setCursor, setSelection, triggerChange } = context;
+
+  let cursorDirty = false;
+  let selectionDirty = false;
+  let contentDirty = false;
+
+  const flushUiState = () => {
+    if (selectionDirty) {
+      setSelection(context.selection);
+      selectionDirty = false;
+    }
+    if (cursorDirty) {
+      setCursor(context.cursor);
+      cursorDirty = false;
+    }
+    if (contentDirty) {
+      triggerChange();
+      contentDirty = false;
+    }
+  };
 
   for (const op of ops) {
     switch (op.type) {
@@ -247,12 +284,12 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         if (context.selection) {
           buffer.deleteRange(context.selection);
           context.selection = null;
-          setSelection(null);
+          selectionDirty = true;
         }
         const newPos = buffer.insert(context.cursor, op.text);
         context.cursor = newPos;
-        setCursor(newPos);
-        triggerChange();
+        cursorDirty = true;
+        contentDirty = true;
         break;
       }
       case 'Delete': {
@@ -263,7 +300,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
             end: { line: context.cursor.line, column: context.cursor.column + 1 },
             isBoxSelect: false,
           });
-          triggerChange();
+          contentDirty = true;
         }
         break;
       }
@@ -275,69 +312,69 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
             isBoxSelect: false,
           });
           context.cursor = { line: context.cursor.line, column: context.cursor.column - 1 };
-          setCursor(context.cursor);
-          triggerChange();
+          cursorDirty = true;
+          contentDirty = true;
         }
         break;
       }
       case 'Down': {
         const nextLine = Math.min(buffer.getLineCount() - 1, context.cursor.line + 1);
         context.cursor = { line: nextLine, column: context.cursor.column };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'Up': {
         const prevLine = Math.max(0, context.cursor.line - 1);
         context.cursor = { line: prevLine, column: context.cursor.column };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'Left': {
         const prevCol = Math.max(0, context.cursor.column - 1);
         context.cursor = { line: context.cursor.line, column: prevCol };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'Right': {
         const lineLen = buffer.getLine(context.cursor.line).length;
         const nextCol = Math.min(lineLen, context.cursor.column + 1);
         context.cursor = { line: context.cursor.line, column: nextCol };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'GoLineTop': {
         context.cursor = { line: context.cursor.line, column: 0 };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'GoLineEnd': {
         const lineLen = buffer.getLine(context.cursor.line).length;
         context.cursor = { line: context.cursor.line, column: lineLen };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'GoFileTop': {
         context.cursor = { line: 0, column: 0 };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'GoFileEnd': {
         const total = buffer.getLineCount();
         const lastLineLen = buffer.getLine(total - 1).length;
         context.cursor = { line: total - 1, column: lastLineLen };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'BookmarkSet': {
         bookmarkManager.toggle(context.cursor.line);
-        triggerChange();
+        contentDirty = true;
         break;
       }
       case 'BookmarkNext': {
         const next = bookmarkManager.getNext(context.cursor.line, buffer.getLineCount());
         if (next !== null) {
           context.cursor = { line: next, column: 0 };
-          setCursor(context.cursor);
+          cursorDirty = true;
         }
         break;
       }
@@ -345,7 +382,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         const prev = bookmarkManager.getPrev(context.cursor.line);
         if (prev !== null) {
           context.cursor = { line: prev, column: 0 };
-          setCursor(context.cursor);
+          cursorDirty = true;
         }
         break;
       }
@@ -358,7 +395,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
           isBoxSelect: false,
         };
         context.selection = sel;
-        setSelection(sel);
+        selectionDirty = true;
         break;
       }
       case 'Jump': {
@@ -366,19 +403,23 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         const lineLen = buffer.getLine(targetLine).length;
         const targetCol = Math.max(0, Math.min(lineLen, op.col - 1));
         context.cursor = { line: targetLine, column: targetCol };
-        setCursor(context.cursor);
+        cursorDirty = true;
         break;
       }
       case 'Undo': {
+        flushUiState();
         context.undo?.();
         break;
       }
       case 'Redo': {
+        flushUiState();
         context.redo?.();
         break;
       }
     }
   }
+
+  flushUiState();
 }
 
 /**
@@ -419,7 +460,7 @@ export function buildMacroWorkerSource(): string {
     }
   }
 
-  function createVirtualEditor(snapshot, maxOps) {
+  function createVirtualEditor(snapshot, maxOps, maxTextPerOp, maxTotalInsertedChars) {
     var lines = Array.isArray(snapshot.lines) && snapshot.lines.length > 0 ? snapshot.lines.slice() : [''];
     var cursor = { line: snapshot.cursor.line || 0, column: snapshot.cursor.column || 0 };
     var selection = snapshot.selection ? {
@@ -429,6 +470,7 @@ export function buildMacroWorkerSource(): string {
     } : null;
     var bookmarks = new Set(Array.isArray(snapshot.bookmarks) ? snapshot.bookmarks : []);
     var ops = [];
+    var totalInsertedChars = 0;
 
     function pushOp(op) {
       if (ops.length >= maxOps) {
@@ -482,6 +524,13 @@ export function buildMacroWorkerSource(): string {
     var Editor = Object.freeze({
       InsText: function (text) {
         var str = String(text === undefined || text === null ? '' : text);
+        if (str.length > maxTextPerOp) {
+          throw new Error('InsText の1回あたり挿入文字数が上限（' + maxTextPerOp + '文字）を超えました。');
+        }
+        totalInsertedChars += str.length;
+        if (totalInsertedChars > maxTotalInsertedChars) {
+          throw new Error('マクロの総挿入文字数が上限（' + maxTotalInsertedChars + '文字）を超えました。');
+        }
         if (selection) deleteSelectionLocal();
         insertTextLocal(str);
         pushOp({ type: 'InsText', text: str });
@@ -610,7 +659,12 @@ export function buildMacroWorkerSource(): string {
   self.onmessage = function (ev) {
     var payload = ev.data || {};
     try {
-      var env = createVirtualEditor(payload.snapshot, payload.maxOps || 10000);
+      var env = createVirtualEditor(
+        payload.snapshot,
+        payload.maxOps || 10000,
+        payload.maxTextPerOp || 100000,
+        payload.maxTotalInsertedChars || 1000000
+      );
       var Editor = env.Editor;
       var runner = new Function(
         'Editor',
@@ -709,7 +763,13 @@ export function buildMacroSandboxIframeHtml(token: string): string {
         parent.postMessage({ token: TOKEN, ok: false, error: wErr && wErr.message ? String(wErr.message) : 'Worker execution error' }, '*');
       };
 
-      worker.postMessage({ script: data.script, snapshot: data.snapshot, maxOps: data.maxOps });
+      worker.postMessage({
+        script: data.script,
+        snapshot: data.snapshot,
+        maxOps: data.maxOps,
+        maxTextPerOp: data.maxTextPerOp,
+        maxTotalInsertedChars: data.maxTotalInsertedChars
+      });
     } catch (err) {
       if (activeWorker) {
         try { activeWorker.terminate(); } catch (_e) {}
@@ -745,19 +805,28 @@ export class MacroEngine {
 
     const maxOps = options.maxOps ?? DEFAULT_MAX_MACRO_OPS;
     const timeoutMs = options.timeoutMs ?? DEFAULT_MACRO_TIMEOUT_MS;
+    const maxTextPerOp = options.maxTextPerOp ?? MAX_MACRO_TEXT_PER_OP;
+    const maxTotalInsertedChars = options.maxTotalInsertedChars ?? MAX_MACRO_TOTAL_INSERTED_CHARS;
 
     // 1. 純粋なコマンド列なら eval / Function なしで安全に実行
     const safeOps = parseSafeCommandMacro(scriptText);
     if (safeOps !== null) {
-      const validated = validateMacroOps(safeOps, maxOps);
+      const validated = validateMacroOps(safeOps, maxOps, maxTextPerOp, maxTotalInsertedChars);
       replayMacroOps(validated, context);
       return;
     }
 
     // 2. 任意 JS 構文を含む場合は隔離サンドボックス（opaque-origin iframe + CSP + Worker）で実行
     const normalizedScript = MacroEngine.normalizeMacroScript(scriptText);
-    const ops = await MacroEngine.executeInIsolatedSandbox(normalizedScript, context, timeoutMs, maxOps);
-    const validated = validateMacroOps(ops, maxOps);
+    const ops = await MacroEngine.executeInIsolatedSandbox(
+      normalizedScript,
+      context,
+      timeoutMs,
+      maxOps,
+      maxTextPerOp,
+      maxTotalInsertedChars
+    );
+    const validated = validateMacroOps(ops, maxOps, maxTextPerOp, maxTotalInsertedChars);
     replayMacroOps(validated, context);
   }
 
@@ -792,7 +861,9 @@ export class MacroEngine {
     normalizedScript: string,
     context: MacroContext,
     timeoutMs: number,
-    maxOps: number
+    maxOps: number,
+    maxTextPerOp: number,
+    maxTotalInsertedChars: number
   ): Promise<unknown> {
     if (typeof document === 'undefined' || typeof window === 'undefined') {
       throw new Error(
@@ -855,6 +926,8 @@ export class MacroEngine {
               script: normalizedScript,
               snapshot,
               maxOps,
+              maxTextPerOp,
+              maxTotalInsertedChars,
             },
             '*'
           );

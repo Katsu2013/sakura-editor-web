@@ -6,6 +6,7 @@ import {
 
 interface HtmlPreviewDialogProps {
   isOpen: boolean;
+  docKey?: string;
   title: string;
   content: string;
   onClose: () => void;
@@ -13,19 +14,29 @@ interface HtmlPreviewDialogProps {
 
 export const HtmlPreviewDialog: React.FC<HtmlPreviewDialogProps> = ({
   isOpen,
+  docKey,
   title,
   content,
   onClose,
 }) => {
-  const [allowScripts, setAllowScripts] = useState(false);
+  // スクリプト許可は現在の表示文書キーにのみ紐付け、閉じたり別文書を開いたりすると自動で既定無効へ戻る
+  const [allowedDocKey, setAllowedDocKey] = useState<string | null>(null);
 
   if (!isOpen) return null;
+
+  const currentDocKey = docKey ?? title;
+  const allowScripts = allowedDocKey === currentDocKey;
+
+  const handleClose = () => {
+    setAllowedDocKey(null);
+    onClose();
+  };
 
   const { isHtml, html } = buildSandboxedPreviewHtml(title, content);
   const sandboxAttr = getPreviewIframeSandbox(isHtml, allowScripts);
 
   return (
-    <div className="sakura-dialog-overlay" onClick={onClose}>
+    <div className="sakura-dialog-overlay" onClick={handleClose}>
       <div
         className="sakura-dialog-window"
         onClick={(e) => e.stopPropagation()}
@@ -39,7 +50,7 @@ export const HtmlPreviewDialog: React.FC<HtmlPreviewDialogProps> = ({
       >
         <div className="sakura-dialog-titlebar">
           <span>ブラウズ プレビュー (サンドボックス隔離) - {title}</span>
-          <span style={{ cursor: 'pointer', padding: '0 4px' }} onClick={onClose}>
+          <span style={{ cursor: 'pointer', padding: '0 4px' }} onClick={handleClose}>
             ✕
           </span>
         </div>
@@ -65,15 +76,15 @@ export const HtmlPreviewDialog: React.FC<HtmlPreviewDialogProps> = ({
               <input
                 type="checkbox"
                 checked={allowScripts}
-                onChange={(e) => setAllowScripts(e.target.checked)}
+                onChange={(e) => setAllowedDocKey(e.target.checked ? currentDocKey : null)}
               />
-              スクリプト実行を許可（隔離内のみ）
+              スクリプト実行を許可（この表示のみ・隔離内）
             </label>
           )}
         </div>
 
         <iframe
-          key={sandboxAttr}
+          key={`${currentDocKey}:${sandboxAttr}`}
           title={`プレビュー: ${title}`}
           sandbox={sandboxAttr}
           srcDoc={html}
@@ -95,7 +106,7 @@ export const HtmlPreviewDialog: React.FC<HtmlPreviewDialogProps> = ({
             backgroundColor: '#f0f0f0',
           }}
         >
-          <button className="sakura-dialog-btn primary" onClick={onClose} style={{ minWidth: '80px' }}>
+          <button className="sakura-dialog-btn primary" onClick={handleClose} style={{ minWidth: '80px' }}>
             閉じる
           </button>
         </div>

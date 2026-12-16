@@ -58,4 +58,10 @@ describe('CharEncoding', () => {
     const crDecoded = CharEncoding.decode(crBytes);
     expect(crDecoded.lineEnding).toBe('CR');
   });
+
+  it('detects lossless vs lossy encoding accurately for Shift_JIS and UTF-8', () => {
+    expect(CharEncoding.canEncodeLosslessly('こんにちは世界', 'Shift_JIS')).toBe(true);
+    expect(CharEncoding.canEncodeLosslessly('🌸絵文字テスト', 'Shift_JIS')).toBe(false);
+    expect(CharEncoding.canEncodeLosslessly('🌸絵文字テスト', 'UTF-8')).toBe(true);
+  });
 });

@@ -64,16 +64,23 @@ describe('GrepEngine & ReDoS guard', () => {
     expect(res2.replacedCount).toBe(2);
   });
 
-  it('blocks ReDoS-prone regex patterns while allowing safe patterns', () => {
+  it('blocks ReDoS-prone regex patterns (nested, adjacent overlapping, backrefs) while allowing safe patterns', () => {
     expect(SearchEngine.validateRegexSafety('(a+)+$').safe).toBe(false);
     expect(SearchEngine.validateRegexSafety('(a*)*b').safe).toBe(false);
     expect(SearchEngine.validateRegexSafety('([a-z]+)+').safe).toBe(false);
     expect(SearchEngine.validateRegexSafety('(a|aa)+').safe).toBe(false);
+    expect(SearchEngine.validateRegexSafety('a*a*a*b').safe).toBe(false);
+    expect(SearchEngine.validateRegexSafety('.*.*a').safe).toBe(false);
+    expect(SearchEngine.validateRegexSafety('\\w+\\w+').safe).toBe(false);
+    expect(SearchEngine.validateRegexSafety('[a-z]+[a-z]+').safe).toBe(false);
+    expect(SearchEngine.validateRegexSafety('(.+)\\1+').safe).toBe(false);
     expect(SearchEngine.validateRegexSafety('a{5000}').safe).toBe(false);
     expect(SearchEngine.validateRegexSafety('a'.repeat(600)).safe).toBe(false);
 
     expect(SearchEngine.validateRegexSafety('^(foo|bar)\\d+\\.[a-z]+$').safe).toBe(true);
     expect(SearchEngine.validateRegexSafety('\\bTODO:\\s+.*').safe).toBe(true);
+    expect(SearchEngine.validateRegexSafety('^\\s*\\w+\\s*$').safe).toBe(true);
+    expect(SearchEngine.validateRegexSafety('\\d+[a-z]+').safe).toBe(true);
 
     const blocked = SearchEngine.buildRegexWithError({
       query: '(a+)+$',
