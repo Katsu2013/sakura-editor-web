@@ -4,7 +4,7 @@ import type { TextBuffer } from '../../core/buffer/TextBuffer';
 import {
   type PageSetupSettings,
   calculatePrintPages,
-  formatHeaderFooter,
+  parseHeaderFooterSections,
 } from '../../core/print/PrintEngine';
 
 interface PrintDocumentProps {
@@ -46,9 +46,8 @@ export const PrintDocument: React.FC<PrintDocumentProps> = ({
       `}</style>
 
       {pages.map((pageLines, pIdx) => {
-        const headerLeft = formatHeaderFooter(pageSetup.headerText, pIdx + 1, totalPages, title);
-        const headerRight = formatHeaderFooter('&d &t', pIdx + 1, totalPages, title);
-        const footerCenter = formatHeaderFooter(pageSetup.footerText, pIdx + 1, totalPages, title);
+        const headerSec = parseHeaderFooterSections(pageSetup.headerText, pIdx + 1, totalPages, title, 'left');
+        const footerSec = parseHeaderFooterSections(pageSetup.footerText, pIdx + 1, totalPages, title, 'center');
 
         return (
           <div
@@ -64,9 +63,13 @@ export const PrintDocument: React.FC<PrintDocumentProps> = ({
             }}
           >
             {/* ヘッダー */}
-            <div className="sakura-print-header">
-              <span className="sakura-print-header-left">{headerLeft}</span>
-              <span className="sakura-print-header-right">{headerRight}</span>
+            <div
+              className="sakura-print-header"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span className="sakura-print-header-left" style={{ flex: 1, textAlign: 'left' }}>{headerSec.left}</span>
+              <span className="sakura-print-header-center" style={{ flex: 1, textAlign: 'center' }}>{headerSec.center}</span>
+              <span className="sakura-print-header-right" style={{ flex: 1, textAlign: 'right' }}>{headerSec.right}</span>
             </div>
 
             {/* 本文エリア */}
@@ -84,8 +87,13 @@ export const PrintDocument: React.FC<PrintDocumentProps> = ({
             </div>
 
             {/* フッター */}
-            <div className="sakura-print-footer">
-              <span className="sakura-print-footer-center">{footerCenter}</span>
+            <div
+              className="sakura-print-footer"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            >
+              <span className="sakura-print-footer-left" style={{ flex: 1, textAlign: 'left' }}>{footerSec.left}</span>
+              <span className="sakura-print-footer-center" style={{ flex: 1, textAlign: 'center' }}>{footerSec.center}</span>
+              <span className="sakura-print-footer-right" style={{ flex: 1, textAlign: 'right' }}>{footerSec.right}</span>
             </div>
           </div>
         );

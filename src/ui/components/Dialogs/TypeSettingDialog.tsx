@@ -6,6 +6,8 @@ import {
   type CommentStyleSetting,
 } from '../../../core/config/TypeSettingsModel';
 import { KeywordDialog } from './KeywordDialog';
+import { validateColorSettingsImport } from '../../../core/config/SettingsValidator';
+import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface TypeSettingDialogProps {
   isOpen: boolean;
@@ -206,6 +208,10 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const handleImportRegex = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      if (fileInputRegexRef.current) fileInputRegexRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (evt) => {
       const text = evt.target?.result as string;
@@ -246,6 +252,10 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const handleImportDict = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      if (fileInputDictRef.current) fileInputDictRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (evt) => {
       const text = evt.target?.result as string;
@@ -315,18 +325,25 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // カラー設定インポート
+  // カラー設定インポート（スキーマ検証付き）
   const handleImportColors = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      if (fileInputColorImportRef.current) fileInputColorImportRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const text = event.target?.result as string;
         const parsed = JSON.parse(text);
-        if (typeof parsed === 'object') {
-          setData({ ...data, colorSettings: { ...data.colorSettings, ...parsed } });
+        const validated = validateColorSettingsImport(parsed);
+        if (validated) {
+          setData({ ...data, colorSettings: { ...data.colorSettings, ...validated } });
           alert('色設定をインポートしました。');
+        } else {
+          alert('有効な色設定ファイルではありません。');
         }
       } catch {
         alert('色設定ファイルの読み込みに失敗しました。');
@@ -550,7 +567,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
 
                             <div />
                             <label style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px' }}>
-                              <input type="checkbox" /> SPACEの挿入
+                              <input
+                                type="checkbox"
+                                checked={!!data.insertSpacesForTab}
+                                onChange={(e) => setData({ ...data, insertSpacesForTab: e.target.checked })}
+                              /> SPACEの挿入
                             </label>
                           </div>
                         </fieldset>

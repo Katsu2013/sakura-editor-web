@@ -77,9 +77,11 @@ export class BracketMatcher {
     '】': '【',
     '<': '>',
     '>': '<',
+    '（': '）',
+    '）': '（',
   };
 
-  private static OPENING_BRACKETS = new Set(['(', '[', '{', '「', '『', '【', '<']);
+  private static OPENING_BRACKETS = new Set(['(', '[', '{', '「', '『', '【', '<', '（']);
 
   public static findMatchingBracket(buffer: TextBuffer, pos: Position): Position | null {
     const lineText = buffer.getLine(pos.line);

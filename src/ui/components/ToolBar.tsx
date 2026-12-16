@@ -298,7 +298,7 @@ export const ToolBar: React.FC<ToolBarProps> = ({
       <div className="sakura-tool-separator" />
 
       {/* ===== グループ 5: ブックマーク設定、前のしおり、次のしおり、全解除 ===== */}
-      <button className="sakura-tool-btn" title={tt('ブックマーク設定・解除 (F11)')} onClick={onBookmarkToggle}>
+      <button className="sakura-tool-btn" title={tt('ブックマーク設定・解除 (Shift+F11)')} onClick={onBookmarkToggle}>
         <BookmarkIcon size={16} />
       </button>
 

@@ -75,6 +75,18 @@ export class CharEncoding {
         to: 'UNICODE',
         from: 'JIS',
       });
+    } else if (detectedEncoding === 'UTF-16LE') {
+      const data = hasBom ? buffer.subarray(2) : buffer;
+      unicodeArray = Encoding.convert(data, {
+        to: 'UNICODE',
+        from: 'UTF16LE',
+      });
+    } else if (detectedEncoding === 'UTF-16BE') {
+      const data = hasBom ? buffer.subarray(2) : buffer;
+      unicodeArray = Encoding.convert(data, {
+        to: 'UNICODE',
+        from: 'UTF16BE',
+      });
     } else {
       unicodeArray = Encoding.convert(buffer, {
         to: 'UNICODE',
@@ -197,9 +209,11 @@ export class CharEncoding {
         break;
       case 'UTF-16LE':
         toEncoding = 'UTF16LE';
+        addBom = true;
         break;
       case 'UTF-16BE':
         toEncoding = 'UTF16BE';
+        addBom = true;
         break;
     }
 
@@ -210,12 +224,28 @@ export class CharEncoding {
     });
 
     if (addBom) {
-      const result = new Uint8Array(converted.length + 3);
-      result[0] = 0xef;
-      result[1] = 0xbb;
-      result[2] = 0xbf;
-      result.set(converted, 3);
-      return result;
+      if (targetEncoding === 'UTF-8-BOM') {
+        const result = new Uint8Array(converted.length + 3);
+        result[0] = 0xef;
+        result[1] = 0xbb;
+        result[2] = 0xbf;
+        result.set(converted, 3);
+        return result;
+      }
+      if (targetEncoding === 'UTF-16LE') {
+        const result = new Uint8Array(converted.length + 2);
+        result[0] = 0xff;
+        result[1] = 0xfe;
+        result.set(converted, 2);
+        return result;
+      }
+      if (targetEncoding === 'UTF-16BE') {
+        const result = new Uint8Array(converted.length + 2);
+        result[0] = 0xfe;
+        result[1] = 0xff;
+        result.set(converted, 2);
+        return result;
+      }
     }
 
     return new Uint8Array(converted);
@@ -234,5 +264,30 @@ export class CharEncoding {
       case 'UTF-16LE': return 'Unicode (LE)';
       case 'UTF-16BE': return 'Unicode (BE)';
     }
+  }
+
+  /**
+   * バッファ内に NULL(0x00) 文字が含まれているかチェック (サクラエディタ標準バイナリ警告ガード)
+   */
+  public static checkHasNullBytes(buffer: Uint8Array): boolean {
+    // UTF-16LE / BE は BOM または 2 バイト単位で 0x00 が正常に出現するため除外判定
+    if (buffer.length >= 2) {
+      if ((buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff)) {
+        return false;
+      }
+    }
+    const sampleLen = Math.min(buffer.length, 8192);
+    for (let i = 0; i < sampleLen; i++) {
+      if (buffer[i] === 0x00) {
+        // UTF-16 特有の 1 バイト置きの NULL か判定
+        const isLikelyUtf16 =
+          (i % 2 === 1 && buffer[i] === 0 && buffer[i - 1] !== 0) ||
+          (i % 2 === 0 && buffer[i] === 0 && i + 1 < sampleLen && buffer[i + 1] !== 0);
+        if (!isLikelyUtf16) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 }

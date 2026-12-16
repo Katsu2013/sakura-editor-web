@@ -7,11 +7,23 @@ export interface VisualLineSpan {
   isWrappedLine: boolean; // 2行目以降の折り返し行かどうか
 }
 
+export interface KinsokuConfig {
+  enableKinsoku?: boolean;
+  enableHanging?: boolean;
+  headKinsoku?: string;
+  tailKinsoku?: string;
+}
+
 export interface WrapConfig {
   wrapMode: 'none' | 'column' | 'window';
   wrapColumn: number; // 例: 80, 120
   tabSize: number;    // 例: 4, 8
+  kinsoku?: KinsokuConfig;
 }
+
+const DEFAULT_HEAD_KINSOKU = '、。，．)）]｝」』】〕’”）ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー・：；？！';
+const DEFAULT_TAIL_KINSOKU = '(（[｛「『【〔‘“';
+const HANGING_PUNCTUATION = '、。，．';
 
 /**
  * East Asian Width 計算
@@ -23,7 +35,12 @@ export function getCharWidth(char: string, currentVisualCol: number, tabSize: nu
     return tabSize - (currentVisualCol % tabSize);
   }
 
-  const code = char.charCodeAt(0);
+  const code = char.codePointAt(0) || 0;
+
+  // サロゲートペア（絵文字、異体字、JIS第3/第4水準漢字などの補助多言語面 U+10000以上）
+  if (code > 0xffff) {
+    return 2;
+  }
 
   // 半角カナ (U+FF61 - U+FF9F)
   if (code >= 0xff61 && code <= 0xff9f) {
@@ -63,12 +80,17 @@ export class LayoutEngine {
    * 1つの論理行を折り返し計算し、表示行（VisualLineSpan）のリストを生成する
    */
   public layoutLogicalLine(logicalLineIdx: number, text: string, windowColumns: number = 80): VisualLineSpan[] {
-    const { wrapMode, wrapColumn, tabSize } = this.wrapConfig;
+    const { wrapMode, wrapColumn, tabSize, kinsoku } = this.wrapConfig;
     const maxCols = wrapMode === 'none'
       ? Infinity
       : wrapMode === 'window'
         ? Math.max(10, windowColumns)
         : Math.max(10, wrapColumn);
+
+    const enableKinsoku = kinsoku?.enableKinsoku !== false;
+    const enableHanging = kinsoku?.enableHanging !== false;
+    const headKinsoku = kinsoku?.headKinsoku || DEFAULT_HEAD_KINSOKU;
+    const tailKinsoku = kinsoku?.tailKinsoku || DEFAULT_TAIL_KINSOKU;
 
     if (text.length === 0) {
       return [{
@@ -87,31 +109,81 @@ export class LayoutEngine {
     let visualColsForSpan: number[] = [];
     let isWrapped = false;
 
-    for (let charIdx = 0; charIdx < text.length; charIdx++) {
-      const ch = text[charIdx];
+    let charIdx = 0;
+    while (charIdx < text.length) {
+      const code = text.charCodeAt(charIdx);
+      const isSurrogate = code >= 0xd800 && code <= 0xdbff && charIdx + 1 < text.length;
+      const charStep = isSurrogate ? 2 : 1;
+      const ch = isSurrogate ? text.slice(charIdx, charIdx + 2) : text[charIdx];
       const w = getCharWidth(ch, currentVisualCol, tabSize);
 
       // 折り返し判定: 現在の桁 + 文字幅 > 最大桁数 の場合
       if (currentVisualCol + w > maxCols && visualColsForSpan.length > 0) {
+        let wrapIdx = charIdx;
+
+        // 禁則処理 (Kinsoku Shori)
+        if (enableKinsoku && maxCols !== Infinity) {
+          // 1. 句読点ぶら下げ: 句読点自体が行末直後であれば現在の行末に含める
+          if (enableHanging && HANGING_PUNCTUATION.includes(ch) && currentVisualCol <= maxCols) {
+            visualColsForSpan.push(currentVisualCol);
+            currentVisualCol += w;
+            wrapIdx = charIdx + charStep;
+            charIdx += charStep; // 句読点を消費
+          }
+          // 2. 行頭禁則: 次行の先頭文字 ch が行頭禁則文字の場合、1文字前で折り返す
+          else if (wrapIdx > currentSpanStart + 1 && headKinsoku.includes(ch)) {
+            const prevIsSurrogate =
+              wrapIdx >= 2 &&
+              text.charCodeAt(wrapIdx - 2) >= 0xd800 &&
+              text.charCodeAt(wrapIdx - 2) <= 0xdbff;
+            const stepBack = prevIsSurrogate ? 2 : 1;
+            wrapIdx = wrapIdx - stepBack;
+            for (let k = 0; k < stepBack; k++) visualColsForSpan.pop();
+            currentVisualCol = visualColsForSpan[visualColsForSpan.length - 1] || 0;
+            charIdx -= stepBack;
+          }
+          // 3. 行末禁則: 行末となる直前文字が開き括弧等の場合、さらに1文字前で折り返す
+          else if (wrapIdx > currentSpanStart + 1) {
+            const prevChar = text[wrapIdx - 1];
+            if (tailKinsoku.includes(prevChar)) {
+              const prevIsSurrogate =
+                wrapIdx >= 2 &&
+                text.charCodeAt(wrapIdx - 2) >= 0xd800 &&
+                text.charCodeAt(wrapIdx - 2) <= 0xdbff;
+              const stepBack = prevIsSurrogate ? 2 : 1;
+              wrapIdx = wrapIdx - stepBack;
+              for (let k = 0; k < stepBack; k++) visualColsForSpan.pop();
+              currentVisualCol = visualColsForSpan[visualColsForSpan.length - 1] || 0;
+              charIdx -= stepBack;
+            }
+          }
+        }
+
         // 折り返し確定
         visualColsForSpan.push(currentVisualCol); // 終端位置
         spans.push({
           logicalLine: logicalLineIdx,
           startCharIndex: currentSpanStart,
-          endCharIndex: charIdx,
+          endCharIndex: wrapIdx,
           visualColumnStart: 0,
           visualColumns: visualColsForSpan,
           isWrappedLine: isWrapped,
         });
 
-        currentSpanStart = charIdx;
+        currentSpanStart = wrapIdx;
         currentVisualCol = 0;
         visualColsForSpan = [];
         isWrapped = true;
+        continue;
       }
 
       visualColsForSpan.push(currentVisualCol);
-      currentVisualCol += getCharWidth(ch, currentVisualCol, tabSize);
+      if (isSurrogate) {
+        // サロゲートペアの2つ目のコードユニットにも整合するカラム位置を記録
+        visualColsForSpan.push(currentVisualCol + w);
+      }
+      currentVisualCol += w;
+      charIdx += charStep;
     }
 
     // 残りのスパン

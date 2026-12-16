@@ -1,5 +1,12 @@
 import type { TypeSettingItem } from './TypeSettingsModel';
 
+function parseBoundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined) return fallback;
+  const n = parseInt(raw, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
 export class SakuraIni {
   /**
    * TypeSettingItem をサクラエディタの sakura.ini 形式の文字列へ変換
@@ -41,7 +48,7 @@ export class SakuraIni {
   }
 
   /**
-   * sakura.ini 形式のテキストから TypeSettings を復元
+   * sakura.ini 形式のテキストから TypeSettings を安全に検証しつつ復元
    */
   public static parseFromIni(iniText: string): Partial<TypeSettingItem> {
     const lines = iniText.split(/\r\n|\r|\n/);
@@ -54,23 +61,24 @@ export class SakuraIni {
       if (idx !== -1) {
         const key = line.substring(0, idx).trim();
         let val = line.substring(idx + 1).trim();
-        if (val.startsWith('"') && val.endsWith('"')) {
+        if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
           val = val.substring(1, val.length - 1);
         }
         parsed[key] = val;
       }
     }
 
-    const wrapMode = parsed['nWrapType'] === '1' ? 'window' : parsed['nWrapType'] === '2' ? 'none' : 'column';
-    const wrapColumn = parseInt(parsed['nMaxLineKetas'] || '80', 10);
-    const tabSize = parseInt(parsed['nTabSize'] || '4', 10);
-    const fontSize = parseInt(parsed['nFontSize'] || '14', 10);
-    const fontFamily = parsed['szFontName'] || "'BIZ UDGothic', 'MS Gothic', monospace";
-    const lineSpacing = parseInt(parsed['nLineSpace'] || '2', 10);
+    const wrapMode: 'column' | 'window' | 'none' =
+      parsed['nWrapType'] === '1' ? 'window' : parsed['nWrapType'] === '2' ? 'none' : 'column';
+    const wrapColumn = parseBoundedInt(parsed['nMaxLineKetas'], 80, 10, 10000);
+    const tabSize = parseBoundedInt(parsed['nTabSize'], 4, 1, 32);
+    const fontSize = parseBoundedInt(parsed['nFontSize'], 14, 6, 72);
+    const fontFamily = (parsed['szFontName'] || "'BIZ UDGothic', 'MS Gothic', monospace").slice(0, 300);
+    const lineSpacing = parseBoundedInt(parsed['nLineSpace'], 2, 0, 40);
     const showRuler = parsed['bShowRuler'] !== '0';
     const showLineNumbers = parsed['bShowLineNum'] !== '0';
     const lineNumberType = parsed['nLineNumType'] === '1' ? 'visual' : 'logical';
-    const syntaxName = parsed['szTypeName'] || 'Text';
+    const syntaxName = (parsed['szTypeName'] || 'Text').slice(0, 100);
 
     return {
       fontSize,
@@ -81,7 +89,7 @@ export class SakuraIni {
       lineNumberType,
       syntaxName,
       wrapConfig: {
-        wrapMode: wrapMode as any,
+        wrapMode,
         wrapColumn,
         tabSize,
       },

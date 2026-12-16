@@ -33,6 +33,9 @@ export interface InputBridgeHandlers {
   onFindPrev?: () => void;
   onReplace?: () => void;
   onJump?: () => void;
+  onIndent?: () => void;
+  onUnindent?: () => void;
+  onDeleteSelection?: () => void;
 }
 
 export class InputBridge {
@@ -55,6 +58,9 @@ export class InputBridge {
     textarea.setAttribute('autocorrect', 'off');
     textarea.setAttribute('spellcheck', 'false');
     textarea.setAttribute('tabindex', '0');
+    textarea.setAttribute('role', 'textbox');
+    textarea.setAttribute('aria-label', 'サクラエディタ本文');
+    textarea.setAttribute('aria-multiline', 'true');
     textarea.style.position = 'absolute';
     textarea.style.top = '0px';
     textarea.style.left = '0px';
@@ -125,6 +131,7 @@ export class InputBridge {
     ta.addEventListener('compositionstart', () => {
       this.isComposing = true;
       this.justComposed = false;
+      this.handlers.onDeleteSelection?.();
       this.handlers.onCompositionChange?.('');
     });
 
@@ -309,10 +316,18 @@ export class InputBridge {
         return;
       }
 
-      // タブ文字
+      // タブ文字 & インデント / 逆インデント
       if (e.key === 'Tab') {
         e.preventDefault();
-        this.handlers.onInsertText('\t');
+        if (isShift) {
+          this.handlers.onUnindent?.();
+        } else {
+          if (this.handlers.onIndent) {
+            this.handlers.onIndent();
+          } else {
+            this.handlers.onInsertText('\t');
+          }
+        }
         return;
       }
 

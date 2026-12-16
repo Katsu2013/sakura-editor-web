@@ -25,6 +25,7 @@ export interface TypeSettingItem {
   name: string;             // 設定の名前 (&N)
   extensions: string;       // ファイル拡張子 (&E)
   wrapConfig: WrapConfig;   // 折り返し方法、折り返し桁数、TAB幅
+  insertSpacesForTab?: boolean; // SPACEの挿入（ソフトタブ）
   lineSpacing: number;      // 行の間隔 (ドット)
   charSpacing: number;      // 文字の隙間 (ドット)
   autoIndent: boolean;      // 自動インデント
@@ -99,6 +100,7 @@ const createTypeItem = (
   name,
   extensions,
   wrapConfig: { wrapMode, wrapColumn, tabSize },
+  insertSpacesForTab: false,
   lineSpacing: 1,
   charSpacing: 0,
   autoIndent: true,

@@ -19,6 +19,7 @@ interface TabBarProps {
   onCloseAllTabs?: () => void;
   onSaveTab?: (id: string) => void;
   onNewTab: () => void;
+  onReorderTabs?: (fromIndex: number, toIndex: number) => void;
   showCloseButton?: boolean;
   showModifiedMarker?: boolean;
   position?: 'top' | 'bottom';
@@ -33,11 +34,14 @@ export const TabBar: React.FC<TabBarProps> = ({
   onCloseAllTabs,
   onSaveTab,
   onNewTab,
+  onReorderTabs,
   showCloseButton = true,
   showModifiedMarker = true,
   position = 'top',
 }) => {
   const [isTabMenuOpen, setIsTabMenuOpen] = useState(false);
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
     isOpen: boolean;
     x: number;
@@ -106,14 +110,54 @@ export const TabBar: React.FC<TabBarProps> = ({
     >
       {/* 左側: タブ一覧 */}
       <div style={{ display: 'flex', alignItems: isBottom ? 'flex-start' : 'flex-end', overflowX: 'auto', flexGrow: 1 }}>
-        {tabs.map((tab) => {
+        {tabs.map((tab, idx) => {
           const isActive = tab.id === activeTabId;
           const marker = (tab.isModified && showModifiedMarker) ? ' *' : '';
+          const isOver = dragOverIdx === idx;
+          const isDragging = draggedIdx === idx;
           return (
             <div
               key={tab.id}
               className={`sakura-tab ${isActive ? 'active' : ''}`}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('text/plain', String(idx));
+                e.dataTransfer.effectAllowed = 'move';
+                setDraggedIdx(idx);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverIdx !== idx) {
+                  setDragOverIdx(idx);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverIdx === idx) {
+                  setDragOverIdx(null);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const from = draggedIdx ?? parseInt(e.dataTransfer.getData('text/plain'), 10);
+                if (!isNaN(from) && from !== idx) {
+                  onReorderTabs?.(from, idx);
+                }
+                setDraggedIdx(null);
+                setDragOverIdx(null);
+              }}
+              onDragEnd={() => {
+                setDraggedIdx(null);
+                setDragOverIdx(null);
+              }}
               onClick={() => onSelectTab(tab.id)}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCloseTab(tab.id);
+                }
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 setTabContextMenu({
@@ -128,10 +172,10 @@ export const TabBar: React.FC<TabBarProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 padding: '2px 8px',
-                background: isActive ? '#ffffef' : '#e0e0e0',
-                border: '1px solid #b0b0b0',
-                borderTop: isBottom && isActive ? '1px solid #ffffef' : '1px solid #b0b0b0',
-                borderBottom: !isBottom && isActive ? '1px solid #ffffef' : '1px solid #b0b0b0',
+                background: isOver ? '#d8e8ff' : isActive ? '#ffffef' : '#e0e0e0',
+                border: isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
+                borderTop: isBottom && isActive ? '1px solid #ffffef' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
+                borderBottom: !isBottom && isActive ? '1px solid #ffffef' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
                 borderTopLeftRadius: isBottom ? '0px' : '3px',
                 borderTopRightRadius: isBottom ? '0px' : '3px',
                 borderBottomLeftRadius: isBottom ? '3px' : '0px',
@@ -147,6 +191,8 @@ export const TabBar: React.FC<TabBarProps> = ({
                 whiteSpace: 'nowrap',
                 userSelect: 'none',
                 zIndex: isActive ? 2 : 1,
+                opacity: isDragging ? 0.5 : 1,
+                boxShadow: isOver ? 'inset 0 0 4px #0066cc' : 'none',
               }}
             >
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>

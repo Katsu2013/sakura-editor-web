@@ -1,6 +1,8 @@
 import React from 'react';
 import type { TextBuffer } from '../../../core/buffer/TextBuffer';
 import { PropertyIcon } from '../Icons/SakuraIcons';
+import { CharEncoding } from '../../../core/encoding/CharEncoding';
+import type { CharacterEncoding } from '../../../core/buffer/types';
 
 interface FilePropertyDialogProps {
   isOpen: boolean;
@@ -25,7 +27,12 @@ export const FilePropertyDialog: React.FC<FilePropertyDialogProps> = ({
   const rawChars = buffer.getRawCharacterCount();
   const text = buffer.getText();
   const charsNoSpaces = text.replace(/\s+/g, '').length;
-  const byteSize = new Blob([text]).size;
+  let byteSize = 0;
+  try {
+    byteSize = CharEncoding.encode(text, encoding as CharacterEncoding).length;
+  } catch {
+    byteSize = new Blob([text]).size;
+  }
 
   return (
     <div className="sakura-dialog-overlay" onClick={onClose}>

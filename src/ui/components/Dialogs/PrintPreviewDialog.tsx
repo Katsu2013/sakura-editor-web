@@ -5,7 +5,7 @@ import {
   type PageSetupSettings,
   DEFAULT_PAGE_SETUP_SETTINGS,
   calculatePrintPages,
-  formatHeaderFooter,
+  parseHeaderFooterSections,
 } from '../../../core/print/PrintEngine';
 
 interface PrintPreviewDialogProps {
@@ -54,9 +54,8 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
 
   const renderSinglePage = (pageIndex: number) => {
     const pageLines = pages[pageIndex] || [];
-    const headerLeft = formatHeaderFooter(pageSetup.headerText, pageIndex + 1, totalPages, title);
-    const headerRight = formatHeaderFooter('&d &t', pageIndex + 1, totalPages, title);
-    const footerCenter = formatHeaderFooter(pageSetup.footerText, pageIndex + 1, totalPages, title);
+    const headerSec = parseHeaderFooterSections(pageSetup.headerText, pageIndex + 1, totalPages, title, 'left');
+    const footerSec = parseHeaderFooterSections(pageSetup.footerText, pageIndex + 1, totalPages, title, 'center');
 
     return (
       <div
@@ -96,8 +95,15 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
           }}
         >
-          <span>{headerLeft}</span>
-          <span>{headerRight}</span>
+          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {headerSec.left}
+          </span>
+          <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {headerSec.center}
+          </span>
+          <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {headerSec.right}
+          </span>
         </div>
 
         {/* 本文エリア */}
@@ -127,7 +133,9 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
         {/* フッター */}
         <div
           style={{
-            textAlign: 'center',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
             fontSize: '11px',
             color: '#333333',
             borderTop: '1px solid #999999',
@@ -136,7 +144,15 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
           }}
         >
-          {footerCenter}
+          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {footerSec.left}
+          </span>
+          <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {footerSec.center}
+          </span>
+          <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {footerSec.right}
+          </span>
         </div>
       </div>
     );

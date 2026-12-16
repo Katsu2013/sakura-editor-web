@@ -26,6 +26,7 @@ interface StatusBarProps {
   zoomPercent?: number;
   typeName?: string;
   config?: StatusBarConfig;
+  statusMessage?: string;
   onPositionClick?: () => void;
   onEncodingClick?: () => void;
   onLineEndingClick?: () => void;
@@ -49,6 +50,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   zoomPercent = 100,
   typeName,
   config = {},
+  statusMessage,
   onPositionClick,
   onEncodingClick,
   onLineEndingClick,
@@ -89,14 +91,16 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
-          color: '#333333',
+          color: statusMessage ? '#003399' : '#333333',
+          fontWeight: statusMessage ? 600 : 'normal',
         }}
       >
-        {showCharCount && selectedChars > 0
-          ? `選択中: ${selectedChars}文字 (${selectedLines}行)`
-          : totalLines > 1
-          ? `総行数: ${totalLines}行`
-          : ''}
+        {statusMessage ||
+          (showCharCount && selectedChars > 0
+            ? `選択中: ${selectedChars}文字 (${selectedLines}行)`
+            : totalLines > 1
+            ? `総行数: ${totalLines}行`
+            : '')}
       </div>
 
       {/* 2. タイプ別設定名 (例: "C/C++", "HTML", "テキスト") */}

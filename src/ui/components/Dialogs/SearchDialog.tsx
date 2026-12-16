@@ -86,6 +86,8 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
     matchCase,
     matchWholeWord,
     isRegex,
+    wrapAround: searchAll,
+    notifyNotFound,
   };
 
   const handleNext = () => {

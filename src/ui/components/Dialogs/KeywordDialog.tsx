@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface KeywordDialogProps {
   isOpen: boolean;
@@ -491,6 +492,10 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = event.target?.result;

@@ -27,11 +27,29 @@ export interface PrintLineItem {
   text: string;
 }
 
+export const PAPER_DIMENSIONS: Record<string, { widthMm: number; heightMm: number }> = {
+  A4: { widthMm: 210, heightMm: 297 },
+  A3: { widthMm: 297, heightMm: 420 },
+  B5: { widthMm: 182, heightMm: 257 },
+  Letter: { widthMm: 215.9, heightMm: 279.4 },
+};
+
+export function getPaperDimensions(settings: PageSetupSettings): { widthMm: number; heightMm: number } {
+  const base = PAPER_DIMENSIONS[settings.paperSize] || PAPER_DIMENSIONS['A4'];
+  if (settings.orientation === 'landscape') {
+    return { widthMm: base.heightMm, heightMm: base.widthMm };
+  }
+  return base;
+}
+
 /**
  * 全角・半角判定による文字幅計算
  */
 export function getCharWidth(ch: string): number {
-  const code = ch.charCodeAt(0);
+  const code = ch.codePointAt(0) || 0;
+  if (code > 0xffff) {
+    return 2;
+  }
   if (
     (code >= 0x3000 && code <= 0x9fff) ||
     (code >= 0xff01 && code <= 0xff60) ||
@@ -46,7 +64,11 @@ export function getCharWidth(ch: string): number {
 export function getLineWidth(text: string): number {
   let w = 0;
   for (let i = 0; i < text.length; i++) {
-    w += getCharWidth(text[i]);
+    const code = text.charCodeAt(i);
+    const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
+    const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
+    w += getCharWidth(ch);
+    if (isSurrogate) i++;
   }
   return w;
 }
@@ -60,7 +82,9 @@ export function wrapLineByWidth(text: string, maxWidth: number): string[] {
   let cur = '';
   let curW = 0;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+    const code = text.charCodeAt(i);
+    const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
+    const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
     const cw = getCharWidth(ch);
     if (curW + cw > maxWidth && cur.length > 0) {
       chunks.push(cur);
@@ -70,6 +94,7 @@ export function wrapLineByWidth(text: string, maxWidth: number): string[] {
       cur += ch;
       curW += cw;
     }
+    if (isSurrogate) i++;
   }
   if (cur.length > 0) {
     chunks.push(cur);
@@ -81,10 +106,10 @@ export function wrapLineByWidth(text: string, maxWidth: number): string[] {
  * ページ設定に応じた1ページあたりの行数を計算
  */
 export function getLinesPerPage(settings: PageSetupSettings): number {
-  const pageHeightMm = settings.orientation === 'landscape' ? 210 : 297;
-  const availHeightMm = pageHeightMm - settings.marginTop - settings.marginBottom - 18;
+  const dims = getPaperDimensions(settings);
+  const availHeightMm = dims.heightMm - settings.marginTop - settings.marginBottom - 18;
   const lines = Math.floor(availHeightMm / 4.8);
-  return Math.max(15, Math.min(80, lines));
+  return Math.max(15, Math.min(120, lines));
 }
 
 /**
@@ -92,10 +117,16 @@ export function getLinesPerPage(settings: PageSetupSettings): number {
  */
 export function getWrapColumn(settings: PageSetupSettings, customWrap?: number): number {
   if (customWrap && customWrap > 20) return customWrap;
-  const pageWidthMm = settings.orientation === 'landscape' ? 297 : 210;
-  const availWidthMm = pageWidthMm - settings.marginLeft - settings.marginRight;
+  const dims = getPaperDimensions(settings);
+  const availWidthMm = dims.widthMm - settings.marginLeft - settings.marginRight;
   const cols = Math.floor(availWidthMm / 2.1);
-  return settings.orientation === 'landscape' ? Math.max(80, cols) : 80;
+  return Math.max(40, cols);
+}
+
+export interface HeaderFooterSections {
+  left: string;
+  center: string;
+  right: string;
 }
 
 /**
@@ -125,6 +156,58 @@ export function formatHeaderFooter(
   res = res.replace(/&t|\$t/g, `${hh}:${min}`);
   res = res.replace(/&w|\$w/g, dayName);
   return res;
+}
+
+/**
+ * サクラエディタの配置マクロ（&l 左寄せ, &c 中央揃え, &r 右寄せ）を考慮してヘッダー/フッターをパース
+ */
+export function parseHeaderFooterSections(
+  template: string,
+  page: number,
+  totalPages: number,
+  title: string,
+  defaultAlign: 'left' | 'center' | 'right' = 'center'
+): HeaderFooterSections {
+  if (!template) {
+    return { left: '', center: '', right: '' };
+  }
+
+  const hasAlignMacro = /&[lcrLCR]/.test(template);
+  if (!hasAlignMacro) {
+    const formatted = formatHeaderFooter(template, page, totalPages, title);
+    return {
+      left: defaultAlign === 'left' ? formatted : '',
+      center: defaultAlign === 'center' ? formatted : '',
+      right: defaultAlign === 'right' ? formatted : '',
+    };
+  }
+
+  let currentAlign: 'left' | 'center' | 'right' = 'left';
+  const parts: { left: string[]; center: string[]; right: string[] } = {
+    left: [],
+    center: [],
+    right: [],
+  };
+
+  const tokens = template.split(/(&[lcrLCR])/g);
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    if (lower === '&l') {
+      currentAlign = 'left';
+    } else if (lower === '&c') {
+      currentAlign = 'center';
+    } else if (lower === '&r') {
+      currentAlign = 'right';
+    } else if (token) {
+      parts[currentAlign].push(token);
+    }
+  }
+
+  return {
+    left: formatHeaderFooter(parts.left.join(''), page, totalPages, title),
+    center: formatHeaderFooter(parts.center.join(''), page, totalPages, title),
+    right: formatHeaderFooter(parts.right.join(''), page, totalPages, title),
+  };
 }
 
 /**

@@ -10,6 +10,8 @@ import {
 } from '../../../core/config/CommonSettingsModel';
 import { ALL_COMMANDS } from './CommandListDialog';
 import { PlatformService, type BackupItem } from '../../../core/platform/PlatformService';
+import { validateCommonSettingsImport } from '../../../core/config/SettingsValidator';
+import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 import {
   NewIcon,
   NewWinIcon,
@@ -711,17 +713,33 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const handleImportIni = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      e.target.value = '';
+      setIsConfigFolderMenuOpen(false);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
-        setData({ ...DEFAULT_COMMON_SETTINGS, ...parsed });
-        alert('設定を正常にインポートしました。');
-      } catch (err) {
-        alert('設定ファイルの読み込みに失敗しました。');
+        const result = validateCommonSettingsImport(parsed);
+        if (!result.ok) {
+          alert(`設定ファイルの検証に失敗しました:\n${result.error}`);
+          return;
+        }
+        // 既存のマクロ設定は外部ファイルから上書きしない（マクロ混入防止）
+        setData({ ...result.settings, macros: data.macros });
+        const macroNote =
+          result.strippedMacroCount > 0
+            ? `\n\n※セキュリティ保護のため、設定ファイル内のマクロ登録（${result.strippedMacroCount}件）は自動インポートされませんでした。必要なマクロは「マクロ」タブから個別に登録してください。`
+            : '';
+        alert(`設定を正常にインポートしました。${macroNote}`);
+      } catch {
+        alert('設定ファイルの読み込みに失敗しました（有効な JSON ではありません）。');
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
     setIsConfigFolderMenuOpen(false);
   };
 
@@ -2207,6 +2225,22 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                           }
                         />
                         <span>分ごと</span>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          style={{ marginLeft: 'auto' }}
+                          onClick={() => {
+                            if (window.confirm('ブラウザ内に保存されている未保存自動保存データをすべて削除しますか？')) {
+                              PlatformService.clearAllAutoSaves();
+                              alert('自動保存データをすべて削除しました。');
+                            }
+                          }}
+                        >
+                          自動保存データを削除
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '10px', color: '#666' }}>
+                        ※自動保存データはブラウザ内ストレージ（平文）に最大10件・7日間・合計2MBまで保持され、起動時に復元できます。機密情報の編集時はオフを推奨します。
                       </div>
                       <label style={{ display: 'flex', alignItems: 'center' }}>
                         <input
@@ -2386,7 +2420,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </div>
 
                       <div style={{ fontSize: '10px', color: '#666' }}>
-                        ※ブラウザ版: バックアップはブラウザ内ストレージに自動退避されます。「バックアップ一覧・復元」から確認・ダウンロードが可能です。
+                        ※ブラウザ版: バックアップはブラウザ内ストレージ（平文）に世代数上限・最大20件・30日間・合計2MBまで保持されます。「バックアップ一覧・復元」から確認・ダウンロード・削除が可能です。
                       </div>
 
                       <label style={{ display: 'flex', alignItems: 'center' }}>

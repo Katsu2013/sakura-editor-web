@@ -1,15 +1,22 @@
 /**
  * PlatformService: ブラウザ環境 (Web SPA) とデスクトップ環境 (Tauri) の両対応ファイルアクセス・ストレージ抽象化レイヤー
- * 
+ *
  * - ブラウザ時: File System Access API, <input type="file">, IndexedDB / localStorage 仮想ストレージで動作
  * - Tauri時: Tauri Rust ネイティブプラグイン (@tauri-apps/plugin-fs, @tauri-apps/plugin-dialog, @tauri-apps/plugin-shell) を呼び出し可能
  */
+
+import { CharEncoding } from '../encoding/CharEncoding';
+import {
+  MAX_CONFIG_FILE_SIZE_BYTES,
+  checkConfigFileSize,
+} from './FileLimits';
 
 export interface PickedFileResult {
   name: string;
   path: string;
   content: string;
   size: number;
+  encoding?: string;
 }
 
 export interface BackupItem {
@@ -18,6 +25,45 @@ export interface BackupItem {
   timestamp: number;
   size: number;
   formattedDate: string;
+}
+
+export interface StoredAutoSaveItem {
+  key: string;
+  title: string;
+  text: string;
+  savedAt: number;
+}
+
+/** 自動保存・バックアップの容量上限と保持期限（localStorage 圧迫・無期限残留を防止） */
+export const AUTOSAVE_PREFIX = 'sakura_autosave_';
+export const BACKUP_PREFIX = 'sakura_backup_';
+export const AUTOSAVE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7日
+export const BACKUP_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30日
+export const MAX_STORAGE_ENTRY_CHARS = 512_000; // 1件あたり最大約512K文字
+export const MAX_AUTOSAVE_ENTRIES = 10;
+export const MAX_TOTAL_AUTOSAVE_CHARS = 2_000_000;
+export const MAX_TOTAL_BACKUPS = 20;
+export const MAX_TOTAL_BACKUP_CHARS = 2_000_000;
+
+interface AutoSaveEnvelope {
+  v: 1;
+  savedAt: number;
+  text: string;
+}
+
+function getBackupBaseName(key: string): string {
+  // key format: sakura_backup_<filename><ext>_<timestamp>
+  const body = key.slice(BACKUP_PREFIX.length);
+  const lastUnderscore = body.lastIndexOf('_');
+  return lastUnderscore > 0 ? body.slice(0, lastUnderscore) : body;
+}
+
+function getBackupTimestamp(key: string): number {
+  const body = key.slice(BACKUP_PREFIX.length);
+  const lastUnderscore = body.lastIndexOf('_');
+  if (lastUnderscore < 0) return 0;
+  const ts = parseInt(body.slice(lastUnderscore + 1), 10);
+  return Number.isFinite(ts) ? ts : 0;
 }
 
 export class PlatformService {
@@ -54,6 +100,7 @@ export class PlatformService {
   public static async pickFile(options?: {
     accept?: string;
     title?: string;
+    maxBytes?: number;
   }): Promise<PickedFileResult | null> {
     if (this.isTauri()) {
       // 将来の Tauri 連携用フックポイント
@@ -82,6 +129,7 @@ export class PlatformService {
     }
 
     // ブラウザ Web File API による選択
+    const maxBytes = options?.maxBytes ?? MAX_CONFIG_FILE_SIZE_BYTES;
     return new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
@@ -93,19 +141,31 @@ export class PlatformService {
           resolve(null);
           return;
         }
+        if (file.size > maxBytes) {
+          checkConfigFileSize({ name: file.name, size: file.size });
+          resolve(null);
+          return;
+        }
 
         const reader = new FileReader();
         reader.onload = (event) => {
-          const content = (event.target?.result as string) || '';
+          const arrayBuf = event.target?.result as ArrayBuffer;
+          if (!arrayBuf) {
+            resolve(null);
+            return;
+          }
+          const rawBytes = new Uint8Array(arrayBuf);
+          const decoded = CharEncoding.decode(rawBytes);
           resolve({
             name: file.name,
             path: `(選択済み) ${file.name}`,
-            content,
+            content: decoded.text,
             size: file.size,
+            encoding: decoded.encoding,
           });
         };
         reader.onerror = () => resolve(null);
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
       };
 
       // キャンセル検知
@@ -159,19 +219,26 @@ export class PlatformService {
   }
 
   /**
-   * バックアップの保存
+   * バックアップの保存（世代上限・総数上限・サイズ上限・TTL を強制）
    */
   public static async saveBackup(
     filename: string,
     content: string,
     backupType: 'fixed_ext' | 'datetime' | 'serial' = 'fixed_ext',
     ext = '.bak',
-    _folder?: string
+    _folder?: string,
+    maxGenerations: number = 5,
+    now: number = Date.now()
   ): Promise<string> {
-    const timestamp = Date.now();
+    if (content.length > MAX_STORAGE_ENTRY_CHARS) {
+      console.warn(`Backup skipped: "${filename}" exceeds ${MAX_STORAGE_ENTRY_CHARS} chars limit.`);
+      return '';
+    }
+
+    const clampedMaxGen = Math.max(1, Math.min(50, Math.floor(maxGenerations || 5)));
     let finalExt = ext.startsWith('.') ? ext : `.${ext}`;
     if (backupType === 'datetime') {
-      const d = new Date(timestamp);
+      const d = new Date(now);
       const yyyymmdd =
         d.getFullYear().toString() +
         String(d.getMonth() + 1).padStart(2, '0') +
@@ -182,10 +249,12 @@ export class PlatformService {
         String(d.getSeconds()).padStart(2, '0');
       finalExt = `_${yyyymmdd}${finalExt}`;
     }
-    const storageKey = `sakura_backup_${filename}${finalExt}_${timestamp}`;
+    const storageKey = `${BACKUP_PREFIX}${filename}${finalExt}_${now}`;
 
     try {
+      this.pruneBackups(now, clampedMaxGen);
       localStorage.setItem(storageKey, content);
+      this.pruneBackups(now, clampedMaxGen, filename);
       return storageKey;
     } catch (e) {
       console.warn('Backup storage error (localStorage full?):', e);
@@ -194,31 +263,90 @@ export class PlatformService {
   }
 
   /**
-   * 保存済みバックアップ一覧の取得
+   * 期限切れ・世代超過・容量超過のバックアップを古いものから自動削除する
    */
-  public static listBackups(): BackupItem[] {
+  public static pruneBackups(
+    now: number = Date.now(),
+    maxGenerationsPerFile: number = 5,
+    targetFilename?: string
+  ): number {
+    let removed = 0;
+    try {
+      const items = this.listBackupsRaw();
+      const kept: BackupItem[] = [];
+
+      // 1. 保持期限 (30日) 切れを削除
+      for (const item of items) {
+        if (item.timestamp > 0 && now - item.timestamp > BACKUP_TTL_MS) {
+          localStorage.removeItem(item.key);
+          removed++;
+        } else {
+          kept.push(item);
+        }
+      }
+
+      // 2. ファイルごとの世代上限を適用（新しい順）
+      const perFileCounts = new Map<string, number>();
+      const afterGenCap: BackupItem[] = [];
+      for (const item of kept) {
+        const groupKey = targetFilename && item.filename.startsWith(targetFilename)
+          ? targetFilename
+          : getBackupBaseName(item.key).replace(/_\d{8}_\d{6}(\.[^.]*)?$/, '$1');
+        const count = perFileCounts.get(groupKey) || 0;
+        if (count >= maxGenerationsPerFile) {
+          localStorage.removeItem(item.key);
+          removed++;
+        } else {
+          perFileCounts.set(groupKey, count + 1);
+          afterGenCap.push(item);
+        }
+      }
+
+      // 3. 全体件数・全体容量上限を適用（新しい順に残し、古いものを削除）
+      let totalChars = 0;
+      let totalCount = 0;
+      for (const item of afterGenCap) {
+        if (totalCount >= MAX_TOTAL_BACKUPS || totalChars + item.size > MAX_TOTAL_BACKUP_CHARS) {
+          localStorage.removeItem(item.key);
+          removed++;
+        } else {
+          totalCount++;
+          totalChars += item.size;
+        }
+      }
+    } catch {}
+    return removed;
+  }
+
+  private static listBackupsRaw(): BackupItem[] {
     const results: BackupItem[] = [];
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && key.startsWith('sakura_backup_')) {
+        if (key && key.startsWith(BACKUP_PREFIX)) {
           const val = localStorage.getItem(key) || '';
-          // key format: sakura_backup_<filename.ext>_<timestamp>
-          const parts = key.replace('sakura_backup_', '').split('_');
-          const timestamp = parseInt(parts[parts.length - 1], 10) || 0;
-          const originalFilename = parts.slice(0, parts.length - 1).join('_');
+          const timestamp = getBackupTimestamp(key);
+          const originalFilename = getBackupBaseName(key);
           const d = new Date(timestamp);
           results.push({
             key,
             filename: originalFilename || key,
             timestamp,
             size: val.length,
-            formattedDate: d.toLocaleString('ja-JP'),
+            formattedDate: timestamp > 0 ? d.toLocaleString('ja-JP') : '不明',
           });
         }
       }
     } catch {}
     return results.sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  /**
+   * 保存済みバックアップ一覧の取得（期限切れを自動整理して返す）
+   */
+  public static listBackups(now: number = Date.now()): BackupItem[] {
+    this.pruneBackups(now, MAX_TOTAL_BACKUPS);
+    return this.listBackupsRaw();
   }
 
   /**
@@ -249,7 +377,126 @@ export class PlatformService {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && key.startsWith('sakura_backup_')) {
+        if (key && key.startsWith(BACKUP_PREFIX)) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    } catch {}
+  }
+
+  /**
+   * 自動保存データの保存（TTL 7日・件数上限・サイズ上限付き）
+   */
+  public static saveAutoSave(title: string, text: string, now: number = Date.now()): boolean {
+    if (!title || text.length > MAX_STORAGE_ENTRY_CHARS) {
+      return false;
+    }
+    const key = `${AUTOSAVE_PREFIX}${title}`;
+    const envelope: AutoSaveEnvelope = { v: 1, savedAt: now, text };
+    try {
+      localStorage.setItem(key, JSON.stringify(envelope));
+      this.pruneAutoSaves(now);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 自動保存データ一覧の取得（期限切れを自動削除し、旧形式の平文保存も互換読み取りする）
+   */
+  public static listAutoSaves(now: number = Date.now()): StoredAutoSaveItem[] {
+    const items: StoredAutoSaveItem[] = [];
+    const expiredKeys: string[] = [];
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(AUTOSAVE_PREFIX)) continue;
+        const title = key.slice(AUTOSAVE_PREFIX.length);
+        const raw = localStorage.getItem(key);
+        if (!raw) {
+          expiredKeys.push(key);
+          continue;
+        }
+
+        let text = raw;
+        let savedAt = now;
+        try {
+          const parsed = JSON.parse(raw);
+          if (
+            parsed &&
+            typeof parsed === 'object' &&
+            parsed.v === 1 &&
+            typeof parsed.text === 'string' &&
+            typeof parsed.savedAt === 'number'
+          ) {
+            text = parsed.text;
+            savedAt = parsed.savedAt;
+          }
+        } catch {
+          // 旧形式（プレーン文字列）のまま扱う
+        }
+
+        if (!text || now - savedAt > AUTOSAVE_TTL_MS) {
+          expiredKeys.push(key);
+        } else {
+          items.push({ key, title, text, savedAt });
+        }
+      }
+
+      for (const k of expiredKeys) {
+        localStorage.removeItem(k);
+      }
+    } catch {}
+
+    return items.sort((a, b) => b.savedAt - a.savedAt);
+  }
+
+  /**
+   * 期限切れ・件数超過・総容量超過の自動保存データを整理する
+   */
+  public static pruneAutoSaves(now: number = Date.now()): number {
+    let removed = 0;
+    try {
+      const items = this.listAutoSaves(now);
+      let totalChars = 0;
+      let count = 0;
+      for (const item of items) {
+        if (count >= MAX_AUTOSAVE_ENTRIES || totalChars + item.text.length > MAX_TOTAL_AUTOSAVE_CHARS) {
+          localStorage.removeItem(item.key);
+          removed++;
+        } else {
+          count++;
+          totalChars += item.text.length;
+        }
+      }
+    } catch {}
+    return removed;
+  }
+
+  /**
+   * 指定タイトルまたはキーの自動保存データを削除する
+   */
+  public static removeAutoSave(titleOrKey: string): void {
+    try {
+      const key = titleOrKey.startsWith(AUTOSAVE_PREFIX)
+        ? titleOrKey
+        : `${AUTOSAVE_PREFIX}${titleOrKey}`;
+      localStorage.removeItem(key);
+    } catch {}
+  }
+
+  /**
+   * すべての自動保存データを削除する
+   */
+  public static clearAllAutoSaves(): void {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(AUTOSAVE_PREFIX)) {
           keysToRemove.push(key);
         }
       }

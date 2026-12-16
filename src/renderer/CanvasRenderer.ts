@@ -74,8 +74,17 @@ export class CanvasRenderer {
     this.theme = { ...this.theme, ...theme };
   }
 
-  public getGutterWidth(showLineNumbers: boolean = true): number {
-    return showLineNumbers ? this.gutterWidth : 0;
+  public calculateGutterWidth(lineCount: number, charWidth: number): number {
+    const digits = Math.max(3, String(Math.max(1, lineCount)).length);
+    return Math.max(32, Math.round((digits + 1.5) * charWidth + 14));
+  }
+
+  public getGutterWidth(showLineNumbers: boolean = true, lineCount?: number, charWidth?: number): number {
+    if (!showLineNumbers) return 0;
+    if (lineCount !== undefined && charWidth !== undefined) {
+      this.gutterWidth = this.calculateGutterWidth(lineCount, charWidth);
+    }
+    return this.gutterWidth;
   }
 
   public getRulerHeight(showRuler: boolean = true): number {
@@ -126,6 +135,9 @@ export class CanvasRenderer {
     const { width, height, scrollTop, scrollLeft } = viewport;
     const { charWidth, fullCharWidth, baseline, fontFamily, fontSize } = metrics;
     const lineHeight = metrics.lineHeight + (windowSettings.lineSpacing || 0);
+
+    // 行数に応じた可変ガター幅を動的算出
+    this.gutterWidth = this.calculateGutterWidth(buffer.getLineCount(), charWidth);
     const gutterWidth = windowSettings.showLineNumbers ? this.gutterWidth : 0;
     const rulerHeight = windowSettings.showRuler ? this.rulerHeight : 0;
 
@@ -330,11 +342,14 @@ export class CanvasRenderer {
 
         ctx.font = `${isBold ? 'bold ' : ''}${fontSize}px ${fontFamily}`;
 
-        for (let ci = overlapStart; ci < overlapEnd; ci++) {
-          const char = lineText[ci];
+        for (let ci = overlapStart; ci < overlapEnd; ) {
+          const code = lineText.charCodeAt(ci);
+          const isSurrogate = (code >= 0xd800 && code <= 0xdbff) && (ci + 1 < lineText.length);
+          const char = isSurrogate ? lineText.slice(ci, ci + 2) : lineText[ci];
+          const charStep = isSurrogate ? 2 : 1;
           const localIdx = ci - span.startCharIndex;
           const vCol = span.visualColumns[localIdx] || 0;
-          const nextVCol = span.visualColumns[localIdx + 1] || (vCol + 1);
+          const nextVCol = span.visualColumns[localIdx + charStep] || (vCol + (isSurrogate ? 2 : 1));
           const charX = textAreaX + (vCol * charWidth - scrollLeft);
 
           // 全角空白記号
@@ -350,11 +365,13 @@ export class CanvasRenderer {
             const nextX = textAreaX + (nextVCol * charWidth - scrollLeft);
             SymbolRenderer.drawTab(ctx, charX, nextX, rowY, lineHeight);
           }
-          // 通常文字
+          // 通常文字（サロゲートペア含む）
           else if (char !== ' ' && char !== '\t' && char !== '\u3000') {
             ctx.fillStyle = tokenColor;
             ctx.fillText(char, charX, rowY + baseline);
           }
+
+          ci += charStep;
         }
 
         // 下線描画 (URL またはカラー設定で下線指定されている場合)

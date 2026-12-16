@@ -6,13 +6,17 @@ export interface SearchOptions {
   isRegex: boolean;
   matchCase: boolean;
   matchWholeWord: boolean;
+  wrapAround?: boolean; // 先頭(末尾)から再検索する
+  notifyNotFound?: boolean; // 見つからないときに通知する
 }
 
 export interface SearchMatch {
   line: number;
   startCol: number;
+  endLine?: number;
   endCol: number;
   matchedText: string;
+  wrapped?: boolean; // 循環検索でマッチしたか
 }
 
 export interface GrepFileResult {
@@ -23,16 +27,187 @@ export interface GrepFileResult {
   lineText: string;
 }
 
+export const MAX_REGEX_PATTERN_LENGTH = 500;
+export const MAX_REGEX_QUANTIFIER = 1000;
+
+export interface RegexSafetyResult {
+  safe: boolean;
+  reason?: string;
+}
+
 export class SearchEngine {
+  /**
+   * 文字列を正規表現リテラルとして安全にエスケープする
+   */
+  public static escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /**
+   * 壊滅的バックトラッキング (ReDoS) を引き起こしやすい正規表現パターンを静的に検出して拒否する
+   */
+  public static validateRegexSafety(pattern: string): RegexSafetyResult {
+    if (pattern.length > MAX_REGEX_PATTERN_LENGTH) {
+      return {
+        safe: false,
+        reason: `正規表現パターンが長すぎます（上限 ${MAX_REGEX_PATTERN_LENGTH} 文字）。`,
+      };
+    }
+
+    let inCharClass = false;
+    let escaped = false;
+    let maxGroupDepth = 0;
+
+    interface GroupFrame {
+      hasUnboundedQuantifier: boolean;
+      hasAlternation: boolean;
+      branchStart: number;
+      branches: string[];
+    }
+    const groupStack: GroupFrame[] = [];
+
+    const readQuantifierAt = (index: number): { endIndex: number; unbounded: boolean; repeats: boolean; tooLarge: boolean } | null => {
+      const ch = pattern[index];
+      if (ch === '+' || ch === '*') {
+        let end = index + 1;
+        if (pattern[end] === '?') end++;
+        return { endIndex: end, unbounded: true, repeats: true, tooLarge: false };
+      }
+      if (ch === '{') {
+        const rest = pattern.slice(index);
+        const m = rest.match(/^\{(\d+)(?:,(\d*))?\}\??/);
+        if (m) {
+          const min = parseInt(m[1], 10);
+          const hasComma = m[0].includes(',');
+          const max = m[2] ? parseInt(m[2], 10) : hasComma ? Infinity : min;
+          const tooLarge = min > MAX_REGEX_QUANTIFIER || (Number.isFinite(max) && max > MAX_REGEX_QUANTIFIER);
+          const unbounded = max === Infinity || max - min > 1;
+          const repeats = max > 1;
+          return { endIndex: index + m[0].length, unbounded, repeats, tooLarge };
+        }
+      }
+      return null;
+    };
+
+    for (let i = 0; i < pattern.length; i++) {
+      const ch = pattern[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (inCharClass) {
+        if (ch === ']') inCharClass = false;
+        continue;
+      }
+      if (ch === '[') {
+        inCharClass = true;
+        continue;
+      }
+      if (ch === '(') {
+        groupStack.push({
+          hasUnboundedQuantifier: false,
+          hasAlternation: false,
+          branchStart: i + 1,
+          branches: [],
+        });
+        if (groupStack.length > maxGroupDepth) {
+          maxGroupDepth = groupStack.length;
+        }
+        if (maxGroupDepth > 15) {
+          return { safe: false, reason: '正規表現のグループネストが深すぎます。' };
+        }
+        continue;
+      }
+      if (ch === '|' && groupStack.length > 0) {
+        const top = groupStack[groupStack.length - 1];
+        top.hasAlternation = true;
+        top.branches.push(pattern.slice(top.branchStart, i));
+        top.branchStart = i + 1;
+        continue;
+      }
+      if (ch === ')') {
+        const popped = groupStack.pop();
+        if (popped) {
+          popped.branches.push(pattern.slice(popped.branchStart, i));
+          const q = readQuantifierAt(i + 1);
+          if (q) {
+            if (q.tooLarge) {
+              return { safe: false, reason: `正規表現の繰り返し回数が大きすぎます（上限 ${MAX_REGEX_QUANTIFIER}）。` };
+            }
+            if (q.repeats && popped.hasUnboundedQuantifier) {
+              return {
+                safe: false,
+                reason: 'ネストされた量指定子（ReDoSリスクのあるパターン）が検出されたため実行を中止しました。',
+              };
+            }
+            // 重複・包含関係にある分岐に繰り返しが付くパターン (例: (a|aa)+, (a|a)+)
+            if (q.repeats && popped.hasAlternation && popped.branches.length >= 2) {
+              const cleaned = popped.branches.map((b) => b.replace(/^\?(?:[:=!]|<[=!])/, ''));
+              for (let a = 0; a < cleaned.length; a++) {
+                for (let b = a + 1; b < cleaned.length; b++) {
+                  const ba = cleaned[a];
+                  const bb = cleaned[b];
+                  if (
+                    ba.length > 0 &&
+                    bb.length > 0 &&
+                    /^[a-zA-Z0-9_]+$/.test(ba) &&
+                    /^[a-zA-Z0-9_]+$/.test(bb) &&
+                    (ba === bb || ba.startsWith(bb) || bb.startsWith(ba))
+                  ) {
+                    return {
+                      safe: false,
+                      reason: '曖昧な分岐と繰り返しの組み合わせ（ReDoSリスク）が検出されたため実行を中止しました。',
+                    };
+                  }
+                }
+              }
+            }
+            if (groupStack.length > 0 && (q.unbounded || popped.hasUnboundedQuantifier)) {
+              groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+            }
+            i = q.endIndex - 1;
+          } else if (popped.hasUnboundedQuantifier && groupStack.length > 0) {
+            groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+          }
+        }
+        continue;
+      }
+
+      const q = readQuantifierAt(i);
+      if (q) {
+        if (q.tooLarge) {
+          return { safe: false, reason: `正規表現の繰り返し回数が大きすぎます（上限 ${MAX_REGEX_QUANTIFIER}）。` };
+        }
+        if (q.unbounded && groupStack.length > 0) {
+          groupStack[groupStack.length - 1].hasUnboundedQuantifier = true;
+        }
+        i = q.endIndex - 1;
+      }
+    }
+
+    return { safe: true };
+  }
+
   /**
    * 現在のバッファ内を前方検索
    */
   public static findNext(
     buffer: TextBuffer,
     options: SearchOptions,
-    fromPos: Position
+    fromPos: Position,
+    wrapAround: boolean = true
   ): SearchMatch | null {
     if (!options.query) return null;
+    const shouldWrap = options.wrapAround !== undefined ? options.wrapAround : wrapAround;
+
+    const isMultiLine = options.query.includes('\n') || (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
+    if (isMultiLine) {
+      return this.findNextMultiLine(buffer, options, fromPos, shouldWrap);
+    }
 
     const lineCount = buffer.getLineCount();
     const regex = this.buildRegex(options);
@@ -66,6 +241,8 @@ export class SearchEngine {
       }
     }
 
+    if (!shouldWrap) return null;
+
     // ループして先頭行から現在位置まで
     for (let l = 0; l <= fromPos.line; l++) {
       const lineText = buffer.getLine(l);
@@ -78,6 +255,7 @@ export class SearchEngine {
           startCol: m.index,
           endCol: m.index + m[0].length,
           matchedText: m[0],
+          wrapped: true,
         };
       }
     }
@@ -91,9 +269,17 @@ export class SearchEngine {
   public static findPrevious(
     buffer: TextBuffer,
     options: SearchOptions,
-    fromPos: Position
+    fromPos: Position,
+    wrapAround: boolean = true
   ): SearchMatch | null {
     if (!options.query) return null;
+    const shouldWrap = options.wrapAround !== undefined ? options.wrapAround : wrapAround;
+
+    const isMultiLine = options.query.includes('\n') || (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
+    if (isMultiLine) {
+      return this.findPreviousMultiLine(buffer, options, fromPos, shouldWrap);
+    }
+
     const regex = this.buildRegex(options, 'g');
     if (!regex) return null;
 
@@ -132,6 +318,8 @@ export class SearchEngine {
       }
     }
 
+    if (!shouldWrap) return null;
+
     // 末尾から現在行までループ
     for (let l = lineCount - 1; l >= fromPos.line; l--) {
       const lineText = buffer.getLine(l);
@@ -146,12 +334,201 @@ export class SearchEngine {
             startCol: minCol + last.index,
             endCol: minCol + last.index + last[0].length,
             matchedText: last[0],
+            wrapped: true,
           };
         }
       }
     }
 
     return null;
+  }
+
+  /**
+   * オフセット位置とマッチ文字列から SearchMatch を生成（複数行マッチの endLine/endCol 対応）
+   */
+  private static offsetToMatch(
+    buffer: TextBuffer,
+    matchOffset: number,
+    matchedText: string,
+    wrapped?: boolean
+  ): SearchMatch | null {
+    const lineCount = buffer.getLineCount();
+    let curOffset = 0;
+    let startLine = -1;
+    let startCol = -1;
+
+    for (let l = 0; l < lineCount; l++) {
+      const lineLen = buffer.getLine(l).length;
+      const endingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
+      const nextOffset = curOffset + lineLen + endingLen;
+
+      if (startLine === -1 && matchOffset >= curOffset && matchOffset <= curOffset + lineLen) {
+        startLine = l;
+        startCol = matchOffset - curOffset;
+        break;
+      }
+      curOffset = nextOffset;
+    }
+
+    if (startLine === -1) return null;
+
+    const matchLines = matchedText.split(/\r\n|\r|\n/);
+    const endLine = startLine + matchLines.length - 1;
+    const endCol =
+      matchLines.length === 1
+        ? startCol + matchedText.length
+        : matchLines[matchLines.length - 1].length;
+
+    return {
+      line: startLine,
+      startCol,
+      endLine,
+      endCol,
+      matchedText,
+      wrapped,
+    };
+  }
+
+  /**
+   * 複数行にまたがる前方検索
+   */
+  private static findNextMultiLine(
+    buffer: TextBuffer,
+    options: SearchOptions,
+    fromPos: Position,
+    wrapAround: boolean
+  ): SearchMatch | null {
+    const fullText = buffer.getText();
+    const regex = this.buildRegex(options);
+    if (!regex) return null;
+
+    // fromPos のオフセットを計算
+    let fromOffset = 0;
+    const lineCount = buffer.getLineCount();
+    for (let l = 0; l < fromPos.line && l < lineCount; l++) {
+      const lineEndingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
+      fromOffset += buffer.getLine(l).length + lineEndingLen;
+    }
+    fromOffset += fromPos.column;
+
+    // fromOffset 以降を検索
+    const afterText = fullText.substring(fromOffset);
+    const m = afterText.match(regex);
+    let matchOffset = -1;
+    let matchedText = '';
+    let isWrapped = false;
+
+    if (m && m.index !== undefined) {
+      matchOffset = fromOffset + m.index;
+      matchedText = m[0];
+    } else if (wrapAround) {
+      const beforeText = fullText.substring(0, fromOffset);
+      const mWrap = beforeText.match(regex);
+      if (mWrap && mWrap.index !== undefined) {
+        matchOffset = mWrap.index;
+        matchedText = mWrap[0];
+        isWrapped = true;
+      }
+    }
+
+    if (matchOffset < 0) return null;
+
+    return this.offsetToMatch(buffer, matchOffset, matchedText, isWrapped);
+  }
+
+  /**
+   * 複数行にまたがる後方検索
+   */
+  private static findPreviousMultiLine(
+    buffer: TextBuffer,
+    options: SearchOptions,
+    fromPos: Position,
+    wrapAround: boolean
+  ): SearchMatch | null {
+    const fullText = buffer.getText();
+    const regex = this.buildRegex(options, 'g');
+    if (!regex) return null;
+
+    // fromPos のオフセットを計算
+    let fromOffset = 0;
+    const lineCount = buffer.getLineCount();
+    for (let l = 0; l < fromPos.line && l < lineCount; l++) {
+      const lineEndingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
+      fromOffset += buffer.getLine(l).length + lineEndingLen;
+    }
+    fromOffset += fromPos.column;
+
+    const matches = [...fullText.matchAll(regex)];
+    let targetMatch: RegExpExecArray | null = null;
+    let isWrapped = false;
+    for (const m of matches) {
+      if (m.index !== undefined && m.index < fromOffset) {
+        targetMatch = m;
+      }
+    }
+
+    if (!targetMatch && wrapAround && matches.length > 0) {
+      targetMatch = matches[matches.length - 1];
+      isWrapped = true;
+    }
+
+    if (!targetMatch || targetMatch.index === undefined) return null;
+
+    return this.offsetToMatch(buffer, targetMatch.index, targetMatch[0], isWrapped);
+  }
+
+  /**
+   * テキスト全体の一括置換（巻き戻りや無限ループのない安全な単一パス実行）
+   */
+  public static replaceAll(
+    buffer: TextBuffer,
+    options: SearchOptions,
+    replaceText: string
+  ): number {
+    if (!options.query) return 0;
+
+    let processedReplaceText = replaceText;
+    if (options.isRegex) {
+      processedReplaceText = processedReplaceText
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\r/g, '\r');
+    }
+
+    const isMultiLine =
+      options.query.includes('\n') ||
+      processedReplaceText.includes('\n') ||
+      processedReplaceText.includes('\r') ||
+      (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
+
+    const regex = this.buildRegex(options, 'g');
+    if (!regex) return 0;
+
+    if (isMultiLine) {
+      const fullText = buffer.getText();
+      regex.lastIndex = 0;
+      const matches = fullText.match(regex);
+      if (!matches || matches.length === 0) return 0;
+      regex.lastIndex = 0;
+      const newText = fullText.replace(regex, processedReplaceText);
+      buffer.setText(newText);
+      return matches.length;
+    }
+
+    let totalCount = 0;
+    const lineCount = buffer.getLineCount();
+    for (let l = 0; l < lineCount; l++) {
+      const lineText = buffer.getLine(l);
+      regex.lastIndex = 0;
+      const matches = lineText.match(regex);
+      if (matches && matches.length > 0) {
+        totalCount += matches.length;
+        regex.lastIndex = 0;
+        const newLineText = lineText.replace(regex, processedReplaceText);
+        buffer.replaceLine(l, newLineText);
+      }
+    }
+    return totalCount;
   }
 
   /**
@@ -189,9 +566,19 @@ export class SearchEngine {
     return matches ? matches.length : 0;
   }
 
-  private static buildRegex(options: SearchOptions, flags: string = ''): RegExp | null {
-    let { query, isRegex, matchCase, matchWholeWord } = options;
-    if (!query) return null;
+  public static buildRegexWithError(
+    options: SearchOptions,
+    flags: string = ''
+  ): { regex: RegExp | null; error?: string } {
+    const { query, isRegex, matchCase, matchWholeWord } = options;
+    if (!query) return { regex: null };
+
+    if (isRegex) {
+      const safety = this.validateRegexSafety(query);
+      if (!safety.safe) {
+        return { regex: null, error: safety.reason };
+      }
+    }
 
     let flagStr = flags;
     if (!matchCase && !flagStr.includes('i')) {
@@ -199,13 +586,20 @@ export class SearchEngine {
     }
 
     try {
-      let pattern = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let pattern = isRegex
+        ? query.replace(/\\R/g, '(?:\\r\\n|\\r|\\n)')
+        : this.escapeRegExp(query);
       if (matchWholeWord) {
         pattern = `\\b${pattern}\\b`;
       }
-      return new RegExp(pattern, flagStr);
-    } catch {
-      return null;
+      return { regex: new RegExp(pattern, flagStr) };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { regex: null, error: `無効な正規表現です: ${msg}` };
     }
+  }
+
+  public static buildRegex(options: SearchOptions, flags: string = ''): RegExp | null {
+    return this.buildRegexWithError(options, flags).regex;
   }
 }

@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
-import type { SearchOptions } from '../../../core/search/SearchEngine';
+import React, { useRef, useState } from 'react';
+import { SearchEngine, type SearchOptions } from '../../../core/search/SearchEngine';
+import {
+  matchesWildcardPattern,
+  replaceTextForGrep,
+  searchLinesForGrep,
+} from '../../../core/search/GrepEngine';
 import { CharEncoding } from '../../../core/encoding/CharEncoding';
+import { MAX_GREP_FILE_SIZE_BYTES } from '../../../core/platform/FileLimits';
 
 export interface GrepExecuteParams {
   query: string;
@@ -19,7 +25,15 @@ export interface GrepResultItem {
   filePath: string;
   line: number;
   column: number;
+  encoding?: string;
   lineText: string;
+}
+
+export interface GrepFolderSummary {
+  results: GrepResultItem[];
+  replacedCount: number;
+  modifiedFileCount: number;
+  skippedFileCount: number;
 }
 
 interface GrepDialogProps {
@@ -27,7 +41,11 @@ interface GrepDialogProps {
   isReplaceMode?: boolean;
   currentFileName: string;
   onClose: () => void;
-  onExecuteGrep: (params: GrepExecuteParams, folderResults?: GrepResultItem[]) => void;
+  onExecuteGrep: (
+    params: GrepExecuteParams,
+    folderResults?: GrepResultItem[],
+    folderSummary?: GrepFolderSummary
+  ) => void;
 }
 
 export const GrepDialog: React.FC<GrepDialogProps> = ({
@@ -47,6 +65,7 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
   const [matchWholeWord, setMatchWholeWord] = useState(false);
   const [subFolders, setSubFolders] = useState(true);
   const [isSearching, setIsSearching] = useState(false);
+  const selectedDirHandleRef = useRef<any>(null);
 
   if (!isOpen) return null;
 
@@ -56,19 +75,57 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
       return;
     }
 
+    const searchOptions: SearchOptions = {
+      query,
+      isRegex,
+      matchCase,
+      matchWholeWord,
+    };
+
+    const { regex, error } = SearchEngine.buildRegexWithError(searchOptions, '');
+    if (!regex) {
+      alert(error || '無効な検索条件です。');
+      return;
+    }
+
     if (targetScope === 'folder') {
       if ('showDirectoryPicker' in window) {
         try {
+          const mode = isReplaceMode ? 'readwrite' : 'read';
+          let dirHandle = selectedDirHandleRef.current;
+
+          if (!dirHandle) {
+            dirHandle = await (window as any).showDirectoryPicker({ mode });
+            selectedDirHandleRef.current = dirHandle;
+            setFolderPath(dirHandle.name);
+          } else if (isReplaceMode && typeof dirHandle.queryPermission === 'function') {
+            let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
+            if (perm !== 'granted') {
+              perm = await dirHandle.requestPermission({ mode: 'readwrite' });
+            }
+            if (perm !== 'granted') {
+              alert('フォルダへの書き込み権限が許可されなかったため、Grep置換を中止しました。');
+              return;
+            }
+          }
+
+          if (isReplaceMode) {
+            const ok = window.confirm(
+              `フォルダ「${dirHandle.name}」内の対象ファイル（${filePattern || '*.*'}）を直接書き換えて置換します。\n` +
+                `この操作は元に戻せません。実行しますか？`
+            );
+            if (!ok) return;
+          }
+
           setIsSearching(true);
-          const dirHandle = await (window as any).showDirectoryPicker();
-          const collector: GrepResultItem[] = [];
-          const searchOptions: SearchOptions = {
-            query,
-            isRegex,
-            matchCase,
-            matchWholeWord,
+          const summary: GrepFolderSummary = {
+            results: [],
+            replacedCount: 0,
+            modifiedFileCount: 0,
+            skippedFileCount: 0,
           };
-          await scanDirectory(dirHandle, dirHandle.name, searchOptions, collector);
+
+          await scanDirectory(dirHandle, dirHandle.name, searchOptions, summary);
           setIsSearching(false);
           onClose();
           onExecuteGrep(
@@ -83,12 +140,14 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
               matchWholeWord,
               subFolders,
             },
-            collector
+            summary.results,
+            summary
           );
         } catch (err: any) {
           setIsSearching(false);
-          if (err.name !== 'AbortError') {
+          if (err?.name !== 'AbortError') {
             console.error(err);
+            alert(`フォルダGrep処理中にエラーが発生しました: ${err?.message || err}`);
           }
         }
       } else {
@@ -126,41 +185,74 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
     dirHandle: any,
     currentPath: string,
     options: SearchOptions,
-    collector: GrepResultItem[]
+    summary: GrepFolderSummary
   ) => {
     for await (const entry of dirHandle.values()) {
+      if (summary.results.length >= 2000 && !isReplaceMode) return;
+
       if (entry.kind === 'file') {
-        if (/\.(txt|c|cpp|h|hpp|js|ts|tsx|jsx|json|py|html|css|md|log|ini|csv)$/i.test(entry.name)) {
-          try {
-            const file = await entry.getFile();
-            const arrayBuffer = await file.arrayBuffer();
-            const decoded = CharEncoding.decode(new Uint8Array(arrayBuffer));
-            const lines = decoded.text.split(/\r\n|\r|\n/);
+        if (!matchesWildcardPattern(entry.name, filePattern)) continue;
+        try {
+          const file: File = await entry.getFile();
+          if (file.size > MAX_GREP_FILE_SIZE_BYTES) {
+            summary.skippedFileCount++;
+            continue;
+          }
+          const arrayBuffer = await file.arrayBuffer();
+          const rawBytes = new Uint8Array(arrayBuffer);
+          if (CharEncoding.checkHasNullBytes(rawBytes)) {
+            summary.skippedFileCount++;
+            continue;
+          }
+          const decoded = CharEncoding.decode(rawBytes);
 
-            const regex = new RegExp(
-              options.isRegex ? options.query : options.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-              options.matchCase ? 'g' : 'gi'
-            );
+          if (isReplaceMode) {
+            const repRes = replaceTextForGrep(decoded.text, options, replaceText);
+            if (repRes.replacedCount > 0 && repRes.newText !== decoded.text) {
+              const encoded = CharEncoding.encode(repRes.newText, decoded.encoding);
+              const writable = await entry.createWritable();
+              await writable.write(encoded);
+              await writable.close();
 
-            for (let i = 0; i < lines.length; i++) {
-              const lineText = lines[i];
-              if (regex.test(lineText)) {
-                collector.push({
+              summary.replacedCount += repRes.replacedCount;
+              summary.modifiedFileCount++;
+              for (const m of repRes.matches) {
+                if (summary.results.length >= 2000) break;
+                summary.results.push({
                   fileName: entry.name,
                   filePath: `${currentPath}\\${entry.name}`,
-                  line: i + 1,
-                  column: 1,
-                  lineText: lineText.trim(),
+                  line: m.line,
+                  column: m.column,
+                  encoding: decoded.encoding,
+                  lineText: m.lineText.trim(),
                 });
-                if (collector.length >= 1000) return;
               }
             }
-          } catch (e) {
-            // スキップ
+          } else {
+            const lines = decoded.text.split(/\r\n|\r|\n/);
+            const { matches } = searchLinesForGrep(lines, options, 2000 - summary.results.length);
+            for (const m of matches) {
+              summary.results.push({
+                fileName: entry.name,
+                filePath: `${currentPath}\\${entry.name}`,
+                line: m.line,
+                column: m.column,
+                encoding: decoded.encoding,
+                lineText: m.lineText.trim(),
+              });
+              if (summary.results.length >= 2000) return;
+            }
           }
+        } catch {
+          summary.skippedFileCount++;
         }
-      } else if (entry.kind === 'directory' && subFolders && !entry.name.startsWith('.') && entry.name !== 'node_modules') {
-        await scanDirectory(entry, `${currentPath}\\${entry.name}`, options, collector);
+      } else if (
+        entry.kind === 'directory' &&
+        subFolders &&
+        !entry.name.startsWith('.') &&
+        entry.name !== 'node_modules'
+      ) {
+        await scanDirectory(entry, `${currentPath}\\${entry.name}`, options, summary);
       }
     }
   };
@@ -263,9 +355,9 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
               <input
                 type="text"
                 value={folderPath}
-                onChange={(e) => setFolderPath(e.target.value)}
+                readOnly
                 placeholder="フォルダを選択してください"
-                style={{ flex: 1, padding: '3px 6px', border: '1px solid #7f9db9', backgroundColor: '#ffffff' }}
+                style={{ flex: 1, padding: '3px 6px', border: '1px solid #7f9db9', backgroundColor: '#f9f9f9' }}
               />
               <button
                 type="button"
@@ -273,7 +365,10 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
                 onClick={async () => {
                   if ('showDirectoryPicker' in window) {
                     try {
-                      const dirHandle = await (window as any).showDirectoryPicker();
+                      const dirHandle = await (window as any).showDirectoryPicker({
+                        mode: isReplaceMode ? 'readwrite' : 'read',
+                      });
+                      selectedDirHandleRef.current = dirHandle;
                       setFolderPath(dirHandle.name);
                     } catch {}
                   } else {

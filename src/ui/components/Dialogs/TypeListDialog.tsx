@@ -1,6 +1,8 @@
 import React, { useState, useRef } from 'react';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { DEFAULT_TYPE_SETTINGS } from '../../../core/config/TypeSettingsModel';
+import { validateTypeSettingItem } from '../../../core/config/SettingsValidator';
+import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface TypeListDialogProps {
   isOpen: boolean;
@@ -143,18 +145,23 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
     }
   };
 
-  // インポート (実ファイル読み込み)
+  // インポート (実ファイル読み込み・スキーマ検証付き)
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const text = event.target?.result as string;
         const parsed = JSON.parse(text);
-        if (parsed && typeof parsed.name === 'string') {
+        const validated = validateTypeSettingItem(parsed);
+        if (validated) {
           const importedItem: TypeSettingItem = {
-            ...parsed,
+            ...validated,
             id: `type-${Date.now()}`,
           };
           const newList = [...typeSettingsList, importedItem];

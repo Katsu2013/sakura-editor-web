@@ -109,6 +109,7 @@ export class TextBuffer {
   }
 
   public convertAllLineEndings(targetEnding: LineEnding): void {
+    this.version++;
     for (let i = 0; i < this.lineEndings.length; i++) {
       this.lineEndings[i] = targetEnding;
     }

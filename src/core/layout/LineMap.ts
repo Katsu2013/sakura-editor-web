@@ -32,6 +32,44 @@ export class LineMap {
     this.logicalToSpanIndex = newLogicalMap;
   }
 
+  /**
+   * 指定論理行のレイアウトのみを再計算して差分更新（高速タイピング用）
+   */
+  public updateLogicalLine(logicalLine: number, windowColumns: number = 80): void {
+    const totalLines = this.buffer.getLineCount();
+    if (
+      logicalLine < 0 ||
+      logicalLine >= totalLines ||
+      this.logicalToSpanIndex.length !== totalLines
+    ) {
+      this.rebuildAll(windowColumns);
+      return;
+    }
+
+    const startSpanIdx = this.logicalToSpanIndex[logicalLine] ?? 0;
+    const nextStartSpanIdx =
+      logicalLine + 1 < totalLines
+        ? (this.logicalToSpanIndex[logicalLine + 1] ?? this.spans.length)
+        : this.spans.length;
+    const oldSpanCount = nextStartSpanIdx - startSpanIdx;
+
+    const lineText = this.buffer.getLine(logicalLine);
+    const newSpans = this.layoutEngine.layoutLogicalLine(logicalLine, lineText, windowColumns);
+    const delta = newSpans.length - oldSpanCount;
+
+    // spans を差分置換
+    this.spans.splice(startSpanIdx, oldSpanCount, ...newSpans);
+
+    // 後続の logicalToSpanIndex をオフセット更新
+    if (delta !== 0) {
+      for (let l = logicalLine + 1; l < totalLines; l++) {
+        if (this.logicalToSpanIndex[l] !== undefined) {
+          this.logicalToSpanIndex[l] += delta;
+        }
+      }
+    }
+  }
+
   public getVisualLineCount(): number {
     return this.spans.length;
   }

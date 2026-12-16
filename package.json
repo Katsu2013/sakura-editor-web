@@ -2,12 +2,13 @@
   "name": "sakura-editor-web",
   "private": true,
   "version": "2.4.3",
-  "description": "Sakura Editor 32bit Ver. 2.4.3.7173 full clone on Web (React 19 + TypeScript + Canvas)",
+  "description": "Unofficial Web text editor inspired by Sakura Editor 2.4.3 (React 19 + TypeScript + Canvas)",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "oxlint": "^1.81.0",
     "typescript": "~6.0.2",
-    "vite": "^8.3.0"
+    "vite": "^8.3.0",
+    "vitest": "^5.0.4"
   }
 }

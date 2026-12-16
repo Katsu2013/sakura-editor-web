@@ -127,7 +127,7 @@ export const OutlineDialog: React.FC<OutlineDialogProps> = ({
       }
 
       // 5. テキスト文書トピック記号 (■, ◆, ●, 【】, 第X章, 1., 1.1)
-      const topicMatch = trimmed.match(/^([■◆★●▼▲・]|\d+[\.\．]|\【[^\】]+\】|第[0-9一二三四五六七八九十]+[章節])\s*(.*)$/);
+      const topicMatch = trimmed.match(/^([■◆★●▼▲・]|\d+[.．]|【[^】]+】|第[0-9一二三四五六七八九十]+[章節])\s*(.*)$/);
       if (topicMatch) {
         result.push({
           line: i + 1,

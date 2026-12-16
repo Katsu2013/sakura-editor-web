@@ -7,7 +7,7 @@ interface TitleBarProps {
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({ title, isModified }) => {
-  const displayTitle = `${title}${isModified ? ' *' : ''} - サクラエディタ32bit 2.4.3.7173`;
+  const displayTitle = `${title}${isModified ? ' *' : ''} - Sakura Editor Web (非公式クローン)`;
 
   return (
     <div

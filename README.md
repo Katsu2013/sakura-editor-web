@@ -1,10 +1,11 @@
-# 🌸 サクラエディタ Web SPA (Sakura Editor for Web)
+# 🌸 Sakura Editor Web (非公式 Web クローン / Unofficial)
 
-> **Windows向け定番テキストエディタ「サクラエディタ (Sakura Editor 32bit Ver. 2.4.3.7173)」をモダンWeb技術（React 19 + TypeScript + HTML5 Canvas）で完全クローン・再現したWebアプリケーション。**
+> [!NOTE]
+> **非公式プロジェクトについて:** 本アプリケーションは、Windows向けテキストエディタ「サクラエディタ（Sakura Editor / 参考バージョン 2.4.3.7173）」の操作性やクラシックUIを参考に、React 19 + TypeScript + HTML5 Canvas でゼロから独立実装した**非公式のWebクローン**です。本家サクラエディタ開発プロジェクト（Sakura-Editor Project）とは無関係であり、本家のソースコード・バイナリ・画像資産は含まれていません。
 
-[![Version](https://img.shields.io/badge/version-2.4.3.7173-pink.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-2.4.3-pink.svg)](package.json)
 [![React](https://img.shields.io/badge/React-19.2-61dafb.svg)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.x-blue.svg)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-646cff.svg)](https://vite.dev/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -12,26 +13,26 @@
 
 ## 📖 概要 (Overview)
 
-長年にわたり多くの開発者・執筆者に愛用されてきた国産テキストエディタ「サクラエディタ」の外観・操作性・記号描画・設定体系を、ブラウザ環境（SPA）上で忠実に再現したプロジェクトです。
+長年にわたり多くの開発者・執筆者に愛用されてきた国産テキストエディタ「サクラエディタ」の外観・操作性・記号描画・設定体系を参考に、ブラウザ環境（SPA）上で再実装した非公式プロジェクトです。
 
-ピクセルパーフェクトなHTML5 Canvas 2D仮想レンダリングエンジンと、不可視 Native Input Bridge による正確な日本語IMEインライン入力を備え、デスクトップ版と遜色のない快適なタイピングと編集体験を提供します。
+HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input Bridge による日本語 IME インライン入力を備え、ブラウザ上で軽快な編集体験を目指しています。
 
 ---
 
 ## ✨ 主な機能 (Key Features)
 
-* **Win32 Classic UI 完全再現**:
+* **Win32 Classic UI の再現**:
   * タイトルバー（未保存マーク `*`、ドキュメントタイトル同期）
-  * メニューバー（ファイル〜ヘルプの全8大メニュー、アクセスキー `Alt+キー`、動的グレーアウト、サブメニュー）
-  * ツールバー（実機アイコン、クラシック/フラットボタンスタイル切替、有効/無効状態同期）
+  * メニューバー（ファイル〜ヘルプの8大メニュー、アクセスキー `Alt+キー`、動的グレーアウト、サブメニュー）
+  * ツールバー（独自作成の Win32 風 SVG アイコン & Lucide アイコン、クラシック/フラットボタンスタイル切替、有効/無効状態同期）
   * タブバー（上部/下部配置切替、右端ドロップダウン `▼` & タブ終了 `✕`、右クリックコンテキストメニュー）
   * **ファンクションキーバー**（`F1`〜`F12`、`Shift` 押下時 `S+F1..S+F12`、`Ctrl` 押下時 `C+F1..C+F12` の動的ラベル切り替えと直接実行）
   * ステータスバー（選択文字/行数連動、カーソル行・桁ジャンプ、文字コード/改行指定、INS/OVR、REC表示）
 * **Canvas 2D 描画エンジン**:
-  * 仮想スクロール最適化（数万行のファイルでも高速・低メモリで描画）
+  * 仮想スクロール最適化（大きなテキストファイルでも軽快に描画）
   * 桁ルーラー（10桁目盛り数字、5桁中目盛り、1桁ドット、折り返し赤三角マーカー、下端青実線 `#0000cc`）
   * 行番号・Gutter（論理行/表示行切替、青色しおりバッジ、緑色変更行バー、DIFF差分マーカー）
-  * **サクラエディタ固有の特殊記号**:
+  * **サクラエディタ風の特殊記号可視化**:
     * 全角空白: SeaGreen枠 `□`（`#2e8b57`）
     * 半角空白: 中黒 `·`
     * TAB: RoyalBlue水平矢印 `────>`（`#4169e1`）
@@ -39,23 +40,45 @@
     * **[EOF] 記号**: ティール色角丸バッジ `[EOF]` ＋ ウィンドウ全幅に伸びる青下線（`#0000cc`）
 * **編集 & 文字種変換**:
   * 矩形選択（`Alt`+ドラッグ）、矩形貼り付け（`Shift+F9`）、矩形文字種変換
-  * 文字種変換（大文字/小文字、全角/半角、カタカナ/ひらがな、英数全半角などすべて選択範囲限定で適用）
+  * 文字種変換（大文字/小文字、全角/半角、カタカナ/ひらがな、英数全半角など選択範囲優先で適用）
   * CRLF改行でコピー（`Shift+F8`）、折り返し改行付きコピー
   * テキスト整形（TAB↔空白変換、行頭/行末空白削除、空行削除、重複行ユニーク化、行ソート、連番挿入）
 * **マルチエンコーディング & 改行コード**:
   * Shift_JIS (CP932), EUC-JP, ISO-2022-JP, UTF-8, UTF-8(BOM付), UTF-16LE, UTF-16BE
   * CRLF (Windows), LF (Unix/macOS), CR (Classic Mac)
-* **検索・解析・全18種ダイアログ**:
-  * 検索・置換（正規表現、単語単位、大文字小文字、循環検索、該当行全マーク）
-  * Grep & Grep置換（ファイル横断検索、結果ツリーダブルクリックジャンプ）
+* **検索・解析・各種ダイアログ**:
+  * 検索・置換（正規表現、単語単位、大文字小文字、循環検索、該当行全マーク、ReDoS対策チェック付き）
+  * Grep & Grep置換（開いているタブ・フォルダ指定対応、ワイルドカード絞り込み、結果ダブルクリックジャンプ）
   * DIFF差分比較（タブ間比較、カラーハイライト）
   * アウトライン解析（関数・クラス・見出しツリー抽出）
-  * 共通設定（9大タブ）、タイプ別設定（5大タブ）、フォント設定、印刷プレビュー（改ページ計算）
+  * 共通設定（18タブ）、タイプ別設定（6タブ）、フォント設定、印刷プレビュー（改ページ計算）
 * **画面分割**:
   * 縦2分割、横2分割、4象限分割（Quad Split）、分割解除
 * **設定保持 & 互換性**:
-  * `localStorage` 自動保存
-  * `sakura.ini` 互換テキストインポート / エクスポート
+  * `localStorage` 設定保存（スキーマ検証・破損時フォールバック付き）
+  * `sakura.ini` 簡易テキストインポート / エクスポート、共通設定 JSON インポート / エクスポート
+
+---
+
+## 🔒 セキュリティとブラウザ版の制限事項 (Security & Limitations)
+
+本アプリは Web SPA として動作するため、セキュリティ保護およびブラウザ制約による以下の仕様・本家との差異があります。
+
+* **マクロ実行の隔離**:
+  * 純粋なコマンド列（`.mac` の `S_InsText` / `Editor.Down` 等）は `eval` / `Function` を使わず安全に解釈実行します。
+  * 任意の JavaScript 構文を含むマクロは、別オリジン隔離された `sandbox="allow-scripts"` iframe（`allow-same-origin` 無効）＋ CSP（`default-src 'none'; connect-src 'none'`）＋ Web Worker 内でタイムアウト（5秒）・操作回数上限付きで実行され、アプリの `localStorage` や外部ネットワークにはアクセスできません。
+  * 外部設定 JSON インポート時にはマクロ登録を自動取り込みせず除外し、登録済み・外部マクロの実行前には確認ダイアログを表示します。
+  * マクロ API は主要コマンド（`InsText`, `Delete`, `DeleteBack`, カーソル移動, `SelectAll`, `GetSelectedString`, `GetLineData`, `GetLineCount`, `Bookmark*`, `Jump`, `Undo`, `Redo`）のみ対応しており、本家の全コマンドを網羅しているわけではありません。
+* **HTMLブラウズ（Ctrl+B）**:
+  * 同一オリジンの Blob URL ではなく、アプリ内モーダルの隔離 `<iframe sandbox>`（`allow-same-origin` 無効、デフォルトはスクリプト無効）でプレビュー表示します。
+* **ファイルサイズ上限**:
+  * ブラウザタブのメモリ枯渇を防ぐため、エディタで開くファイルは **20 MB 上限**（5 MB 以上で確認警告）、フォルダ Grep 対象は **1ファイル 5 MB 上限**（バイナリは自動スキップ）、設定・マクロ・辞書ファイルは **2 MB 上限**としています。
+* **自動保存・バックアップのストレージ制限**:
+  * 自動保存・バックアップはデフォルト無効です。有効化するとブラウザの `localStorage`（平文）に保存されます。
+  * 容量圧迫と無期限残留を防ぐため、自動保存は **最大10件・7日間・合計2MB**、バックアップは **世代上限・最大20件・30日間・合計2MB** で自動整理されます。機密データを扱う際はオフにすることを推奨します。
+* **ブラウザ API の差異**:
+  * フォルダ指定 Grep / 置換や直接上書き保存には File System Access API 対応ブラウザ（Chromium 系等）が必要です。非対応ブラウザではダウンロード保存・開いているタブ検索へフォールバックします。
+  * タスクトレイ常駐や外部プロセスのネイティブ実行など、Win32 デスクトップ固有の機能はブラウザ環境では再現できません。
 
 ---
 
@@ -63,9 +86,10 @@
 
 | レイヤー | 技術 |
 | :--- | :--- |
-| **Framework** | [React 19](https://react.dev/) + [TypeScript 5](https://www.typescriptlang.org/) |
+| **Framework** | [React 19](https://react.dev/) + [TypeScript 6](https://www.typescriptlang.org/) |
 | **Bundler** | [Vite 8](https://vite.dev/) |
-| **Icons** | [Lucide React](https://lucide.dev/) + Custom Win32 SVG Icons |
+| **Test / Lint** | [Vitest 5](https://vitest.dev/) + [Oxlint](https://oxc.rs/) |
+| **Icons** | [Lucide React](https://lucide.dev/) + 独自作成 Win32 風 SVG アイコン |
 | **Encoding** | `encoding-japanese` + Web TextDecoder / TextEncoder |
 | **Rendering** | HTML5 Canvas 2D + Custom Virtual Scroller |
 | **Input Method** | Transparent Caret-Tracking Input Bridge (`<textarea>`) |
@@ -77,15 +101,21 @@
 ### 開発サーバー起動
 ```bash
 # 依存パッケージのインストール
-npm install
+npm ci
 
 # ローカル開発サーバー起動 (Vite)
 npm run dev
 ```
 ブラウザで `http://localhost:5173/` を開きます。
 
-### プロダクションビルド
+### テスト・Lint・プロダクションビルド
 ```bash
+# 単体テスト実行 (Vitest)
+npm test
+
+# 静的解析 (Oxlint)
+npm run lint
+
 # 型チェックと本番ビルド
 npm run build
 
@@ -96,21 +126,21 @@ npm run preview
 
 ---
 
-## 📚 ドキュメント & 詳細設計書
+## 📚 ドキュメント & 設計書
 
-本プロジェクトの完全な設計仕様および実装ブループリントは以下のドキュメントを参照してください：
+プロジェクトの設計メモ・仕様ドキュメントは以下を参照してください：
 
-* **[詳細設計仕様書 (docs/sakura_editor_specification.md)](docs/sakura_editor_specification.md)**
-  * 全TypeScript型定義・データモデル
-  * Canvas座標系・仮想スクロールの数学的計算式
+* **[設計仕様書 (docs/sakura_editor_specification.md)](docs/sakura_editor_specification.md)**
+  * TypeScript 型定義・データモデル
+  * Canvas 座標系・仮想スクロール計算
   * IME Native Bridge 連携仕様
-  * 文字種変換Unicodeアルゴリズム
-  * 全18種ダイアログ仕様 & コマンドIDディスパッチテーブル
-  * Win32実機（Ver 2.4.3.7173）完全一致検証マトリクス
+  * 文字種変換アルゴリズム
+  * ダイアログ仕様 & コマンドディスパッチ構成
 
 ---
 
-## 📄 ライセンス (License)
+## 📄 ライセンス・権利表記 (License & Attribution)
 
-本プロジェクトは [MIT License](LICENSE) のもとで公開されています。
-サクラエディタのオリジナル著作権およびリスペクトは、サクラエディタ開発プロジェクト（Sakura-Editor Project）に帰属します。
+* 本プロジェクトのソースコードは [MIT License](LICENSE) のもとで公開されています。
+* 本プロジェクトは「サクラエディタ（Sakura-Editor Project）」の仕様・UIに敬意を表しインスパイアされて作成された**非公式の独自Web実装**です。オリジナル版サクラエディタおよびその改変バイナリではありません。
+* UIアイコンには [Lucide Icons](https://lucide.dev/)（ISC License）および本プロジェクト用に独自作成した SVG アイコンを使用しており、本家サクラエディタの画像・バイナリ資産は含まれていません。
