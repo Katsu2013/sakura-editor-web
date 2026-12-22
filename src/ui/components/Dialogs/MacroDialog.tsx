@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MacroEngine } from '../../../core/macro/MacroEngine';
+import { CharEncoding } from '../../../core/encoding/CharEncoding';
+import type { CharacterEncoding, LineEnding } from '../../../core/buffer/types';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface MacroDialogProps {
@@ -9,44 +11,59 @@ interface MacroDialogProps {
   lastRecordedScript: string;
 }
 
+const DEFAULT_MACRO_SAMPLE =
+  `// サクラエディタ マクロ例\nEditor.InsText("【サクラエディタマクロ実行】\\n");\nEditor.BookmarkSet();\nEditor.Down();`;
+
 export const MacroDialog: React.FC<MacroDialogProps> = ({
   isOpen,
   onClose,
   onExecute,
   lastRecordedScript,
 }) => {
-  const [script, setScript] = useState(
-    lastRecordedScript ||
-      `// サクラエディタ マクロ例\nEditor.InsText("【サクラエディタマクロ実行】\\n");\nEditor.BookmarkSet();\nEditor.Down();`
-  );
+  const [script, setScript] = useState(lastRecordedScript || DEFAULT_MACRO_SAMPLE);
   const [loadedFromFile, setLoadedFromFile] = useState<string | null>(null);
+  const [macroEncoding, setMacroEncoding] = useState<CharacterEncoding>('Shift_JIS');
+  const [macroLineEnding, setMacroLineEnding] = useState<LineEnding>('CRLF');
+
+  useEffect(() => {
+    if (isOpen && lastRecordedScript) {
+      setScript(lastRecordedScript);
+      setLoadedFromFile(null);
+    }
+  }, [isOpen, lastRecordedScript]);
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
       e.target.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setScript(reader.result);
-        setLoadedFromFile(file.name);
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const decoded = CharEncoding.decode(new Uint8Array(arrayBuf));
+      setScript(decoded.text);
+      setLoadedFromFile(file.name);
+      setMacroEncoding(decoded.encoding);
+      setMacroLineEnding(decoded.lineEnding);
+    } catch {
+      alert('マクロファイルの読み込みに失敗しました。');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleDownload = () => {
-    const blob = new Blob([script], { type: 'text/plain' });
+    const eol = macroLineEnding === 'LF' ? '\n' : macroLineEnding === 'CR' ? '\r' : '\r\n';
+    const normalized = script.replace(/\r\n|\r|\n/g, eol);
+    const bytes = CharEncoding.encode(normalized, macroEncoding);
+    const blob = new Blob([bytes as unknown as BlobPart], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'macro.mac';
+    a.download = loadedFromFile || 'macro.mac';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -108,6 +125,49 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
               <button className="sakura-dialog-btn" onClick={handleDownload}>
                 保存...
               </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              marginBottom: '6px',
+              padding: '4px 6px',
+              background: '#f5f5f5',
+              border: '1px solid #d4d0c8',
+              fontSize: '11px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>保存文字コード:</span>
+              <select
+                value={macroEncoding}
+                onChange={(e) => setMacroEncoding(e.target.value as CharacterEncoding)}
+                style={{ fontSize: '11px', padding: '1px 4px' }}
+              >
+                <option value="Shift_JIS">SJIS (Shift_JIS / 本家標準)</option>
+                <option value="UTF-8">UTF-8</option>
+                <option value="UTF-8-BOM">UTF-8 (BOM付)</option>
+                <option value="UTF-16LE">Unicode (UTF-16LE)</option>
+                <option value="UTF-16BE">UnicodeBE (UTF-16BE)</option>
+                <option value="EUC-JP">EUC-JP</option>
+                <option value="ISO-2022-JP">JIS (ISO-2022-JP)</option>
+              </select>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>改行:</span>
+              <select
+                value={macroLineEnding}
+                onChange={(e) => setMacroLineEnding(e.target.value as LineEnding)}
+                style={{ fontSize: '11px', padding: '1px 4px' }}
+              >
+                <option value="CRLF">CRLF</option>
+                <option value="LF">LF</option>
+                <option value="CR">CR</option>
+              </select>
             </div>
           </div>
 

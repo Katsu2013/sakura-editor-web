@@ -1,4 +1,117 @@
-import type { TypeSettingItem } from './TypeSettingsModel';
+import {
+  DEFAULT_TYPE_SETTINGS,
+  INITIAL_COLOR_SETTINGS,
+  type ColorItemSetting,
+  type RegexKeywordEntry,
+  type TypeSettingItem,
+} from './TypeSettingsModel';
+import {
+  DEFAULT_COMMON_SETTINGS,
+  type CommonSettingsModel,
+  type MenuItemNode,
+} from './CommonSettingsModel';
+import { sanitizeCommonSettings } from './SettingsValidator';
+import { classicSakuraTheme } from '../../renderer/CanvasRenderer';
+import { CharEncoding } from '../encoding/CharEncoding';
+import type { CharacterEncoding } from '../buffer/types';
+
+/**
+ * サクラエディタ内部カラーキー <-> 本家 Ver. 2.4.3 .col / .ini の C[XXX] 識別子マッピング
+ */
+export const SAKURA_COLOR_CODE_MAP: ReadonlyArray<{ internalKey: string; sakuraCode: string }> = [
+  { internalKey: 'text', sakuraCode: 'TXT' },
+  { internalKey: 'ruler', sakuraCode: 'RUL' },
+  { internalKey: 'caret', sakuraCode: 'CAR' },
+  { internalKey: 'lineNumber', sakuraCode: 'GYO' },
+  { internalKey: 'modifiedLine', sakuraCode: 'MOD' },
+  { internalKey: 'selection', sakuraCode: 'SEL' },
+  { internalKey: 'currentLine', sakuraCode: 'CUR' },
+  { internalKey: 'lineEnd', sakuraCode: 'CRL' },
+  { internalKey: 'eof', sakuraCode: 'EOF' },
+  { internalKey: 'wrapMarker', sakuraCode: 'RAP' },
+  { internalKey: 'tab', sakuraCode: 'TAB' },
+  { internalKey: 'fullSpace', sakuraCode: 'ZEN' },
+  { internalKey: 'halfSpace', sakuraCode: 'SPC' },
+  { internalKey: 'bookmark', sakuraCode: 'BMK' },
+  { internalKey: 'searchMark', sakuraCode: 'FND' },
+  { internalKey: 'bracket', sakuraCode: 'BRK' },
+  { internalKey: 'comment', sakuraCode: 'CMT' },
+  { internalKey: 'string', sakuraCode: 'SQT' },
+  { internalKey: 'number', sakuraCode: 'DGT' },
+  { internalKey: 'url', sakuraCode: 'URL' },
+  { internalKey: 'keyword', sakuraCode: 'KW1' },
+  { internalKey: 'keyword2', sakuraCode: 'KW2' },
+  { internalKey: 'keyword3', sakuraCode: 'KW3' },
+  { internalKey: 'keyword4', sakuraCode: 'KW4' },
+  { internalKey: 'keyword5', sakuraCode: 'KW5' },
+  { internalKey: 'keyword6', sakuraCode: 'KW6' },
+  { internalKey: 'keyword7', sakuraCode: 'KW7' },
+  { internalKey: 'keyword8', sakuraCode: 'KW8' },
+  { internalKey: 'keyword9', sakuraCode: 'KW9' },
+  { internalKey: 'keyword10', sakuraCode: 'KW10' },
+  { internalKey: 'regex1', sakuraCode: 'RK1' },
+  { internalKey: 'regex2', sakuraCode: 'RK2' },
+  { internalKey: 'regex3', sakuraCode: 'RK3' },
+  { internalKey: 'regex4', sakuraCode: 'RK4' },
+  { internalKey: 'regex5', sakuraCode: 'RK5' },
+  { internalKey: 'regex6', sakuraCode: 'RK6' },
+  { internalKey: 'regex7', sakuraCode: 'RK7' },
+  { internalKey: 'regex8', sakuraCode: 'RK8' },
+  { internalKey: 'regex9', sakuraCode: 'RK9' },
+  { internalKey: 'regex10', sakuraCode: 'RK10' },
+];
+
+const SAKURA_CODE_TO_INTERNAL: Record<string, string> = Object.fromEntries(
+  SAKURA_COLOR_CODE_MAP.map(({ internalKey, sakuraCode }) => [sakuraCode, internalKey])
+);
+// 本家サクラエディタの各種別名識別子
+SAKURA_CODE_TO_INTERNAL['COM'] = 'comment';
+SAKURA_CODE_TO_INTERNAL['WQT'] = 'string';
+SAKURA_CODE_TO_INTERNAL['LNO'] = 'lineNumber';
+SAKURA_CODE_TO_INTERNAL['EBK'] = 'lineNumber';
+SAKURA_CODE_TO_INTERNAL['UND'] = 'currentLine';
+SAKURA_CODE_TO_INTERNAL['FND1'] = 'searchMark';
+for (let i = 1; i <= 10; i++) {
+  SAKURA_CODE_TO_INTERNAL[`RX${i}`] = `regex${i}`;
+  if (i < 10) {
+    SAKURA_CODE_TO_INTERNAL[`RK0${i}`] = `regex${i}`;
+    SAKURA_CODE_TO_INTERNAL[`RX0${i}`] = `regex${i}`;
+    SAKURA_CODE_TO_INTERNAL[`KW0${i}`] = i === 1 ? 'keyword' : `keyword${i}`;
+  }
+}
+
+/**
+ * 本家サクラエディタ Ver. 2.4.3 EColorIndexType の数値コード -> 正規表現色指定ラベル
+ * (COLORIDX_URL=12, COLORIDX_KEYWORD1=15..24, COLORIDX_COMMENT=25, COLORIDX_SSTRING=26,
+ *  COLORIDX_DIGIT=28, COLORIDX_REGEX1=29..38 等)
+ */
+const SAKURA_COLOR_INDEX_TO_REGEX_LABEL: Record<number, string> = {
+  12: 'URL',
+  15: '強調キーワード1',
+  16: '強調キーワード2',
+  17: '強調キーワード3',
+  18: '強調キーワード4',
+  19: '強調キーワード5',
+  20: '強調キーワード6',
+  21: '強調キーワード7',
+  22: '強調キーワード8',
+  23: '強調キーワード9',
+  24: '強調キーワード10',
+  25: 'コメント',
+  26: '文字列',
+  27: '文字列',
+  28: '数値',
+  29: '正規表現キーワード1',
+  30: '正規表現キーワード2',
+  31: '正規表現キーワード3',
+  32: '正規表現キーワード4',
+  33: '正規表現キーワード5',
+  34: '正規表現キーワード6',
+  35: '正規表現キーワード7',
+  36: '正規表現キーワード8',
+  37: '正規表現キーワード9',
+  38: '正規表現キーワード10',
+};
 
 function parseBoundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
   if (raw === undefined) return fallback;
@@ -7,99 +120,1183 @@ function parseBoundedInt(raw: string | undefined, fallback: number, min: number,
   return Math.max(min, Math.min(max, n));
 }
 
+function parseBoolFlag(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined) return fallback;
+  if (raw === '1' || raw.toLowerCase() === 'true') return true;
+  if (raw === '0' || raw.toLowerCase() === 'false') return false;
+  return fallback;
+}
+
+/**
+ * CSS カラー (#rrggbb / #rgb) を本家 Win32 COLORREF の 6桁 HEX (bbggrr) に変換
+ * 例: 青 #0000ff -> ff0000, 赤 #ff0000 -> 0000ff, クリーム #ffffef -> efffff
+ */
+export function cssHexToSakuraBgr(color: string | undefined, fallback: string): string {
+  const src = (color || fallback).trim();
+  let rrggbb: string | null = null;
+  const m6 = src.match(/^#?([0-9a-fA-F]{6})$/);
+  if (m6) {
+    rrggbb = m6[1].toLowerCase();
+  } else {
+    const m3 = src.match(/^#?([0-9a-fA-F]{3})$/);
+    if (m3) {
+      const [r, g, b] = m3[1].toLowerCase();
+      rrggbb = `${r}${r}${g}${g}${b}${b}`;
+    }
+  }
+  if (!rrggbb) {
+    rrggbb = fallback.replace(/^#/, '').toLowerCase().padEnd(6, '0').slice(0, 6);
+  }
+  const r = rrggbb.slice(0, 2);
+  const g = rrggbb.slice(2, 4);
+  const b = rrggbb.slice(4, 6);
+  return `${b}${g}${r}`;
+}
+
+/**
+ * 本家 Win32 COLORREF の 6桁 HEX (bbggrr) を CSS #rrggbb に変換
+ * 明示的に '#' で始まる場合は CSS #rrggbb としてそのまま解釈する
+ */
+export function sakuraBgrToCssHex(hex: string | undefined): string | undefined {
+  if (!hex) return undefined;
+  const trimmed = hex.trim();
+  if (trimmed.startsWith('#')) {
+    const body = trimmed.slice(1);
+    if (/^[0-9a-fA-F]{6}$/.test(body)) return `#${body.toLowerCase()}`;
+    if (/^[0-9a-fA-F]{3}$/.test(body)) {
+      const [r, g, b] = body.toLowerCase();
+      return `#${r}${r}${g}${g}${b}${b}`;
+    }
+    return undefined;
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(trimmed)) {
+    const bgr = trimmed.toLowerCase();
+    const b = bgr.slice(0, 2);
+    const g = bgr.slice(2, 4);
+    const r = bgr.slice(4, 6);
+    return `#${r}${g}${b}`;
+  }
+  return undefined;
+}
+
+/**
+ * 正規表現キーワードの色指定ラベル <-> 本家 .ini コード (RK1..RK10, URL 等)
+ */
+export function regexColorNameToSakuraCode(colorName: string): string {
+  const trimmed = (colorName || '').trim();
+  const m = trimmed.match(/^正規表現キーワード([1-9]|10)$/);
+  if (m) return `RK${m[1]}`;
+  if (trimmed.toUpperCase() === 'URL') return 'URL';
+  if (trimmed === '強調キーワード1' || trimmed === 'キーワード (予約語)') return 'KW1';
+  const km = trimmed.match(/^強調キーワード([2-9]|10)$/);
+  if (km) return `KW${km[1]}`;
+  if (trimmed === 'コメント') return 'COM';
+  if (trimmed === '文字列') return 'SQT';
+  if (trimmed === '数値') return 'DGT';
+  return 'RK1';
+}
+
+export function sakuraCodeToRegexColorName(codeOrLabel: string): string {
+  const trimmed = (codeOrLabel || '').trim();
+  if (
+    /^正規表現キーワード([1-9]|10)$/.test(trimmed) ||
+    /^強調キーワード([1-9]|10)$/.test(trimmed) ||
+    trimmed === 'URL' ||
+    trimmed === 'コメント' ||
+    trimmed === '文字列' ||
+    trimmed === '数値'
+  ) {
+    return trimmed;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const num = parseInt(trimmed, 10);
+    if (SAKURA_COLOR_INDEX_TO_REGEX_LABEL[num]) {
+      return SAKURA_COLOR_INDEX_TO_REGEX_LABEL[num];
+    }
+  }
+  const upper = trimmed.toUpperCase();
+  const rk = upper.match(/^R[KX]0?([1-9]|10)$/);
+  if (rk) return `正規表現キーワード${rk[1]}`;
+  if (upper === 'URL') return 'URL';
+  if (upper === 'KW1' || upper === 'KW01') return '強調キーワード1';
+  const kw = upper.match(/^KW0?([2-9]|10)$/);
+  if (kw) return `強調キーワード${kw[1]}`;
+  if (upper === 'COM' || upper === 'CMT') return 'コメント';
+  if (upper === 'SQT' || upper === 'WQT') return '文字列';
+  if (upper === 'DGT') return '数値';
+  return '正規表現キーワード1';
+}
+
+interface ParsedIniSections {
+  sections: Record<string, Record<string, string>>;
+  flat: Record<string, string>;
+  sectionLines: Record<string, Array<{ key: string; value: string }>>;
+  sectionOrder: string[];
+}
+
+function parseIniText(iniText: string): ParsedIniSections {
+  const cleaned = iniText.replace(/^\uFEFF/, '');
+  const lines = cleaned.split(/\r\n|\r|\n/);
+  const sections: Record<string, Record<string, string>> = {};
+  const sectionLines: Record<string, Array<{ key: string; value: string }>> = {};
+  const sectionOrder: string[] = [];
+  const flat: Record<string, string> = {};
+  let currentSection = '';
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(';') || line.startsWith('//')) continue;
+
+    if (line.startsWith('[') && line.endsWith(']') && line.length > 2) {
+      currentSection = line.slice(1, -1).trim();
+      if (!sections[currentSection]) {
+        sections[currentSection] = {};
+        sectionLines[currentSection] = [];
+        sectionOrder.push(currentSection);
+      }
+      continue;
+    }
+
+    const eqIdx = line.indexOf('=');
+    if (eqIdx === -1) continue;
+
+    const key = line.slice(0, eqIdx).trim();
+    let value = line.slice(eqIdx + 1).trim();
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      value = value.slice(1, -1);
+    }
+
+    if (!sections[currentSection]) {
+      sections[currentSection] = {};
+      sectionLines[currentSection] = [];
+    }
+    sections[currentSection][key] = value;
+    sectionLines[currentSection].push({ key, value });
+    flat[key] = value;
+  }
+
+  return { sections, flat, sectionLines, sectionOrder };
+}
+
+function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): string[] {
+  const lines: string[] = [];
+  for (const { internalKey, sakuraCode } of SAKURA_COLOR_CODE_MAP) {
+    const base = INITIAL_COLOR_SETTINGS[internalKey];
+    const item = colorSettings[internalKey] || base;
+    if (!item) continue;
+    const show = item.show === false ? 0 : 1;
+    const bold = item.bold ? 1 : 0;
+    const fg = cssHexToSakuraBgr(item.fg, base?.fg || '#000000');
+    const bg = cssHexToSakuraBgr(item.bg, base?.bg || '#ffffef');
+    const underline = item.underline ? 1 : 0;
+    lines.push(`C[${sakuraCode}]=${show},${bold},${fg},${bg},${underline}`);
+    // 本家サクラエディタはシングルクォート (SQT) とダブルクォート (WQT) を別管理するため WQT も併記
+    if (sakuraCode === 'SQT') {
+      lines.push(`C[WQT]=${show},${bold},${fg},${bg},${underline}`);
+    }
+  }
+  return lines;
+}
+
+function parseColorEntriesFromPairs(
+  pairs: Array<{ key: string; value: string }>
+): Record<string, ColorItemSetting> {
+  const out: Record<string, ColorItemSetting> = {};
+  for (const { key, value } of pairs) {
+    const m = key.match(/^C\[([A-Za-z0-9_]+)\]$/);
+    if (!m) continue;
+    const sakuraCode = m[1].toUpperCase();
+    const internalKey = SAKURA_CODE_TO_INTERNAL[sakuraCode];
+    if (!internalKey) continue;
+
+    const base = INITIAL_COLOR_SETTINGS[internalKey];
+    if (!base) continue;
+
+    const parts = value.split(',').map((p) => p.trim());
+    if (parts.length < 4) continue;
+
+    const show = parts[0] !== '0';
+    const bold = parts[1] === '1';
+    const fg = sakuraBgrToCssHex(parts[2]) || base.fg;
+    const bg = sakuraBgrToCssHex(parts[3]) || base.bg;
+    const underline = parts.length >= 5 ? parts[4] === '1' : !!base.underline;
+
+    out[internalKey] = {
+      ...base,
+      show,
+      bold,
+      fg,
+      bg,
+      underline,
+    };
+  }
+  return out;
+}
+
+function serializeTypeSectionBody(settings: TypeSettingItem): string[] {
+  // 本家 nTextWrapMethod: 0=折り返さない, 1=指定桁で折り返す, 2=右端で折り返す
+  const wrapMethodNum =
+    settings.wrapConfig.wrapMode === 'none'
+      ? 0
+      : settings.wrapConfig.wrapMode === 'column'
+      ? 1
+      : 2;
+
+  const kwSets2to10 = settings.keywordSets2to10 || Array(9).fill('');
+  const cs = settings.commentStyle || {};
+
+  return [
+    `szTypeName=${settings.name}`,
+    `szTypeExts=${settings.extensions}`,
+    `nMaxLineKetas=${settings.wrapConfig.wrapColumn}`,
+    `nColmSpace=${settings.charSpacing || 0}`,
+    `nLineSpace=${settings.lineSpacing ?? 1}`,
+    `nTabSpace=${settings.wrapConfig.tabSize}`,
+    `bInsSpace=${settings.insertSpacesForTab ? 1 : 0}`,
+    `bAutoIndent=${settings.autoIndent ? 1 : 0}`,
+    `nTextWrapMethod=${wrapMethodNum}`,
+    `bLineNumIsCRLF=${settings.lineNumberType === 'visual' ? 0 : 1}`,
+    `bUseRuler=${settings.showRuler ? 1 : 0}`,
+    `bUseLineNum=${settings.showLineNumbers ? 1 : 0}`,
+    `nFontSize=${settings.fontSize}`,
+    `szFontName=${settings.fontFamily}`,
+    `szSyntaxName=${settings.syntaxName}`,
+    `szOutlineRule=${settings.outlineRule}`,
+    `szKeyWordSet=${settings.keywordSet1 ?? ''}`,
+    ...Array.from({ length: 9 }, (_, i) => `szKeyWordSet${i + 2}=${kwSets2to10[i] || ''}`),
+    `szBlockCommentFrom[0]=${cs.block1?.start || ''}`,
+    `szBlockCommentTo[0]=${cs.block1?.end || ''}`,
+    `szBlockCommentFrom[1]=${cs.block2?.start || ''}`,
+    `szBlockCommentTo[1]=${cs.block2?.end || ''}`,
+    `szLineComment[0]=${cs.line1 || ''}`,
+    `szLineComment[1]=${cs.line2 || ''}`,
+    `szLineComment[2]=${cs.line3 || ''}`,
+    `szStringEscape=${settings.stringEscape || 'C/C++言語風 \\'}`,
+    `bUseRegexKeyword=${settings.useRegexKeywords ? 1 : 0}`,
+    ...serializeColorLines(settings.colorSettings),
+    ...(settings.regexKeywords || []).map((rk, idx) => {
+      const num = String(idx).padStart(3, '0');
+      const code = regexColorNameToSakuraCode(rk.colorName);
+      return `RxKey[${num}]=${code},${rk.pattern}`;
+    }),
+  ];
+}
+
+function parseDefaultEncoding(raw: string | undefined, fallback: CommonSettingsModel['file']['defaultEncoding']) {
+  if (!raw) return fallback;
+  // 本家 ECodeType 数値互換: 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-16BE
+  switch (raw.trim()) {
+    case '0': return 'Shift_JIS';
+    case '1': return 'ISO-2022-JP';
+    case '2': return 'EUC-JP';
+    case '3': return 'UTF-16LE';
+    case '4': return 'UTF-8';
+    case '5': return 'UTF-16BE';
+    default: return raw;
+  }
+}
+
+function parseDefaultEol(raw: string | undefined, fallback: CommonSettingsModel['file']['defaultLineEnding']) {
+  if (!raw) return fallback;
+  // 本家 EEolType 数値互換: 1=CRLF, 2=CR, 3=LF
+  switch (raw.trim()) {
+    case '1': return 'CRLF';
+    case '2': return 'CR';
+    case '3': return 'LF';
+    default: return raw;
+  }
+}
+
 export class SakuraIni {
   /**
-   * TypeSettingItem をサクラエディタの sakura.ini 形式の文字列へ変換
+   * 指定文字コード（既定: UTF-8 BOM 付）で設定ファイル Blob を生成する
+   * 本家 Windows 版サクラエディタ Ver. 2.4.3 は UTF-8 (BOM 付) / Shift_JIS 双方で文字化けなく読込可能
    */
-  public static exportToIni(settings: TypeSettingItem): string {
-    const wrapModeNum = settings.wrapConfig.wrapMode === 'column' ? 0 : settings.wrapConfig.wrapMode === 'window' ? 1 : 2;
-
-    const lines: string[] = [
-      '; サクラエディタ 設定ファイル (sakura.ini 互換形式)',
-      '[Sakura]',
-      `nRulerHeight=20`,
-      `nFontSize=${settings.fontSize}`,
-      `szFontName="${settings.fontFamily}"`,
-      `nLineSpace=${settings.lineSpacing || 2}`,
-      `bShowRuler=${settings.showRuler ? 1 : 0}`,
-      `bShowLineNum=${settings.showLineNumbers ? 1 : 0}`,
-      `nLineNumType=${settings.lineNumberType === 'visual' ? 1 : 0}`,
-      '',
-      '[Type_Current]',
-      `szTypeName="${settings.syntaxName}"`,
-      `nTabSize=${settings.wrapConfig.tabSize}`,
-      `nMaxLineKetas=${settings.wrapConfig.wrapColumn}`,
-      `nWrapType=${wrapModeNum}`,
-      `bShowFullSpace=${settings.showSymbols.fullSpace ? 1 : 0}`,
-      `bShowHalfSpace=${settings.showSymbols.halfSpace ? 1 : 0}`,
-      `bShowTab=${settings.showSymbols.tab ? 1 : 0}`,
-      `bShowEOL=${settings.showSymbols.lineEnd ? 1 : 0}`,
-      `bShowEOF=${settings.showSymbols.eof ? 1 : 0}`,
-      '',
-      '[Colors]',
-      'clrBack=16777215',       // #ffffff
-      'clrText=0',              // #000000
-      'clrKeyword=16711680',    // #0000ff
-      'clrComment=32768',       // #008000
-      'clrString=2763429',      // #a52a2a
-    ];
-
-    return lines.join('\r\n');
+  public static createConfigBlob(content: string, encoding: CharacterEncoding = 'UTF-8-BOM'): Blob {
+    const encoded = CharEncoding.encode(content.replace(/^\uFEFF/, ''), encoding);
+    return new Blob([encoded as BlobPart], { type: 'text/plain' });
   }
 
   /**
-   * sakura.ini 形式のテキストから TypeSettings を安全に検証しつつ復元
+   * 外部設定ファイル (Shift_JIS / UTF-8 / UTF-8 BOM / UTF-16) を文字化けせずにデコード
    */
-  public static parseFromIni(iniText: string): Partial<TypeSettingItem> {
-    const lines = iniText.split(/\r\n|\r|\n/);
-    const parsed: Record<string, string> = {};
+  public static async readConfigFileText(file: File): Promise<string> {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const decoded = CharEncoding.decode(bytes);
+    return decoded.text.replace(/^\uFEFF/, '');
+  }
+
+  // =========================================================================
+  // 1. 色設定ファイル (*.col) — 本家サクラエディタ Ver3 [SakuraColor] (BBGGRR)
+  // =========================================================================
+
+  public static exportColorsToCol(
+    colorSettings: Record<string, ColorItemSetting>,
+    typeName?: string
+  ): string {
+    const header = typeName
+      ? `; テキストエディタ色設定 Ver3 (${typeName})`
+      : '; テキストエディタ色設定 Ver3';
+    const lines: string[] = [
+      header,
+      '; C[識別子]=表示(0/1),太字(0/1),文字色(BBGGRR),背景色(BBGGRR),下線(0/1)',
+      '[SakuraColor]',
+      ...serializeColorLines(colorSettings),
+    ];
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseColorsFromCol(text: string): Record<string, ColorItemSetting> | null {
+    const trimmed = text.replace(/^\uFEFF/, '').trim();
+    if (!trimmed) return null;
+
+    const { sectionLines } = parseIniText(trimmed);
+    const targetPairs =
+      sectionLines['SakuraColor'] ||
+      sectionLines['Type_Color'] ||
+      sectionLines['TypeColor'] ||
+      sectionLines['Types'] ||
+      sectionLines['Colors'] ||
+      Object.values(sectionLines).flat();
+
+    const parsed = parseColorEntriesFromPairs(targetPairs);
+    return Object.keys(parsed).length > 0 ? parsed : null;
+  }
+
+  // =========================================================================
+  // 2. 正規表現キーワードファイル (*.rkw) — 本家サクラエディタ Ver1 形式
+  // =========================================================================
+
+  public static exportRegexKeywordsToRkw(
+    regexKeywords: RegexKeywordEntry[],
+    typeName?: string
+  ): string {
+    const lines: string[] = [
+      '// 正規表現キーワード Ver1',
+      ...(typeName ? [`// タイプ名: ${typeName}`] : []),
+      '',
+    ];
+    regexKeywords.forEach((entry, idx) => {
+      const num = String(idx).padStart(3, '0');
+      // 本家 .rkw 単体ファイルは「正規表現キーワード1,/パターン/k」の日本語色名形式
+      const label = sakuraCodeToRegexColorName(entry.colorName);
+      lines.push(`RxKey[${num}]=${label},${entry.pattern}`);
+    });
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseRegexKeywordsFromRkw(text: string): RegexKeywordEntry[] {
+    const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    const out: RegexKeywordEntry[] = [];
+
+    for (let i = 0; i < lines.length && out.length < 200; i++) {
+      const line = lines[i].trim();
+      if (!line || line.startsWith('//') || line.startsWith(';') || line.startsWith('[')) continue;
+
+      // 本家形式: RxKey[000]=正規表現キーワード1,/pattern/k または RxKey[000]=RK1,/pattern/k または RxKey[000]=29,/pattern/k
+      const rxMatch = line.match(/^RxKey\[\d+\]\s*=\s*([^,]+),(.*)$/);
+      if (rxMatch) {
+        const colorName = sakuraCodeToRegexColorName(rxMatch[1]);
+        const pattern = rxMatch[2].trim();
+        if (pattern) {
+          out.push({
+            id: `regex-${Date.now()}-${out.length}`,
+            pattern: pattern.slice(0, 500),
+            colorName,
+          });
+        }
+        continue;
+      }
+
+      // タブ区切り形式
+      if (line.includes('\t')) {
+        const parts = line.split('\t');
+        const pattern = parts[0].trim();
+        if (pattern) {
+          out.push({
+            id: `regex-${Date.now()}-${out.length}`,
+            pattern: pattern.slice(0, 500),
+            colorName: sakuraCodeToRegexColorName(parts[1] || '正規表現キーワード1'),
+          });
+        }
+        continue;
+      }
+
+      // パターンのみ記述された行
+      out.push({
+        id: `regex-${Date.now()}-${out.length}`,
+        pattern: line.slice(0, 500),
+        colorName: '正規表現キーワード1',
+      });
+    }
+
+    return out;
+  }
+
+  // =========================================================================
+  // 3. 強調キーワードファイル (*.kwd) — 本家サクラエディタ Ver1 形式
+  // =========================================================================
+
+  public static exportKeywordsToKwd(setName: string, keywords: string[]): string {
+    const lines: string[] = [
+      '// サクラエディタ 強調キーワードファイル',
+      `// セット名: ${setName} (登録数: ${keywords.length})`,
+      ...keywords,
+    ];
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseKeywordsFromKwd(text: string): string[] {
+    const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    const result: string[] = [];
+    const seen = new Set<string>();
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith(';') || line.startsWith('[')) continue;
-      const idx = line.indexOf('=');
-      if (idx !== -1) {
-        const key = line.substring(0, idx).trim();
-        let val = line.substring(idx + 1).trim();
-        if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
-          val = val.substring(1, val.length - 1);
-        }
-        parsed[key] = val;
+      const trimmed = rawLine.trim();
+      // 本家サクラエディタ .kwd は '//' のみコメント行（'#' は #include 等があるため許可）
+      if (!trimmed || trimmed.startsWith('//')) continue;
+      if (trimmed.length <= 100 && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        result.push(trimmed);
+      }
+    }
+    return result;
+  }
+
+  // =========================================================================
+  // 4. タイプ別設定ファイル (*.ini) — 本家サクラエディタ Ver. 2.4.3 [Types] 直下形式
+  // =========================================================================
+
+  public static exportTypeSettingToIni(settings: TypeSettingItem): string {
+    const lines: string[] = [
+      '; サクラエディタ タイプ別設定ファイル (Ver. 2.4.3 互換)',
+      '[Info]',
+      'TYPECONFIG_VER=1',
+      'AppVersion=2.4.3.7173',
+      '',
+      '[Types]',
+      ...serializeTypeSectionBody(settings),
+    ];
+
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseTypeSettingFromIni(
+    text: string,
+    fallbackBase?: TypeSettingItem
+  ): TypeSettingItem | null {
+    const trimmed = text.replace(/^\uFEFF/, '').trim();
+    if (!trimmed) return null;
+
+    const { sections, flat, sectionLines, sectionOrder } = parseIniText(trimmed);
+
+    // 本家 [Types] / [Types(0)] / [Type_Current] のいずれかを検出
+    const primaryTypeSectionName =
+      ('Types' in sections ? 'Types' : undefined) ||
+      sectionOrder.find((s) => /^Types\(\d+\)$/.test(s)) ||
+      ('Type_Current' in sections ? 'Type_Current' : undefined);
+
+    const tSec = primaryTypeSectionName ? sections[primaryTypeSectionName] : flat;
+    const tPairs = primaryTypeSectionName ? (sectionLines[primaryTypeSectionName] || []) : [];
+
+    // 本家 [Types] 直下、または別セクション [Type_Color]/[TypeColor]/[SakuraColor]/[Type_RegexKeyword]/[RegexKeyword] をすべて受け入れる
+    const colorPairs = [
+      ...tPairs.filter((p) => /^C\[[A-Za-z0-9_]+\]$/.test(p.key)),
+      ...(sectionLines['Type_Color'] || []),
+      ...(sectionLines['TypeColor'] || []),
+      ...(sectionLines['SakuraColor'] || []),
+    ];
+
+    const regexPairs = [
+      ...tPairs.filter((p) => /^RxKey\[\d+\]$/.test(p.key)),
+      ...(sectionLines['Type_RegexKeyword'] || []),
+      ...(sectionLines['RegexKeyword'] || []),
+    ];
+
+    const hasTypeKeys =
+      'szTypeName' in tSec ||
+      'szTypeExts' in tSec ||
+      'nMaxLineKetas' in tSec ||
+      'nTabSpace' in tSec ||
+      'nTabSize' in tSec ||
+      colorPairs.length > 0 ||
+      regexPairs.length > 0;
+
+    if (!hasTypeKeys) return null;
+
+    const base = fallbackBase || DEFAULT_TYPE_SETTINGS[0];
+
+    // 同一 INI 内の [KeyWord] またはデフォルト共通設定から nKeyWordSetIdx[n] の番号参照を解決
+    const kwSec = sections['KeyWord'] || {};
+    const resolveKwNameByIdx = (rawIdx: string | undefined): string | undefined => {
+      if (rawIdx === undefined || rawIdx === '' || rawIdx === '-1') return undefined;
+      const idxNum = parseInt(rawIdx, 10);
+      if (!Number.isFinite(idxNum) || idxNum < 0) return undefined;
+      const pad2 = String(idxNum).padStart(2, '0');
+      return (
+        kwSec[`szKWName[${pad2}]`] ||
+        kwSec[`szKWName[${idxNum}]`] ||
+        kwSec[`szName[${pad2}]`] ||
+        DEFAULT_COMMON_SETTINGS.keyword.sets[idxNum]?.name
+      );
+    };
+
+    // 折り返し方法: 本家 nTextWrapMethod (0=なし, 1=指定桁, 2=右端) および旧 nWrapType (0=指定桁, 1=右端, 2=なし)
+    let wrapMode: 'none' | 'column' | 'window' = base.wrapConfig.wrapMode;
+    if (tSec['nTextWrapMethod'] !== undefined) {
+      wrapMode =
+        tSec['nTextWrapMethod'] === '1'
+          ? 'column'
+          : tSec['nTextWrapMethod'] === '2'
+          ? 'window'
+          : 'none';
+    } else if (tSec['nWrapType'] !== undefined) {
+      wrapMode =
+        tSec['nWrapType'] === '1'
+          ? 'window'
+          : tSec['nWrapType'] === '2'
+          ? 'none'
+          : 'column';
+    }
+
+    const wrapColumn = parseBoundedInt(tSec['nMaxLineKetas'] ?? flat['nMaxLineKetas'], base.wrapConfig.wrapColumn, 10, 10000);
+    const tabSize = parseBoundedInt(tSec['nTabSpace'] ?? tSec['nTabSize'] ?? flat['nTabSize'], base.wrapConfig.tabSize, 1, 32);
+    const lineSpacing = parseBoundedInt(tSec['nLineSpace'] ?? flat['nLineSpace'], base.lineSpacing, 0, 40);
+    const charSpacing = parseBoundedInt(tSec['nColmSpace'], base.charSpacing, 0, 20);
+    const fontSize = parseBoundedInt(tSec['nFontSize'] ?? flat['nFontSize'], base.fontSize, 6, 72);
+    const fontFamily = (tSec['szFontName'] ?? flat['szFontName'] ?? base.fontFamily).slice(0, 300);
+
+    const lineNumberType: 'logical' | 'visual' =
+      tSec['bLineNumIsCRLF'] !== undefined
+        ? tSec['bLineNumIsCRLF'] === '0'
+          ? 'visual'
+          : 'logical'
+        : flat['nLineNumType'] === '1'
+        ? 'visual'
+        : base.lineNumberType;
+
+    const parsedColors = parseColorEntriesFromPairs(colorPairs);
+
+    const mergedColors: Record<string, ColorItemSetting> = {
+      ...INITIAL_COLOR_SETTINGS,
+      ...(base.colorSettings || {}),
+      ...parsedColors,
+    };
+
+    const showSymbols = {
+      fullSpace:
+        parsedColors.fullSpace !== undefined
+          ? parsedColors.fullSpace.show !== false
+          : parseBoolFlag(tSec['bShowFullSpace'] ?? flat['bShowFullSpace'], base.showSymbols.fullSpace),
+      halfSpace:
+        parsedColors.halfSpace !== undefined
+          ? parsedColors.halfSpace.show !== false
+          : parseBoolFlag(tSec['bShowHalfSpace'] ?? flat['bShowHalfSpace'], base.showSymbols.halfSpace),
+      tab:
+        parsedColors.tab !== undefined
+          ? parsedColors.tab.show !== false
+          : parseBoolFlag(tSec['bShowTab'] ?? flat['bShowTab'], base.showSymbols.tab),
+      lineEnd:
+        parsedColors.lineEnd !== undefined
+          ? parsedColors.lineEnd.show !== false
+          : parseBoolFlag(tSec['bShowEOL'] ?? flat['bShowEOL'], base.showSymbols.lineEnd),
+      eof:
+        parsedColors.eof !== undefined
+          ? parsedColors.eof.show !== false
+          : parseBoolFlag(tSec['bShowEOF'] ?? flat['bShowEOF'], base.showSymbols.eof),
+    };
+
+    // 正規表現キーワード ([Types] 直下および [RegexKeyword] 双方対応)
+    const regexKeywords: RegexKeywordEntry[] = [];
+    for (const pair of regexPairs) {
+      const commaIdx = pair.value.indexOf(',');
+      if (commaIdx === -1) continue;
+      const colorCode = pair.value.slice(0, commaIdx).trim();
+      const pattern = pair.value.slice(commaIdx + 1).trim();
+      if (pattern) {
+        regexKeywords.push({
+          id: `regex-${Date.now()}-${regexKeywords.length}`,
+          pattern: pattern.slice(0, 500),
+          colorName: sakuraCodeToRegexColorName(colorCode),
+        });
       }
     }
 
-    const wrapMode: 'column' | 'window' | 'none' =
-      parsed['nWrapType'] === '1' ? 'window' : parsed['nWrapType'] === '2' ? 'none' : 'column';
-    const wrapColumn = parseBoundedInt(parsed['nMaxLineKetas'], 80, 10, 10000);
-    const tabSize = parseBoundedInt(parsed['nTabSize'], 4, 1, 32);
-    const fontSize = parseBoundedInt(parsed['nFontSize'], 14, 6, 72);
-    const fontFamily = (parsed['szFontName'] || "'BIZ UDGothic', 'MS Gothic', monospace").slice(0, 300);
-    const lineSpacing = parseBoundedInt(parsed['nLineSpace'], 2, 0, 40);
-    const showRuler = parsed['bShowRuler'] !== '0';
-    const showLineNumbers = parsed['bShowLineNum'] !== '0';
-    const lineNumberType = parsed['nLineNumType'] === '1' ? 'visual' : 'logical';
-    const syntaxName = (parsed['szTypeName'] || 'Text').slice(0, 100);
+    // コメントスタイル (本家 szBlockCommentFrom[0] / szBlockCommentFrom / szLineComment[0] および szCommentFrom1 / szLineComment1 双方対応)
+    const b1From = tSec['szBlockCommentFrom[0]'] ?? tSec['szBlockCommentFrom'] ?? tSec['szCommentFrom1'];
+    const b1To = tSec['szBlockCommentTo[0]'] ?? tSec['szBlockCommentTo'] ?? tSec['szCommentTo1'];
+    const b2From = tSec['szBlockCommentFrom[1]'] ?? tSec['szCommentFrom2'];
+    const b2To = tSec['szBlockCommentTo[1]'] ?? tSec['szCommentTo2'];
+    const l1 = tSec['szLineComment[0]'] ?? tSec['szLineComment'] ?? tSec['szLineComment1'];
+    const l2 = tSec['szLineComment[1]'] ?? tSec['szLineComment2'];
+    const l3 = tSec['szLineComment[2]'] ?? tSec['szLineComment3'];
+
+    const commentStyle: TypeSettingItem['commentStyle'] = {};
+    if (b1From && b1To) commentStyle.block1 = { start: b1From.slice(0, 32), end: b1To.slice(0, 32) };
+    if (b2From && b2To) commentStyle.block2 = { start: b2From.slice(0, 32), end: b2To.slice(0, 32) };
+    if (l1) commentStyle.line1 = l1.slice(0, 32);
+    if (l2) commentStyle.line2 = l2.slice(0, 32);
+    if (l3) commentStyle.line3 = l3.slice(0, 32);
+
+    const hasExplicitCommentKeys =
+      'szBlockCommentFrom[0]' in tSec ||
+      'szBlockCommentFrom' in tSec ||
+      'szCommentFrom1' in tSec ||
+      'szBlockCommentFrom[1]' in tSec ||
+      'szCommentFrom2' in tSec ||
+      'szLineComment[0]' in tSec ||
+      'szLineComment' in tSec ||
+      'szLineComment1' in tSec ||
+      'szLineComment[1]' in tSec ||
+      'szLineComment2' in tSec ||
+      'szLineComment[2]' in tSec ||
+      'szLineComment3' in tSec;
+
+    const kw1Resolved =
+      tSec['szKeyWordSet'] !== undefined
+        ? tSec['szKeyWordSet']
+        : resolveKwNameByIdx(tSec['nKeyWordSetIdx[0]']) ?? (base.keywordSet1 ?? '');
+
+    const keywordSets2to10 = Array.from({ length: 9 }, (_, i) => {
+      const explicit = tSec[`szKeyWordSet${i + 2}`];
+      if (explicit !== undefined) return explicit.slice(0, 100);
+      const byIdx = resolveKwNameByIdx(tSec[`nKeyWordSetIdx[${i + 1}]`]);
+      if (byIdx !== undefined) return byIdx.slice(0, 100);
+      return (base.keywordSets2to10?.[i] ?? '').slice(0, 100);
+    });
+
+    const theme = { ...classicSakuraTheme, ...(base.theme || {}) };
+    if (mergedColors.text?.fg) theme.textColor = mergedColors.text.fg;
+    if (mergedColors.text?.bg) theme.background = mergedColors.text.bg;
+    if (mergedColors.keyword?.fg) theme.keywordColor = mergedColors.keyword.fg;
+    if (mergedColors.comment?.fg) theme.commentColor = mergedColors.comment.fg;
+    if (mergedColors.string?.fg) theme.stringColor = mergedColors.string.fg;
+    if (mergedColors.number?.fg) theme.numberColor = mergedColors.number.fg;
+    if (mergedColors.url?.fg) theme.urlColor = mergedColors.url.fg;
+
+    const name = (tSec['szTypeName'] || base.name || 'インポート設定').slice(0, 100);
+    const syntaxName = (tSec['szSyntaxName'] || tSec['szTypeName'] || base.syntaxName || 'Text').slice(0, 100);
+    const hasRegexInfo = 'bUseRegexKeyword' in tSec || regexPairs.length > 0 || 'RegexKeyword' in sections;
 
     return {
+      ...base,
+      id: base.id,
+      name,
+      extensions: (tSec['szTypeExts'] ?? base.extensions).slice(0, 500),
+      wrapConfig: { wrapMode, wrapColumn, tabSize },
+      insertSpacesForTab: parseBoolFlag(tSec['bInsSpace'], base.insertSpacesForTab ?? false),
+      lineSpacing,
+      charSpacing,
+      autoIndent: parseBoolFlag(tSec['bAutoIndent'], base.autoIndent),
+      lineNumberType,
+      showRuler: parseBoolFlag(tSec['bUseRuler'] ?? tSec['bDispRuler'] ?? flat['bShowRuler'], base.showRuler),
+      showLineNumbers: parseBoolFlag(tSec['bUseLineNum'] ?? tSec['bDispLINE'] ?? flat['bShowLineNum'], base.showLineNumbers),
       fontSize,
       fontFamily,
-      lineSpacing,
-      showRuler,
-      showLineNumbers,
-      lineNumberType,
       syntaxName,
-      wrapConfig: {
-        wrapMode,
-        wrapColumn,
-        tabSize,
+      outlineRule: (tSec['szOutlineRule'] || base.outlineRule || 'text').slice(0, 100),
+      showSymbols,
+      colorSettings: mergedColors,
+      theme,
+      keywordSet1: kw1Resolved.slice(0, 100),
+      keywordSets2to10,
+      commentStyle: hasExplicitCommentKeys ? commentStyle : (base.commentStyle || {}),
+      stringEscape: (tSec['szStringEscape'] ?? base.stringEscape ?? 'C/C++言語風 \\').slice(0, 100),
+      useRegexKeywords: parseBoolFlag(tSec['bUseRegexKeyword'], regexKeywords.length > 0 ? true : (base.useRegexKeywords ?? false)),
+      regexKeywords: hasRegexInfo ? regexKeywords : (base.regexKeywords ? [...base.regexKeywords] : []),
+    };
+  }
+
+  // =========================================================================
+  // 5. 共通設定ファイル (sakura.ini) — 本家サクラエディタ Ver. 2.4.3 INI 形式
+  // =========================================================================
+
+  public static exportCommonSettingsToIni(
+    settings: CommonSettingsModel,
+    typeSettingsList?: TypeSettingItem[]
+  ): string {
+    const b = (v: boolean | undefined) => (v ? 1 : 0);
+    const lines: string[] = [
+      '; サクラエディタ 設定ファイル (sakura.ini Ver. 2.4.3 互換)',
+      '[Info]',
+      'AppVersion=2.4.3.7173',
+      '',
+      '[Common]',
+      `bFreeCursor=${b(settings.general.freeCursor)}`,
+      `bStopWordEnd=${b(settings.general.stopWordEnd)}`,
+      `bStopParagraphEnd=${b(settings.general.stopParagraphEnd)}`,
+      `bNoCursorMoveOnActivate=${b(settings.general.noCursorMoveOnActivate)}`,
+      `szCursorShape=${settings.general.cursorShape}`,
+      `nScrollLines=${settings.general.scrollLines}`,
+      `bSmoothScroll=${b(settings.general.smoothScroll)}`,
+      `bOverstrike=${b(settings.general.overstrike)}`,
+      `bWordWrapByPunctuation=${b(settings.general.wordWrapByPunctuation)}`,
+      `bShowModifiedGutter=${b(settings.general.showModifiedGutter)}`,
+      `nFileHistoryMax=${settings.general.fileHistoryMax}`,
+      `nFolderHistoryMax=${settings.general.folderHistoryMax}`,
+      '',
+      '[Window]',
+      `bDispTOOLBAR=${b(settings.toolbar.showToolbar)}`,
+      `bDispFUNCKEYWND=${b(settings.functionKey?.showFunctionKey)}`,
+      `szFuncKeyPosition=${settings.functionKey?.position || 'bottom'}`,
+      `bDispSTATUSBAR=${b(settings.statusbar.showStatusbar)}`,
+      `bDispHSCROLLBAR=${b(settings.window.showHScrollbar)}`,
+      `bDarkMode=${b(settings.window.darkMode)}`,
+      `bMenuIcon=${b(settings.window.menuIcon)}`,
+      `nRulerHeight=${settings.window.rulerHeight}`,
+      `nRulerTextGap=${settings.window.rulerTextGap}`,
+      `nLineNumTextGap=${settings.window.lineNumTextGap}`,
+      `bSyncSplitVScroll=${b(settings.window.syncSplitVScroll)}`,
+      `bSyncSplitHScroll=${b(settings.window.syncSplitHScroll)}`,
+      `szActiveTitleFormat=${settings.window.activeTitleFormat}`,
+      `szInactiveTitleFormat=${settings.window.inactiveTitleFormat}`,
+      '',
+      '[ToolBar]',
+      `bDispToolBar=${b(settings.toolbar.showToolbar)}`,
+      `bFlatButtons=${b(settings.toolbar.flatButtons)}`,
+      `bShowTooltips=${b(settings.toolbar.showTooltips)}`,
+      '',
+      '[TabBar]',
+      `bDispTabWnd=${b(settings.tabbar.showTabbar)}`,
+      `bDispTabWndMultiWin=${b(settings.tabbar.groupMultiWin)}`,
+      `bTabEqualWidth=${b(settings.tabbar.equalWidth)}`,
+      `bTabSort=${b(settings.tabbar.sortTabs)}`,
+      `bTabMultiLine=${b(settings.tabbar.multiLine)}`,
+      `szTabPosition=${settings.tabbar.position}`,
+      `szTabCloseButtonMode=${settings.tabbar.closeButtonMode}`,
+      `bTabMouseWheelSwitch=${b(settings.tabbar.mouseWheelSwitch)}`,
+      `bTabShowCloseButton=${b(settings.tabbar.showCloseButton)}`,
+      `bTabShowModifiedMarker=${b(settings.tabbar.showModifiedMarker)}`,
+      `szTabFontName=${settings.tabbar.fontName}`,
+      '',
+      '[File]',
+      `szDefaultEncoding=${settings.file.defaultEncoding}`,
+      `szDefaultLineEnding=${settings.file.defaultLineEnding}`,
+      `bDefaultBom=${b(settings.file.defaultBom)}`,
+      `bAutoSave=${b(settings.file.autoSave)}`,
+      `nAutoSaveInterval=${settings.file.autoSaveIntervalMinutes}`,
+      `bMonitorFileUpdate=${b(settings.file.monitorFileUpdate)}`,
+      `bAutoReloadModified=${b(settings.file.autoReloadModified)}`,
+      '',
+      '[Backup]',
+      `bBackUp=${b(settings.backup.createBackup)}`,
+      `szBackUpType=${settings.backup.backupType}`,
+      `szBackUpExt=${settings.backup.backupExtension}`,
+      `szBackUpFolder=${settings.backup.backupFolder}`,
+      `bUseSpecificFolder=${b(settings.backup.useSpecificFolder)}`,
+      `nBackUpCount=${settings.backup.maxGenerations}`,
+      '',
+      '[Format]',
+      `szDateTimeFormat=${settings.format.dateTimeFormat}`,
+      `szDateFormat=${settings.format.dateFormat}`,
+      `szTimeFormat=${settings.format.timeFormat}`,
+      `szInyouKigou=${settings.format.quoteString}`,
+      `bQuoteAddSpace=${b(settings.format.quoteAddSpace)}`,
+      `szHeaderFormat=${settings.format.headerFormat}`,
+      `szFooterFormat=${settings.format.footerFormat}`,
+      '',
+      '[Grep]',
+      `bGrepWholeWord=${b(settings.grep.matchWord)}`,
+      `bGrepLoHiCase=${b(settings.grep.matchCase)}`,
+      `bGrepRegularExp=${b(settings.grep.useRegex)}`,
+      `bMarkMatches=${b(settings.grep.markMatches)}`,
+      `bAutoCloseDialog=${b(settings.grep.autoCloseDialog)}`,
+      `bGrepSubFolder=${b(settings.grep.grepIncludeSubfolders)}`,
+      `bGrepRealtime=${b(settings.grep.grepRealtime)}`,
+      `szGrepDefaultFolder=${settings.grep.grepDefaultFolder}`,
+      '',
+      '[Statusbar]',
+      `bDispStatusbar=${b(settings.statusbar.showStatusbar)}`,
+      `bShowCursorPos=${b(settings.statusbar.showCursorPos)}`,
+      `bShowCharCount=${b(settings.statusbar.showCharCount)}`,
+      `bShowEncoding=${b(settings.statusbar.showEncoding)}`,
+      `bShowLineEnding=${b(settings.statusbar.showLineEnding)}`,
+      `bShowCharCode=${b(settings.statusbar.showCharCode)}`,
+      `bShowInsOvr=${b(settings.statusbar.showInsOvr)}`,
+      `bShowZoom=${b(settings.statusbar.showZoom)}`,
+      `bShowMacroRec=${b(settings.statusbar.showMacroRec)}`,
+      '',
+      '[Edit]',
+      `bEnableBoxSelect=${b(settings.edit.enableBoxSelect)}`,
+      `bEnableDragAndDrop=${b(settings.edit.enableDragAndDrop)}`,
+      `bDropCopyWithoutCtrl=${b(settings.edit.dropCopyWithoutCtrl)}`,
+      `bShowModifiedGutter=${b(settings.edit.showModifiedGutter)}`,
+      `nMaxUndoCount=${settings.edit.maxUndoCount}`,
+      `bWarnExternalModified=${b(settings.edit.warnExternalModified)}`,
+      '',
+      '[KeyBind]',
+      ...Object.entries(settings.keyBindings).map(([cmdId, key]) => `${cmdId}=${key}`),
+      '',
+      '[KeyWord]',
+      `nKeyWordSetCount=${settings.keyword.sets.length}`,
+      ...settings.keyword.sets.flatMap((s, idx) => {
+        const num = String(idx).padStart(2, '0');
+        return [
+          `szKWName[${num}]=${s.name}`,
+          `bKWCase[${num}]=${b(s.caseSensitive)}`,
+          `szKWWords[${num}]=${s.keywords.join(',')}`,
+        ];
+      }),
+    ];
+
+    if (typeSettingsList && typeSettingsList.length > 0) {
+      typeSettingsList.forEach((t, idx) => {
+        lines.push('', `[Types(${idx})]`, ...serializeTypeSectionBody(t));
+      });
+    }
+
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseCommonSettingsFromIni(
+    iniText: string
+  ):
+    | { ok: true; settings: CommonSettingsModel; typeSettings?: TypeSettingItem[]; strippedMacroCount: number }
+    | { ok: false; error: string } {
+    const { sections, sectionOrder, sectionLines } = parseIniText(iniText);
+
+    const knownSections = [
+      'Common',
+      'Window',
+      'ToolBar',
+      'TabBar',
+      'File',
+      'Backup',
+      'Format',
+      'Grep',
+      'Statusbar',
+      'Edit',
+      'KeyBind',
+      'KeyWord',
+    ];
+    const hasAnySection = knownSections.some((sec) => sec in sections);
+    if (!hasAnySection) {
+      return { ok: false, error: '認識可能なサクラエディタ共通設定 INI セクションが含まれていません。' };
+    }
+
+    const c = sections['Common'] || {};
+    const w = sections['Window'] || {};
+    const tb = sections['ToolBar'] || {};
+    const tab = sections['TabBar'] || {};
+    const f = sections['File'] || {};
+    const bk = sections['Backup'] || {};
+    const fmt = sections['Format'] || {};
+    const gr = sections['Grep'] || {};
+    const sb = sections['Statusbar'] || {};
+    const ed = sections['Edit'] || {};
+    const kb = sections['KeyBind'] || {};
+    const kw = sections['KeyWord'] || {};
+    const mac = sections['Macro'] || {};
+
+    const def = DEFAULT_COMMON_SETTINGS;
+
+    // KeyWord セットの復元
+    let keywordSets = def.keyword.sets;
+    const kwCount = parseBoundedInt(kw['nKeyWordSetCount'], 0, 0, 100);
+    if (kwCount > 0) {
+      const parsedSets = [];
+      for (let i = 0; i < kwCount; i++) {
+        const num = String(i).padStart(2, '0');
+        const name = kw[`szKWName[${num}]`] || kw[`szKWName[${i}]`];
+        if (!name) continue;
+        const caseSensitive = parseBoolFlag(kw[`bKWCase[${num}]`] ?? kw[`bKWCase[${i}]`], false);
+        const wordsRaw = kw[`szKWWords[${num}]`] ?? kw[`szKWWords[${i}]`] ?? '';
+        const keywords = wordsRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0 && s.length <= 200);
+        parsedSets.push({ id: i + 1, name, caseSensitive, keywords });
+      }
+      if (parsedSets.length > 0) keywordSets = parsedSets;
+    }
+
+    const strippedMacroCount = Object.keys(mac).filter((k) => /^Name\[|^File\[/i.test(k)).length;
+
+    const rawCandidate: Record<string, unknown> = {
+      general: {
+        freeCursor: parseBoolFlag(c['bFreeCursor'], def.general.freeCursor),
+        stopWordEnd: parseBoolFlag(c['bStopWordEnd'], def.general.stopWordEnd),
+        stopParagraphEnd: parseBoolFlag(c['bStopParagraphEnd'], def.general.stopParagraphEnd),
+        noCursorMoveOnActivate: parseBoolFlag(c['bNoCursorMoveOnActivate'], def.general.noCursorMoveOnActivate),
+        cursorShape: c['szCursorShape'] || def.general.cursorShape,
+        scrollLines: parseBoundedInt(c['nScrollLines'], def.general.scrollLines, 1, 50),
+        smoothScroll: parseBoolFlag(c['bSmoothScroll'], def.general.smoothScroll),
+        overstrike: parseBoolFlag(c['bOverstrike'], def.general.overstrike),
+        wordWrapByPunctuation: parseBoolFlag(c['bWordWrapByPunctuation'], def.general.wordWrapByPunctuation),
+        showModifiedGutter: parseBoolFlag(c['bShowModifiedGutter'], def.general.showModifiedGutter),
+        fileHistoryMax: parseBoundedInt(c['nFileHistoryMax'], def.general.fileHistoryMax, 0, 100),
+        folderHistoryMax: parseBoundedInt(c['nFolderHistoryMax'], def.general.folderHistoryMax, 0, 100),
       },
-      showSymbols: {
-        fullSpace: parsed['bShowFullSpace'] !== '0',
-        halfSpace: parsed['bShowHalfSpace'] === '1',
-        tab: parsed['bShowTab'] !== '0',
-        lineEnd: parsed['bShowEOL'] !== '0',
-        eof: parsed['bShowEOF'] !== '0',
+      window: {
+        showToolbar: parseBoolFlag(w['bDispTOOLBAR'] ?? tb['bDispToolBar'], def.window.showToolbar),
+        showFunctionKey: parseBoolFlag(w['bDispFUNCKEYWND'], def.window.showFunctionKey),
+        showStatusbar: parseBoolFlag(w['bDispSTATUSBAR'] ?? sb['bDispStatusbar'], def.window.showStatusbar),
+        showHScrollbar: parseBoolFlag(w['bDispHSCROLLBAR'], def.window.showHScrollbar),
+        darkMode: parseBoolFlag(w['bDarkMode'], def.window.darkMode),
+        menuIcon: parseBoolFlag(w['bMenuIcon'], def.window.menuIcon),
+        rulerHeight: parseBoundedInt(w['nRulerHeight'], def.window.rulerHeight, 8, 60),
+        rulerTextGap: parseBoundedInt(w['nRulerTextGap'], def.window.rulerTextGap, 0, 40),
+        lineNumTextGap: parseBoundedInt(w['nLineNumTextGap'], def.window.lineNumTextGap, 0, 40),
+        syncSplitVScroll: parseBoolFlag(w['bSyncSplitVScroll'], def.window.syncSplitVScroll),
+        syncSplitHScroll: parseBoolFlag(w['bSyncSplitHScroll'], def.window.syncSplitHScroll),
+        activeTitleFormat: w['szActiveTitleFormat'] ?? def.window.activeTitleFormat,
+        inactiveTitleFormat: w['szInactiveTitleFormat'] ?? def.window.inactiveTitleFormat,
+      },
+      toolbar: {
+        showToolbar: parseBoolFlag(tb['bDispToolBar'] ?? w['bDispTOOLBAR'], def.toolbar.showToolbar),
+        flatButtons: parseBoolFlag(tb['bFlatButtons'], def.toolbar.flatButtons),
+        showTooltips: parseBoolFlag(tb['bShowTooltips'], def.toolbar.showTooltips),
+      },
+      tabbar: {
+        showTabbar: parseBoolFlag(tab['bDispTabWnd'], def.tabbar.showTabbar),
+        groupMultiWin: parseBoolFlag(tab['bDispTabWndMultiWin'], def.tabbar.groupMultiWin),
+        equalWidth: parseBoolFlag(tab['bTabEqualWidth'], def.tabbar.equalWidth),
+        sortTabs: parseBoolFlag(tab['bTabSort'], def.tabbar.sortTabs),
+        multiLine: parseBoolFlag(tab['bTabMultiLine'], def.tabbar.multiLine),
+        position: tab['szTabPosition'] || def.tabbar.position,
+        closeButtonMode: tab['szTabCloseButtonMode'] || def.tabbar.closeButtonMode,
+        mouseWheelSwitch: parseBoolFlag(tab['bTabMouseWheelSwitch'], def.tabbar.mouseWheelSwitch),
+        showCloseButton: parseBoolFlag(tab['bTabShowCloseButton'], def.tabbar.showCloseButton),
+        showModifiedMarker: parseBoolFlag(tab['bTabShowModifiedMarker'], def.tabbar.showModifiedMarker),
+        fontName: tab['szTabFontName'] ?? def.tabbar.fontName,
+      },
+      file: {
+        defaultEncoding: parseDefaultEncoding(f['szDefaultEncoding'] ?? f['nDefaultCharCode'], def.file.defaultEncoding),
+        defaultLineEnding: parseDefaultEol(f['szDefaultLineEnding'] ?? f['nDefaultEol'], def.file.defaultLineEnding),
+        defaultBom: parseBoolFlag(f['bDefaultBom'], def.file.defaultBom),
+        autoSave: parseBoolFlag(f['bAutoSave'], def.file.autoSave),
+        autoSaveIntervalMinutes: parseBoundedInt(f['nAutoSaveInterval'], def.file.autoSaveIntervalMinutes, 1, 1440),
+        monitorFileUpdate: parseBoolFlag(f['bMonitorFileUpdate'], def.file.monitorFileUpdate),
+        autoReloadModified: parseBoolFlag(f['bAutoReloadModified'], def.file.autoReloadModified),
+      },
+      backup: {
+        createBackup: parseBoolFlag(bk['bBackUp'], def.backup.createBackup),
+        backupType: bk['szBackUpType'] || def.backup.backupType,
+        backupExtension: bk['szBackUpExt'] ?? def.backup.backupExtension,
+        backupFolder: bk['szBackUpFolder'] ?? def.backup.backupFolder,
+        useSpecificFolder: parseBoolFlag(bk['bUseSpecificFolder'], def.backup.useSpecificFolder),
+        maxGenerations: parseBoundedInt(bk['nBackUpCount'], def.backup.maxGenerations, 1, 50),
+      },
+      format: {
+        dateTimeFormat: fmt['szDateTimeFormat'] ?? def.format.dateTimeFormat,
+        dateFormat: fmt['szDateFormat'] ?? def.format.dateFormat,
+        timeFormat: fmt['szTimeFormat'] ?? def.format.timeFormat,
+        quoteString: fmt['szInyouKigou'] ?? def.format.quoteString,
+        quoteAddSpace: parseBoolFlag(fmt['bQuoteAddSpace'], def.format.quoteAddSpace),
+        headerFormat: fmt['szHeaderFormat'] ?? def.format.headerFormat,
+        footerFormat: fmt['szFooterFormat'] ?? def.format.footerFormat,
+      },
+      grep: {
+        matchWord: parseBoolFlag(gr['bGrepWholeWord'], def.grep.matchWord),
+        matchCase: parseBoolFlag(gr['bGrepLoHiCase'], def.grep.matchCase),
+        useRegex: parseBoolFlag(gr['bGrepRegularExp'], def.grep.useRegex),
+        markMatches: parseBoolFlag(gr['bMarkMatches'], def.grep.markMatches),
+        autoCloseDialog: parseBoolFlag(gr['bAutoCloseDialog'], def.grep.autoCloseDialog),
+        grepIncludeSubfolders: parseBoolFlag(gr['bGrepSubFolder'], def.grep.grepIncludeSubfolders),
+        grepRealtime: parseBoolFlag(gr['bGrepRealtime'], def.grep.grepRealtime),
+        grepDefaultFolder: gr['szGrepDefaultFolder'] ?? def.grep.grepDefaultFolder,
+      },
+      statusbar: {
+        showStatusbar: parseBoolFlag(sb['bDispStatusbar'] ?? w['bDispSTATUSBAR'], def.statusbar.showStatusbar),
+        showCursorPos: parseBoolFlag(sb['bShowCursorPos'], def.statusbar.showCursorPos),
+        showCharCount: parseBoolFlag(sb['bShowCharCount'], def.statusbar.showCharCount),
+        showEncoding: parseBoolFlag(sb['bShowEncoding'], def.statusbar.showEncoding),
+        showLineEnding: parseBoolFlag(sb['bShowLineEnding'], def.statusbar.showLineEnding),
+        showCharCode: parseBoolFlag(sb['bShowCharCode'], def.statusbar.showCharCode),
+        showInsOvr: parseBoolFlag(sb['bShowInsOvr'], def.statusbar.showInsOvr),
+        showZoom: parseBoolFlag(sb['bShowZoom'], def.statusbar.showZoom),
+        showMacroRec: parseBoolFlag(sb['bShowMacroRec'], def.statusbar.showMacroRec),
+      },
+      edit: {
+        enableBoxSelect: parseBoolFlag(ed['bEnableBoxSelect'], def.edit.enableBoxSelect),
+        enableDragAndDrop: parseBoolFlag(ed['bEnableDragAndDrop'], def.edit.enableDragAndDrop),
+        dropCopyWithoutCtrl: parseBoolFlag(ed['bDropCopyWithoutCtrl'], def.edit.dropCopyWithoutCtrl),
+        showModifiedGutter: parseBoolFlag(ed['bShowModifiedGutter'], def.edit.showModifiedGutter),
+        maxUndoCount: parseBoundedInt(ed['nMaxUndoCount'], def.edit.maxUndoCount, 10, 50000),
+        warnExternalModified: parseBoolFlag(ed['bWarnExternalModified'], def.edit.warnExternalModified),
+      },
+      functionKey: {
+        showFunctionKey: parseBoolFlag(w['bDispFUNCKEYWND'], def.functionKey?.showFunctionKey ?? true),
+        position: w['szFuncKeyPosition'] || def.functionKey?.position || 'bottom',
+      },
+      keyBindings: Object.keys(kb).length > 0 ? kb : def.keyBindings,
+      keyword: {
+        currentSetId: def.keyword.currentSetId,
+        sets: keywordSets,
       },
     };
+
+    const sanitized = sanitizeCommonSettings(rawCandidate, { stripMacros: true });
+
+    // [Types(0)]..[Types(N)] セクションが同梱されていれば全タイプ別設定も一括復元
+    const typeSectionNames = sectionOrder.filter((s) => /^Types\(\d+\)$/.test(s));
+    let restoredTypes: TypeSettingItem[] | undefined = undefined;
+    if (typeSectionNames.length > 0) {
+      const kwHeaderLines = (sectionLines['KeyWord'] || []).map((p) => `${p.key}=${p.value}`);
+      const kwBlock = kwHeaderLines.length > 0 ? `[KeyWord]\r\n${kwHeaderLines.join('\r\n')}\r\n\r\n` : '';
+      const parsedList: TypeSettingItem[] = [];
+      for (let i = 0; i < typeSectionNames.length; i++) {
+        const secName = typeSectionNames[i];
+        const pairs = sectionLines[secName] || [];
+        const singleIni = `${kwBlock}[Types]\r\n${pairs.map((p) => `${p.key}=${p.value}`).join('\r\n')}\r\n`;
+        const typeName = sections[secName]?.['szTypeName'];
+        const matchedDefault =
+          DEFAULT_TYPE_SETTINGS.find((d) => d.name === typeName) || DEFAULT_TYPE_SETTINGS[i] || DEFAULT_TYPE_SETTINGS[0];
+        const parsedItem = SakuraIni.parseTypeSettingFromIni(singleIni, matchedDefault);
+        if (parsedItem) {
+          parsedList.push({
+            ...parsedItem,
+            id: matchedDefault.name === parsedItem.name ? matchedDefault.id : `type-${i + 1}-${parsedItem.name}`,
+          });
+        }
+      }
+      if (parsedList.length > 0) {
+        restoredTypes = parsedList;
+      }
+    }
+
+    return { ok: true, settings: sanitized, typeSettings: restoredTypes, strippedMacroCount };
+  }
+
+  // =========================================================================
+  // 6. キー割り当てファイル (*.key) — 本家サクラエディタ Ver. 2.4.3 形式
+  // =========================================================================
+
+  public static exportKeyBindingsToKey(keyBindings: Record<string, string>): string {
+    const lines: string[] = [
+      '// サクラエディタ キー割り当てファイル Ver1',
+      '[KeyBind]',
+      ...Object.entries(keyBindings).map(([cmdId, key]) => `${cmdId}=${key}`),
+    ];
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseKeyBindingsFromKey(text: string): Record<string, string> | null {
+    const { sections, flat } = parseIniText(text);
+    const kb = sections['KeyBind'] || flat;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(kb)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (k.length <= 100 && v.length <= 100) {
+        out[k] = v;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  // =========================================================================
+  // 7. メニュー定義ファイル (*.mnu) — 本家サクラエディタ Ver. 2.4.3 形式
+  // =========================================================================
+
+  public static exportMainMenuToMnu(tree: MenuItemNode[]): string {
+    const lines: string[] = [
+      '// サクラエディタ メインメニュー定義ファイル Ver1',
+      '[MainMenu]',
+      `nTopCount=${tree.length}`,
+    ];
+    tree.forEach((cat, ci) => {
+      const cNum = String(ci).padStart(2, '0');
+      lines.push(`Top[${cNum}]=${cat.id},${cat.label}`);
+      const children = cat.children || [];
+      lines.push(`SubCount[${cNum}]=${children.length}`);
+      children.forEach((ch, si) => {
+        const sNum = String(si).padStart(3, '0');
+        lines.push(`Item[${cNum}_${sNum}]=${ch.isSeparator ? 'SEP' : ch.id},${ch.label}`);
+      });
+    });
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseMainMenuFromMnu(text: string): MenuItemNode[] | null {
+    const { sections } = parseIniText(text);
+    const sec = sections['MainMenu'];
+    if (!sec) return null;
+
+    const topCount = parseBoundedInt(sec['nTopCount'], 0, 0, 50);
+    if (topCount <= 0) return null;
+
+    const result: MenuItemNode[] = [];
+    for (let ci = 0; ci < topCount; ci++) {
+      const cNum = String(ci).padStart(2, '0');
+      const topVal = sec[`Top[${cNum}]`];
+      if (!topVal) continue;
+      const commaIdx = topVal.indexOf(',');
+      const id = (commaIdx !== -1 ? topVal.slice(0, commaIdx) : topVal).trim();
+      const label = (commaIdx !== -1 ? topVal.slice(commaIdx + 1) : id).trim();
+
+      const subCount = parseBoundedInt(sec[`SubCount[${cNum}]`], 0, 0, 200);
+      const children: MenuItemNode[] = [];
+      for (let si = 0; si < subCount; si++) {
+        const sNum = String(si).padStart(3, '0');
+        const itemVal = sec[`Item[${cNum}_${sNum}]`];
+        if (!itemVal) continue;
+        const iComma = itemVal.indexOf(',');
+        const itemId = (iComma !== -1 ? itemVal.slice(0, iComma) : itemVal).trim();
+        const itemLabel = (iComma !== -1 ? itemVal.slice(iComma + 1) : itemId).trim();
+        if (itemId === 'SEP') {
+          children.push({ id: `sep-${ci}-${si}`, label: itemLabel || '---', isSeparator: true });
+        } else {
+          children.push({ id: itemId, label: itemLabel });
+        }
+      }
+      result.push({ id, label, children });
+    }
+    return result.length > 0 ? result : null;
+  }
+
+  public static exportCustMenuToMnu(
+    items: Array<{ id: string; name: string; isSeparator?: boolean }>,
+    menuId: number
+  ): string {
+    const lines: string[] = [
+      '// サクラエディタ カスタムメニュー定義ファイル Ver1',
+      `[CustMenu_${menuId}]`,
+      `nItemCount=${items.length}`,
+      ...items.map((it, idx) => {
+        const num = String(idx).padStart(3, '0');
+        return `Item[${num}]=${it.isSeparator ? 'SEP' : it.id},${it.name}`;
+      }),
+    ];
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseCustMenuFromMnu(
+    text: string
+  ): Array<{ id: string; name: string; isSeparator?: boolean }> | null {
+    const { sections, sectionOrder } = parseIniText(text);
+    const secName = sectionOrder.find((s) => /^CustMenu/i.test(s));
+    if (!secName) return null;
+    const sec = sections[secName];
+    const count = parseBoundedInt(sec['nItemCount'], 0, 0, 200);
+    if (count <= 0) return null;
+
+    const out: Array<{ id: string; name: string; isSeparator?: boolean }> = [];
+    for (let i = 0; i < count; i++) {
+      const num = String(i).padStart(3, '0');
+      const val = sec[`Item[${num}]`];
+      if (!val) continue;
+      const commaIdx = val.indexOf(',');
+      const id = (commaIdx !== -1 ? val.slice(0, commaIdx) : val).trim();
+      const name = (commaIdx !== -1 ? val.slice(commaIdx + 1) : id).trim();
+      if (id === 'SEP') {
+        out.push({ id: `sep-${i}`, name: name || '---', isSeparator: true });
+      } else {
+        out.push({ id, name });
+      }
+    }
+    return out.length > 0 ? out : null;
+  }
+
+  // =========================================================================
+  // 後方互換エイリアス
+  // =========================================================================
+
+  public static exportToIni(settings: TypeSettingItem): string {
+    return SakuraIni.exportTypeSettingToIni(settings);
+  }
+
+  public static parseFromIni(iniText: string, fallbackBase?: TypeSettingItem): Partial<TypeSettingItem> {
+    return SakuraIni.parseTypeSettingFromIni(iniText, fallbackBase) || {};
   }
 }

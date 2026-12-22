@@ -33,6 +33,7 @@ import { CommonSettingDialog, type CommonTabKey } from './ui/components/Dialogs/
 import { PrintDocument } from './ui/components/PrintDocument';
 import { type PageSetupSettings, DEFAULT_PAGE_SETUP_SETTINGS } from './core/print/PrintEngine';
 import { SaveConfirmDialog } from './ui/components/Dialogs/SaveConfirmDialog';
+import { SaveAsDialog, type SaveAsParams } from './ui/components/Dialogs/SaveAsDialog';
 import { AutoSaveRecoveryDialog, type AutoSaveItem } from './ui/components/Dialogs/AutoSaveRecoveryDialog';
 import { SearchDialog } from './ui/components/Dialogs/SearchDialog';
 import { GrepDialog, type GrepExecuteParams, type GrepFolderSummary, type GrepResultItem } from './ui/components/Dialogs/GrepDialog';
@@ -460,6 +461,7 @@ export const App: React.FC = () => {
   const [isTypeSettingsOpen, setIsTypeSettingsOpen] = useState(false);
   const [isGrepOpen, setIsGrepOpen] = useState(false);
   const [isEncodingOpen, setIsEncodingOpen] = useState(false);
+  const [isSaveAsOpen, setIsSaveAsOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isDiffOpen, setIsDiffOpen] = useState(false);
   const [isJumpOpen, setIsJumpOpen] = useState(false);
@@ -1425,16 +1427,26 @@ export const App: React.FC = () => {
     restoreEditorFocus();
   };
 
+  // 共通設定のデフォルト新規文字コード・改行コード解決
+  const getDefaultNewDocEncoding = (): CharacterEncoding => {
+    const base = commonSettings.file.defaultEncoding;
+    if (base === 'UTF-8' && commonSettings.file.defaultBom) return 'UTF-8-BOM';
+    return base;
+  };
+  const getDefaultNewDocLineEnding = (): LineEnding => commonSettings.file.defaultLineEnding || 'CRLF';
+
   // 新規作成
   const handleNew = () => {
     const newId = `tab-${Date.now()}`;
     const newTitle = `(無題)${tabs.length + 1}`;
+    const defEncoding = getDefaultNewDocEncoding();
+    const defEol = getDefaultNewDocLineEnding();
     const newDoc: TabDoc = {
       id: newId,
       title: newTitle,
-      buffer: new TextBuffer('', 'CRLF'),
-      encoding: 'Shift_JIS',
-      lineEnding: 'CRLF',
+      buffer: new TextBuffer('', defEol),
+      encoding: defEncoding,
+      lineEnding: defEol,
       isModified: false,
       cursor: { line: 0, column: 0 },
       selection: null,
@@ -1474,12 +1486,14 @@ export const App: React.FC = () => {
     const newId = `tab-${Date.now()}`;
     const newTitle = `(無題)${tabs.length + 1}${ext}`;
     const detectedTypeId = detectTypeFromFilename(newTitle);
+    const defEncoding = getDefaultNewDocEncoding();
+    const defEol = getDefaultNewDocLineEnding();
     const newDoc: TabDoc = {
       id: newId,
       title: newTitle,
-      buffer: new TextBuffer('', 'CRLF'),
-      encoding: 'UTF-8',
-      lineEnding: 'CRLF',
+      buffer: new TextBuffer('', defEol),
+      encoding: defEncoding,
+      lineEnding: defEol,
       isModified: false,
       cursor: { line: 0, column: 0 },
       selection: null,
@@ -1493,18 +1507,36 @@ export const App: React.FC = () => {
     addRecentFile(newTitle);
   };
 
-  // 単一タブの保存 (上書き / 名前を付けて保存) - P0-1 & P2-1是正
-  const saveDocument = async (doc: TabDoc, saveAs: boolean = false): Promise<boolean> => {
+  // 単一タブの保存 (上書き / 名前を付けて保存・文字コード/BOM/改行コード指定対応)
+  const saveDocument = async (
+    doc: TabDoc,
+    saveAs: boolean = false,
+    overrides?: { fileName?: string; encoding?: CharacterEncoding; lineEnding?: LineEnding }
+  ): Promise<boolean> => {
     try {
-      const text = doc.buffer.getText(doc.lineEnding);
-      const encoded = CharEncoding.encode(text, doc.encoding);
+      const targetEncoding: CharacterEncoding = overrides?.encoding ?? doc.encoding;
+      const targetLineEnding: LineEnding = overrides?.lineEnding ?? doc.lineEnding;
+      const targetTitle: string = overrides?.fileName?.trim() || doc.title;
+
+      // 改行コード変更が指定された場合は Undo 履歴を記録した上でバッファ内改行コードも変換
+      if (overrides?.lineEnding && overrides.lineEnding !== doc.lineEnding) {
+        doc.undoManager.pushState({
+          text: doc.buffer.getText(),
+          cursor: { ...doc.cursor },
+          selection: doc.selection ? { ...doc.selection } : null,
+        });
+        doc.buffer.convertAllLineEndings(targetLineEnding);
+      }
+
+      const text = doc.buffer.getText(targetLineEnding);
+      const encoded = CharEncoding.encode(text, targetEncoding);
 
       let handle = doc.fileHandle;
       if (saveAs || !handle) {
         if ('showSaveFilePicker' in window) {
           try {
             handle = await (window as any).showSaveFilePicker({
-              suggestedName: doc.title,
+              suggestedName: targetTitle,
               types: [
                 {
                   description: 'テキストファイル (*.txt;*.c;*.cpp;*.js;*.py;*.*)',
@@ -1521,11 +1553,11 @@ export const App: React.FC = () => {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = doc.title;
+          a.download = targetTitle;
           a.click();
           if (commonSettings.backup.createBackup) {
             PlatformService.saveBackup(
-              doc.title,
+              targetTitle,
               text,
               commonSettings.backup.backupType,
               commonSettings.backup.backupExtension,
@@ -1537,8 +1569,27 @@ export const App: React.FC = () => {
           doc.buffer.clearModifiedStatus();
           doc.undoManager.setCleanText(text);
           PlatformService.removeAutoSave(doc.title);
-          setTabs((prev) => prev.map((t) => (t.id === doc.id ? { ...t, isModified: false, rawBytes: encoded } : t)));
-          addRecentFile(doc.title);
+          if (doc.title !== targetTitle) {
+            PlatformService.removeAutoSave(targetTitle);
+          }
+          const nextTypeId =
+            targetTitle !== doc.title ? detectTypeFromFilename(targetTitle, text) : doc.typeSettingId;
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === doc.id
+                ? {
+                    ...t,
+                    title: targetTitle,
+                    encoding: targetEncoding,
+                    lineEnding: targetLineEnding,
+                    typeSettingId: nextTypeId,
+                    isModified: false,
+                    rawBytes: encoded,
+                  }
+                : t
+            )
+          );
+          addRecentFile(targetTitle);
           return true;
         }
       }
@@ -1564,12 +1615,17 @@ export const App: React.FC = () => {
         if (doc.title !== file.name) {
           PlatformService.removeAutoSave(file.name);
         }
+        const nextTypeId =
+          file.name !== doc.title ? detectTypeFromFilename(file.name, text) : doc.typeSettingId;
         setTabs((prev) =>
           prev.map((t) =>
             t.id === doc.id
               ? {
                   ...t,
                   title: file.name,
+                  encoding: targetEncoding,
+                  lineEnding: targetLineEnding,
+                  typeSettingId: nextTypeId,
                   fileHandle: handle,
                   isModified: false,
                   rawBytes: encoded,
@@ -1851,7 +1907,22 @@ export const App: React.FC = () => {
 
   // 上書き保存 / 名前を付けて保存
   const handleSave = async (saveAs: boolean = false) => {
-    return await saveDocument(currentDoc, saveAs);
+    if (saveAs) {
+      setIsSaveAsOpen(true);
+      return true;
+    }
+    return await saveDocument(currentDoc, false);
+  };
+
+  // 名前を付けて保存ダイアログ確定ハンドラ
+  const handleConfirmSaveAs = async (params: SaveAsParams) => {
+    setIsSaveAsOpen(false);
+    await saveDocument(currentDoc, true, {
+      fileName: params.fileName,
+      encoding: params.encoding,
+      lineEnding: params.lineEnding === 'keep' ? undefined : params.lineEnding,
+    });
+    restoreEditorFocus();
   };
 
   // タブ強制即時クローズ (自動保存データクリーンアップ & 無題命名統一)
@@ -1862,13 +1933,15 @@ export const App: React.FC = () => {
     }
 
     if (tabs.length === 1) {
+      const defEncoding = getDefaultNewDocEncoding();
+      const defEol = getDefaultNewDocLineEnding();
       setTabs([
         {
           id: `tab-${Date.now()}`,
           title: '(無題)1',
-          buffer: new TextBuffer('', 'CRLF'),
-          encoding: 'UTF-8',
-          lineEnding: 'CRLF',
+          buffer: new TextBuffer('', defEol),
+          encoding: defEncoding,
+          lineEnding: defEol,
           isModified: false,
           cursor: { line: 0, column: 0 },
           selection: null,
@@ -2488,19 +2561,20 @@ export const App: React.FC = () => {
     }
   }, [pushUndoState, currentDoc, updateCurrentDoc, handleUndo, handleRedo]);
 
-  // sakura.ini エクスポート
+  // sakura.ini エクスポート (現在タイプの完全な INI エクスポート / UTF-8 BOM + CRLF)
   const handleExportIni = useCallback(() => {
-    const iniContent = SakuraIni.exportToIni(activeTypeSetting);
-    const blob = new Blob([iniContent], { type: 'text/plain' });
+    const iniContent = SakuraIni.exportTypeSettingToIni(activeTypeSetting);
+    const blob = SakuraIni.createConfigBlob(iniContent);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sakura.ini';
+    const safeName = activeTypeSetting.name.replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeName}.ini`;
     a.click();
     URL.revokeObjectURL(url);
   }, [activeTypeSetting]);
 
-  // sakura.ini インポート
+  // sakura.ini インポート (Shift_JIS/UTF-8 自動判別 + 全設定復元 & localStorage 永続化)
   const handleImportIni = useCallback(() => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -2509,30 +2583,30 @@ export const App: React.FC = () => {
       const file = input.files?.[0];
       if (!file) return;
       if (!checkConfigFileSize(file)) return;
-      const text = await file.text();
-      const imported = SakuraIni.parseFromIni(text);
-      setTypeSettingsList((prev) =>
-        prev.map((t) =>
+      const text = await SakuraIni.readConfigFileText(file);
+      const imported = SakuraIni.parseTypeSettingFromIni(text, activeTypeSetting);
+      if (!imported) {
+        alert('有効なサクラエディタ設定ファイル (.ini) ではありません。');
+        return;
+      }
+      setTypeSettingsList((prev) => {
+        const next = prev.map((t) =>
           t.id === activeTypeId
             ? {
-                ...t,
                 ...imported,
-                wrapConfig: {
-                  ...t.wrapConfig,
-                  ...(imported.wrapConfig || {}),
-                },
-                showSymbols: {
-                  ...t.showSymbols,
-                  ...(imported.showSymbols || {}),
-                },
+                id: t.id,
               }
             : t
-        )
-      );
-      alert('sakura.ini 設定を読み込みました。');
+        );
+        try {
+          localStorage.setItem('sakura_type_settings', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      alert('タイプ別設定 (.ini) を読み込みました。');
     };
     input.click();
-  }, [activeTypeId]);
+  }, [activeTypeId, activeTypeSetting]);
 
   // 外部コマンド実行結果の適用
   const handleExecuteExternalTool = (output: string) => {
@@ -2814,6 +2888,7 @@ export const App: React.FC = () => {
         if (isSearchOpen) { setIsSearchOpen(false); restoreEditorFocus(); break; }
         if (isGrepOpen) { setIsGrepOpen(false); restoreEditorFocus(); break; }
         if (isEncodingOpen) { setIsEncodingOpen(false); restoreEditorFocus(); break; }
+        if (isSaveAsOpen) { setIsSaveAsOpen(false); restoreEditorFocus(); break; }
         if (isJumpOpen) { setIsJumpOpen(false); restoreEditorFocus(); break; }
         if (isOutlineOpen) { setIsOutlineOpen(false); restoreEditorFocus(); break; }
         if (isPropertyOpen) { setIsPropertyOpen(false); restoreEditorFocus(); break; }
@@ -4256,6 +4331,7 @@ export const App: React.FC = () => {
           setIsGrepOpen(false);
           setIsFontOpen(false);
           setIsEncodingOpen(false);
+          setIsSaveAsOpen(false);
           setIsDiffOpen(false);
           setIsJumpOpen(false);
           setIsNumberingOpen(false);
@@ -4341,12 +4417,19 @@ export const App: React.FC = () => {
             <CommonSettingDialog
               isOpen={isCommonSettingsOpen}
               settings={commonSettings}
+              typeSettingsList={typeSettingsList}
               initialTab={commonSettingInitialTab}
               onClose={() => { setIsCommonSettingsOpen(false); restoreEditorFocus(); }}
               onSave={(updated) => {
                 setCommonSettings(updated);
                 try {
                   localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+                } catch {}
+              }}
+              onImportTypeSettings={(importedTypes) => {
+                setTypeSettingsList(importedTypes);
+                try {
+                  localStorage.setItem('sakura_type_settings', JSON.stringify(importedTypes));
                 } catch {}
               }}
             />
@@ -4460,6 +4543,17 @@ export const App: React.FC = () => {
                   isModified: true,
                 }));
               }}
+            />
+          )}
+
+          {isSaveAsOpen && (
+            <SaveAsDialog
+              isOpen={isSaveAsOpen}
+              currentTitle={currentDoc.title}
+              currentEncoding={currentDoc.encoding}
+              currentLineEnding={currentDoc.lineEnding}
+              onClose={() => { setIsSaveAsOpen(false); restoreEditorFocus(); }}
+              onSave={handleConfirmSaveAs}
             />
           )}
 

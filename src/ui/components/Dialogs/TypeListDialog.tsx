@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { DEFAULT_TYPE_SETTINGS } from '../../../core/config/TypeSettingsModel';
-import { validateTypeSettingItem } from '../../../core/config/SettingsValidator';
+import { SakuraIni } from '../../../core/config/SakuraIni';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface TypeListDialogProps {
@@ -137,15 +137,16 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
     setSelectedId(newList[0].id);
   };
 
-  // エクスポート (実ファイルダウンロード)
+  // エクスポート (本家サクラエディタ Ver. 2.4.3 準拠 .ini / UTF-8 BOM + CRLF)
   const handleExport = () => {
     try {
-      const exportData = JSON.stringify(selectedItem, null, 2);
-      const blob = new Blob([exportData], { type: 'application/json' });
+      const exportData = SakuraIni.exportTypeSettingToIni(selectedItem);
+      const blob = SakuraIni.createConfigBlob(exportData);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${selectedItem.name}_設定.json`;
+      const safeName = selectedItem.name.replace(/[\\/:*?"<>|]/g, '_');
+      a.download = `${safeName}.ini`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -155,38 +156,34 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
     }
   };
 
-  // インポート (実ファイル読み込み・スキーマ検証付き)
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // インポート (本家 .ini 形式・Shift_JIS/UTF-8 自動判別)
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        const parsed = JSON.parse(text);
-        const validated = validateTypeSettingItem(parsed);
-        if (validated) {
-          const importedItem: TypeSettingItem = {
-            ...validated,
-            id: `type-${Date.now()}`,
-          };
-          const newList = [...typeSettingsList, importedItem];
-          onUpdateList(newList);
-          setSelectedId(importedItem.id);
-          alert(`タイプ設定「${importedItem.name}」を正常にインポートしました。`);
-        } else {
-          alert('有効なタイプ設定ファイルではありません。');
-        }
-      } catch (err: any) {
-        alert('ファイルの読み込みに失敗しました: ' + err.message);
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const validated = SakuraIni.parseTypeSettingFromIni(text);
+      if (validated) {
+        const importedItem: TypeSettingItem = {
+          ...validated,
+          id: `type-${Date.now()}`,
+        };
+        const newList = [...typeSettingsList, importedItem];
+        onUpdateList(newList);
+        setSelectedId(importedItem.id);
+        alert(`タイプ別設定「${importedItem.name}」を正常にインポートしました。`);
+      } else {
+        alert('有効なサクラエディタ タイプ別設定ファイル (.ini) ではありません。');
       }
-    };
-    reader.readAsText(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (err: any) {
+      alert('ファイルの読み込みに失敗しました: ' + err.message);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   return (
@@ -325,7 +322,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".json,.ini,.txt,.sakura-type"
+                accept=".ini,.txt"
                 style={{ display: 'none' }}
                 onChange={handleImportFile}
               />

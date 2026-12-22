@@ -7,7 +7,7 @@ import {
   type RegexKeywordEntry,
 } from '../../../core/config/TypeSettingsModel';
 import { KeywordDialog } from './KeywordDialog';
-import { validateColorSettingsImport } from '../../../core/config/SettingsValidator';
+import { SakuraIni } from '../../../core/config/SakuraIni';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface TypeSettingDialogProps {
@@ -195,74 +195,74 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     if (file) setSupportExtHtmlHelp(`(選択済み) ${file.name}`);
   };
 
-  // 正規表現エクスポート
+  // 正規表現キーワードエクスポート (本家サクラエディタ Ver. 2.4.3 準拠 .rkw / UTF-8 BOM + CRLF)
   const handleExportRegex = () => {
-    const text = regexList.map((r) => `${r.pattern}\t${r.colorName}`).join('\n');
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const text = SakuraIni.exportRegexKeywordsToRkw(regexList, data.name);
+    const blob = SakuraIni.createConfigBlob(text);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${data.name}_正規表現キーワード.txt`;
+    const safeName = data.name.replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeName}.rkw`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  // 正規表現インポート
-  const handleImportRegex = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // 正規表現キーワードインポート (本家 .rkw / Shift_JIS・UTF-8 自動判別 / タブ区切り後方互換)
+  const handleImportRegex = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
       if (fileInputRegexRef.current) fileInputRegexRef.current.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const text = evt.target?.result as string;
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-      const imported = lines.map((l, i) => {
-        const parts = l.split('\t');
-        return {
-          id: `regex-${Date.now()}-${i}`,
-          pattern: parts[0] || '//k',
-          colorName: parts[1] || '正規表現キーワード1',
-        };
-      });
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const imported = SakuraIni.parseRegexKeywordsFromRkw(text);
       if (imported.length > 0) {
         setRegexList(imported);
         setSelectedRegexId(imported[0].id);
         setRegexInputPattern(imported[0].pattern);
         setRegexInputColor(imported[0].colorName);
-        alert(`${imported.length}件の正規表現キーワードをインポートしました。`);
+        alert(`${imported.length}件の正規表現キーワード (.rkw) をインポートしました。`);
+      } else {
+        alert('有効な正規表現キーワードが見つかりませんでした。');
       }
-    };
-    reader.readAsText(file);
-    if (fileInputRegexRef.current) fileInputRegexRef.current.value = '';
+    } catch {
+      alert('正規表現キーワードファイルの読み込みに失敗しました。');
+    } finally {
+      if (fileInputRegexRef.current) fileInputRegexRef.current.value = '';
+    }
   };
 
-  // 辞書エクスポート
+  // 辞書エクスポート (本家サクラエディタ .khp / UTF-8 BOM + CRLF)
   const handleExportDict = () => {
-    const text = dictList.map((d) => `${d.name}\t${d.desc}\t${d.path}`).join('\n');
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const header = '// キーワードヘルプ辞書設定 Ver1\r\n';
+    const body = dictList.map((d) => `${d.name}\t${d.desc}\t${d.path}`).join('\r\n');
+    const blob = SakuraIni.createConfigBlob(header + body + '\r\n');
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${data.name}_キーワードヘルプ辞書.txt`;
+    const safeName = data.name.replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeName}.khp`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  // 辞書インポート
-  const handleImportDict = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // 辞書インポート (.khp / .txt)
+  const handleImportDict = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
       if (fileInputDictRef.current) fileInputDictRef.current.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const text = evt.target?.result as string;
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && !l.startsWith('//') && !l.startsWith(';'));
       const imported = lines.map((l, i) => {
         const parts = l.split('\t');
         return {
@@ -279,9 +279,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
         setDictInputPath(imported[0].path);
         alert(`${imported.length}件の辞書設定をインポートしました。`);
       }
-    };
-    reader.readAsText(file);
-    if (fileInputDictRef.current) fileInputDictRef.current.value = '';
+    } catch {
+      alert('辞書設定ファイルの読み込みに失敗しました。');
+    } finally {
+      if (fileInputDictRef.current) fileInputDictRef.current.value = '';
+    }
   };
 
   // 文字色一括
@@ -316,44 +318,50 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     input.click();
   };
 
-  // カラー設定エクスポート
+  // カラー設定エクスポート (本家サクラエディタ Ver3 .col / BBGGRR / UTF-8 BOM + CRLF)
   const handleExportColors = () => {
-    const json = JSON.stringify(data.colorSettings, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
+    const colText = SakuraIni.exportColorsToCol(data.colorSettings, data.name);
+    const blob = SakuraIni.createConfigBlob(colText);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${data.name}_color_settings.json`;
+    const safeName = data.name.replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeName}.col`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  // カラー設定インポート（スキーマ検証付き）
-  const handleImportColors = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // カラー設定インポート (本家 .col / .ini 形式・Shift_JIS/UTF-8 自動判別)
+  const handleImportColors = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
       if (fileInputColorImportRef.current) fileInputColorImportRef.current.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        const parsed = JSON.parse(text);
-        const validated = validateColorSettingsImport(parsed);
-        if (validated) {
-          setData({ ...data, colorSettings: { ...data.colorSettings, ...validated } });
-          alert('色設定をインポートしました。');
-        } else {
-          alert('有効な色設定ファイルではありません。');
-        }
-      } catch {
-        alert('色設定ファイルの読み込みに失敗しました。');
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const validated = SakuraIni.parseColorsFromCol(text);
+      if (validated) {
+        const mergedColors = { ...data.colorSettings, ...validated };
+        const nextTheme = { ...data.theme };
+        if (mergedColors.text?.fg) nextTheme.textColor = mergedColors.text.fg;
+        if (mergedColors.text?.bg) nextTheme.background = mergedColors.text.bg;
+        if (mergedColors.keyword?.fg) nextTheme.keywordColor = mergedColors.keyword.fg;
+        if (mergedColors.comment?.fg) nextTheme.commentColor = mergedColors.comment.fg;
+        if (mergedColors.string?.fg) nextTheme.stringColor = mergedColors.string.fg;
+        if (mergedColors.number?.fg) nextTheme.numberColor = mergedColors.number.fg;
+        if (mergedColors.url?.fg) nextTheme.urlColor = mergedColors.url.fg;
+        setData({ ...data, colorSettings: mergedColors, theme: nextTheme });
+        alert('色設定ファイル (.col) をインポートしました。');
+      } else {
+        alert('有効なサクラエディタ色設定ファイル (.col) ではありません。');
       }
-    };
-    reader.readAsText(file);
-    if (fileInputColorImportRef.current) fileInputColorImportRef.current.value = '';
+    } catch {
+      alert('色設定ファイルの読み込みに失敗しました。');
+    } finally {
+      if (fileInputColorImportRef.current) fileInputColorImportRef.current.value = '';
+    }
   };
 
   // アウトラインルールファイル選択
@@ -875,7 +883,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                         <input
                           ref={fileInputColorImportRef}
                           type="file"
-                          accept=".json,.col"
+                          accept=".col,.ini,.txt"
                           style={{ display: 'none' }}
                           onChange={handleImportColors}
                         />
@@ -1648,7 +1656,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                         <input
                           ref={fileInputRegexRef}
                           type="file"
-                          accept=".txt,.regex"
+                          accept=".rkw,.txt,.regex"
                           style={{ display: 'none' }}
                           onChange={handleImportRegex}
                         />
@@ -2066,11 +2074,19 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                   <button
                     className="sakura-dialog-btn"
                     onClick={() => {
-                      navigator.clipboard.writeText(JSON.stringify(data, null, 2));
-                      alert('設定JSONをクリップボードにコピーしました');
+                      const iniStr = SakuraIni.exportTypeSettingToIni({
+                        ...data,
+                        keywordSet1,
+                        keywordSets2to10,
+                        commentStyle,
+                        useRegexKeywords,
+                        regexKeywords: regexList,
+                      });
+                      navigator.clipboard.writeText(iniStr);
+                      alert('設定 INI をクリップボードにコピーしました。');
                     }}
                   >
-                    設定JSONをコピー
+                    設定INIをコピー
                   </button>
                 </div>
               </div>

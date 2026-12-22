@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { SakuraIni } from '../../../core/config/SakuraIni';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface KeywordDialogProps {
@@ -488,34 +489,19 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
     });
   };
 
-  // インポート
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // インポート (本家サクラエディタ .kwd 形式・Shift_JIS/UTF-8 自動判別)
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result;
-      if (typeof text !== 'string') return;
-      const lines = text.split(/\r?\n/);
-      const imported: string[] = [];
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const parsedWords = SakuraIni.parseKeywordsFromKwd(text);
       const setWords = new Set(keywords);
-
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith(';')) continue;
-        const words = line.split(/[\s,]+/);
-        for (const w of words) {
-          const tw = w.trim();
-          if (tw && tw.length <= 100 && !setWords.has(tw)) {
-            setWords.add(tw);
-            imported.push(tw);
-          }
-        }
-      }
+      const imported = parsedWords.filter((w) => !setWords.has(w));
 
       if (imported.length > 0) {
         setSets({
@@ -525,23 +511,26 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
             keywords: [...keywords, ...imported],
           },
         });
-        alert(`${imported.length} 個のキーワードをインポートしました。`);
+        alert(`${imported.length} 個のキーワード (.kwd) をインポートしました。`);
       } else {
         alert('インポート可能な新しいキーワードは見つかりませんでした。');
       }
-    };
-    reader.readAsText(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch {
+      alert('キーワードファイルの読み込みに失敗しました。');
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
-  // エクスポート
+  // エクスポート (本家サクラエディタ .kwd 形式: '//' コメント + 1行1キーワード UTF-8 BOM + CRLF)
   const handleExportFile = () => {
-    const content = `# サクラエディタ 強調キーワードセット: ${selectedSet}\n# 登録数: ${keywords.length}\n` + keywords.join('\n');
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const content = SakuraIni.exportKeywordsToKwd(selectedSet, keywords);
+    const blob = SakuraIni.createConfigBlob(content);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${selectedSet}.kwd`;
+    const safeName = selectedSet.replace(/[\\/:*?"<>|]/g, '_');
+    a.download = `${safeName}.kwd`;
     a.click();
     URL.revokeObjectURL(url);
   };

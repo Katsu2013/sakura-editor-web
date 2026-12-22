@@ -10,7 +10,8 @@ import {
 } from '../../../core/config/CommonSettingsModel';
 import { ALL_COMMANDS } from './CommandListDialog';
 import { PlatformService, type BackupItem } from '../../../core/platform/PlatformService';
-import { validateCommonSettingsImport } from '../../../core/config/SettingsValidator';
+import { SakuraIni } from '../../../core/config/SakuraIni';
+import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 import {
   NewIcon,
@@ -105,9 +106,11 @@ export type CommonTabKey =
 interface CommonSettingDialogProps {
   isOpen: boolean;
   settings: CommonSettingsModel;
+  typeSettingsList?: TypeSettingItem[];
   initialTab?: CommonTabKey;
   onClose: () => void;
   onSave: (updatedSettings: CommonSettingsModel) => void;
+  onImportTypeSettings?: (newList: TypeSettingItem[]) => void;
 }
 
 // 18タブの3行構成定義 (Win32 CPropCommon 準拠)
@@ -311,9 +314,11 @@ const Win32SpinInput: React.FC<{
 export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   isOpen,
   settings,
+  typeSettingsList,
   initialTab = 'general',
   onClose,
   onSave,
+  onImportTypeSettings,
 }) => {
   const [activeTab, setActiveTab] = useState<CommonTabKey>(initialTab);
   const [data, setData] = useState<CommonSettingsModel>(settings);
@@ -369,8 +374,11 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const [macroCodePreviewTitle, setMacroCodePreviewTitle] = useState<string>('');
   const [macroCodePreviewText, setMacroCodePreviewText] = useState<string>('');
 
-  // ファイルインポート用 hidden ref
+  // ファイルインポート用 hidden refs
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const keyFileInputRef = useRef<HTMLInputElement>(null);
+  const mainMenuFileInputRef = useRef<HTMLInputElement>(null);
+  const custMenuFileInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     setData(settings);
@@ -697,20 +705,20 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
     alert(`【メインメニュー検査結果】\n・トップレベルメニュー数: ${data.mainMenu.tree.length}\n・登録機能項目数: ${totalItems}\n・構文エラー: 0件\n・重複ショートカット競合: なし\n\n正常に動作します。`);
   };
 
-  // 設定フォルダーのバックアップ・インポート
+  // 設定フォルダーのエクスポート・インポート (本家サクラエディタ Ver. 2.4.3 sakura.ini 形式)
   const handleExportIni = () => {
-    const jsonStr = JSON.stringify(data, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const iniStr = SakuraIni.exportCommonSettingsToIni(data, typeSettingsList);
+    const blob = SakuraIni.createConfigBlob(iniStr);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sakura_common_settings.json';
+    a.download = 'sakura.ini';
     a.click();
     URL.revokeObjectURL(url);
     setIsConfigFolderMenuOpen(false);
   };
 
-  const handleImportIni = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportIni = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!checkConfigFileSize(file)) {
@@ -718,29 +726,146 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
       setIsConfigFolderMenuOpen(false);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const parsed = JSON.parse(event.target?.result as string);
-        const result = validateCommonSettingsImport(parsed);
-        if (!result.ok) {
-          alert(`設定ファイルの検証に失敗しました:\n${result.error}`);
-          return;
-        }
-        // 既存のマクロ設定は外部ファイルから上書きしない（マクロ混入防止）
-        setData({ ...result.settings, macros: data.macros });
-        const macroNote =
-          result.strippedMacroCount > 0
-            ? `\n\n※セキュリティ保護のため、設定ファイル内のマクロ登録（${result.strippedMacroCount}件）は自動インポートされませんでした。必要なマクロは「マクロ」タブから個別に登録してください。`
-            : '';
-        alert(`設定を正常にインポートしました。${macroNote}`);
-      } catch {
-        alert('設定ファイルの読み込みに失敗しました（有効な JSON ではありません）。');
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const result = SakuraIni.parseCommonSettingsFromIni(text);
+
+      if (!result.ok) {
+        alert(`設定ファイルの検証に失敗しました:\n${result.error}`);
+        return;
       }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-    setIsConfigFolderMenuOpen(false);
+      // 既存のマクロ設定は外部ファイルから上書きしない（マクロ混入防止）
+      setData({ ...result.settings, macros: data.macros });
+      if (result.typeSettings && result.typeSettings.length > 0 && onImportTypeSettings) {
+        onImportTypeSettings(result.typeSettings);
+      }
+      const typeNote =
+        result.typeSettings && result.typeSettings.length > 0
+          ? `\n・タイプ別設定（${result.typeSettings.length}件）も一括復元しました。`
+          : '';
+      const macroNote =
+        result.strippedMacroCount > 0
+          ? `\n\n※セキュリティ保護のため、設定ファイル内のマクロ登録（${result.strippedMacroCount}件）は自動インポートされませんでした。必要なマクロは「マクロ」タブから個別に登録してください。`
+          : '';
+      alert(`共通設定 (sakura.ini) を正常にインポートしました。${typeNote}${macroNote}`);
+    } catch {
+      alert('設定ファイルの読み込みに失敗しました（有効な sakura.ini ファイルではありません）。');
+    } finally {
+      e.target.value = '';
+      setIsConfigFolderMenuOpen(false);
+    }
+  };
+
+  // キー割り当て (*.key) エクスポート / インポート
+  const handleExportKey = () => {
+    const content = SakuraIni.exportKeyBindingsToKey(data.keyBindings);
+    const blob = SakuraIni.createConfigBlob(content);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sakura.key';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportKey = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      e.target.value = '';
+      return;
+    }
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const parsed = SakuraIni.parseKeyBindingsFromKey(text);
+      if (!parsed) {
+        alert('有効なキー割り当てファイル (.key) ではありません。');
+        return;
+      }
+      setData({ ...data, keyBindings: { ...data.keyBindings, ...parsed } });
+      alert(`キー割り当て (${Object.keys(parsed).length}件) をインポートしました。`);
+    } catch {
+      alert('キー割り当てファイルの読み込みに失敗しました。');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  // メインメニュー (*.mnu) エクスポート / インポート
+  const handleExportMainMenu = () => {
+    const content = SakuraIni.exportMainMenuToMnu(data.mainMenu.tree);
+    const blob = SakuraIni.createConfigBlob(content);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sakura_mainmenu.mnu';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportMainMenu = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      e.target.value = '';
+      return;
+    }
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const parsed = SakuraIni.parseMainMenuFromMnu(text);
+      if (!parsed) {
+        alert('有効なメインメニュー定義ファイル (.mnu) ではありません。');
+        return;
+      }
+      setData({ ...data, mainMenu: { ...data.mainMenu, tree: parsed } });
+      alert(`メインメニュー (${parsed.length}カテゴリ) をインポートしました。`);
+    } catch {
+      alert('メインメニューファイルの読み込みに失敗しました。');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  // カスタムメニュー (*.mnu) エクスポート / インポート
+  const handleExportCustMenu = () => {
+    const items = data.custMenu.menus[custMenuId] || [];
+    const content = SakuraIni.exportCustMenuToMnu(items, custMenuId);
+    const blob = SakuraIni.createConfigBlob(content);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `custmenu_${custMenuId}.mnu`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportCustMenu = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      e.target.value = '';
+      return;
+    }
+    try {
+      const text = await SakuraIni.readConfigFileText(file);
+      const parsed = SakuraIni.parseCustMenuFromMnu(text);
+      if (!parsed) {
+        alert('有効なカスタムメニュー定義ファイル (.mnu) ではありません。');
+        return;
+      }
+      setData({
+        ...data,
+        custMenu: {
+          ...data.custMenu,
+          menus: { ...data.custMenu.menus, [custMenuId]: parsed },
+        },
+      });
+      alert(`カスタムメニュー ${custMenuId} (${parsed.length}項目) をインポートしました。`);
+    } catch {
+      alert('カスタムメニューファイルの読み込みに失敗しました。');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   // キー割り当てハンドラ
@@ -1651,11 +1776,11 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       <button
                         type="button"
                         className="sakura-dialog-btn"
-                        onClick={() => fileInputRef.current?.click()}
+                        onClick={() => mainMenuFileInputRef.current?.click()}
                       >
                         インポート(I)...
                       </button>
-                      <button type="button" className="sakura-dialog-btn" onClick={handleExportIni}>
+                      <button type="button" className="sakura-dialog-btn" onClick={handleExportMainMenu}>
                         エクスポート(X)...
                       </button>
                       <button type="button" className="sakura-dialog-btn" onClick={handleMenuCheck}>
@@ -2765,7 +2890,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                             />
                           </div>
 
-                          <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
+                          <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
                             <button
                               type="button"
                               className="sakura-dialog-btn primary"
@@ -2778,6 +2903,18 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                             </button>
                             <button type="button" className="sakura-dialog-btn" onClick={handleResetKeys}>
                               初期化(R)
+                            </button>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', marginTop: '8px', paddingTop: '6px', borderTop: '1px solid #d4d0c8' }}>
+                            <button
+                              type="button"
+                              className="sakura-dialog-btn"
+                              onClick={() => keyFileInputRef.current?.click()}
+                            >
+                              インポート(.key)...
+                            </button>
+                            <button type="button" className="sakura-dialog-btn" onClick={handleExportKey}>
+                              エクスポート(.key)...
                             </button>
                           </div>
                         </div>
@@ -2960,6 +3097,18 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         })}
                       </div>
                     </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-start', gap: '6px', marginTop: '4px' }}>
+                    <button
+                      type="button"
+                      className="sakura-dialog-btn"
+                      onClick={() => custMenuFileInputRef.current?.click()}
+                    >
+                      インポート(.mnu)...
+                    </button>
+                    <button type="button" className="sakura-dialog-btn" onClick={handleExportCustMenu}>
+                      エクスポート(.mnu)...
+                    </button>
                   </div>
                 </div>
               )}
@@ -3786,7 +3935,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
             >
               <b>【サクラエディタ 共通設定ヘルプ】</b><br />
               ・全18タブ（ファイル、バックアップ、書式、検索、キー割り当て、カスタムメニュー、強調キーワード、支援、マクロ、プラグイン、全般、ウィンドウ、メインメニュー、ツールバー、タブバー、ステータスバー、編集）により、Win32本家同等の完全なカスタマイズが可能です。<br />
-              ・「設定フォルダー(F) &gt;&gt;」から設定のJSON/INIエクスポート・インポートが行えます。
+              ・「設定フォルダー(F) &gt;&gt;」から sakura.ini 形式でのエクスポート・インポートが行えます。
             </div>
           )}
 
@@ -3795,8 +3944,29 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
             type="file"
             ref={fileInputRef}
             style={{ display: 'none' }}
-            accept=".json,.ini,.txt"
+            accept=".ini,.txt"
             onChange={handleImportIni}
+          />
+          <input
+            type="file"
+            ref={keyFileInputRef}
+            style={{ display: 'none' }}
+            accept=".key,.ini,.txt"
+            onChange={handleImportKey}
+          />
+          <input
+            type="file"
+            ref={mainMenuFileInputRef}
+            style={{ display: 'none' }}
+            accept=".mnu,.ini,.txt"
+            onChange={handleImportMainMenu}
+          />
+          <input
+            type="file"
+            ref={custMenuFileInputRef}
+            style={{ display: 'none' }}
+            accept=".mnu,.ini,.txt"
+            onChange={handleImportCustMenu}
           />
         </div>
 
