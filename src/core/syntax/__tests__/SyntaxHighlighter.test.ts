@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SyntaxHighlighter } from '../SyntaxHighlighter';
-import { DEFAULT_TYPE_SETTINGS } from '../../config/TypeSettingsModel';
+import { DEFAULT_TYPE_SETTINGS, DEFAULT_MARKDOWN_REGEX_KEYWORDS } from '../../config/TypeSettingsModel';
 import { validateTypeSettingItem } from '../../config/SettingsValidator';
 
 describe('SyntaxHighlighter', () => {
@@ -21,9 +21,14 @@ describe('SyntaxHighlighter', () => {
     expect(keywordTokens).toHaveLength(0);
   });
 
-  it('does not force-highlight Markdown headings, lists, quotes, or backticks when unconfigured', () => {
+  it('does not force-highlight Markdown headings, lists, quotes, or backticks when regex keywords are disabled', () => {
     const mdBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-md')!;
-    const rule = SyntaxHighlighter.buildRuleForType(mdBase, [
+    const mdDisabled = {
+      ...mdBase,
+      useRegexKeywords: false,
+      regexKeywords: [],
+    };
+    const rule = SyntaxHighlighter.buildRuleForType(mdDisabled, [
       { id: 17, name: 'Markdown', caseSensitive: false, keywords: ['http', 'https', 'ftp', 'mailto'] },
     ]);
 
@@ -32,6 +37,45 @@ describe('SyntaxHighlighter', () => {
       const nonText = tokens.filter((t) => t.type !== 'text');
       expect(nonText).toEqual([]);
     }
+  });
+
+  it('compiles all default Markdown regex keywords safely and highlights Markdown syntax accurately', () => {
+    for (const entry of DEFAULT_MARKDOWN_REGEX_KEYWORDS) {
+      expect(SyntaxHighlighter.compileRegexKeywordPattern(entry.pattern)).not.toBeNull();
+    }
+
+    const mdDefault = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-md')!;
+    const rule = SyntaxHighlighter.buildRuleForType(mdDefault, []);
+
+    const extract = (line: string) =>
+      SyntaxHighlighter.tokenizeLine(line, rule).tokens
+        .filter((t) => t.type !== 'text')
+        .map((t) => ({ text: line.slice(t.start, t.end), type: t.type }));
+
+    expect(extract('# Heading 1')).toEqual([{ text: '# Heading 1', type: 'regex1' }]);
+    expect(extract('> Quoted line')).toEqual([{ text: '> Quoted line', type: 'regex2' }]);
+    expect(extract('```typescript')).toEqual([{ text: '```typescript', type: 'regex4' }]);
+    expect(extract('---')).toEqual([{ text: '---', type: 'regex7' }]);
+    expect(extract('<!-- comment -->')).toEqual([{ text: '<!-- comment -->', type: 'comment' }]);
+
+    // 1行内にリスト・太字・インラインコード・リンク・打ち消し線が混在するケース
+    const mixed = '- **重要** な `code` と [リンク](https://example.com) と ~~旧仕様~~';
+    expect(extract(mixed)).toEqual([
+      { text: '- ', type: 'regex9' },
+      { text: '**重要**', type: 'regex5' },
+      { text: '`code`', type: 'regex3' },
+      { text: '[リンク](https://example.com)', type: 'regex6' },
+      { text: '~~旧仕様~~', type: 'regex8' },
+    ]);
+
+    // タスクリストと太字の混在
+    expect(extract('- [x] **完了**')).toEqual([
+      { text: '- [x]', type: 'regex10' },
+      { text: '**完了**', type: 'regex5' },
+    ]);
+
+    // 通常の文章や単語 "http" は勝手に修飾されない
+    expect(extract('普通の文章と http の説明 123')).toEqual([]);
   });
 
   it('highlights Markdown headings when configured via regexKeywords and respects useRegexKeywords toggle', () => {

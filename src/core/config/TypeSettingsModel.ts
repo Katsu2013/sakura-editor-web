@@ -102,6 +102,12 @@ export const INITIAL_COLOR_SETTINGS: Record<string, ColorItemSetting> = {
   caret: { name: 'キャレット (カーソル)', key: 'caret', fg: '#000000', show: true },
 };
 
+interface TypeItemExtras {
+  useRegexKeywords?: boolean;
+  regexKeywords?: RegexKeywordEntry[];
+  colorOverrides?: Record<string, Partial<ColorItemSetting>>;
+}
+
 const createTypeItem = (
   id: string,
   name: string,
@@ -111,34 +117,71 @@ const createTypeItem = (
   wrapMode: 'none' | 'column' | 'window' = 'none',
   wrapColumn: number = 80,
   tabSize: number = 4,
-  keywordSet1: string = '',
-  commentStyle?: CommentStyleSetting
-): TypeSettingItem => ({
-  id,
-  name,
-  extensions,
-  wrapConfig: { wrapMode, wrapColumn, tabSize },
-  insertSpacesForTab: false,
-  lineSpacing: 1,
-  charSpacing: 0,
-  autoIndent: true,
-  lineNumberType: 'logical',
-  showRuler: true,
-  showLineNumbers: true,
-  fontSize: 14,
-  fontFamily: "'BIZ UDGothic', 'MS Gothic', monospace",
-  syntaxName,
-  outlineRule,
-  showSymbols: { fullSpace: true, halfSpace: false, tab: true, lineEnd: true, eof: true },
-  colorSettings: { ...INITIAL_COLOR_SETTINGS },
-  theme: { ...classicSakuraTheme },
-  keywordSet1: keywordSet1 || (syntaxName !== 'Text' ? syntaxName : ''),
-  keywordSets2to10: Array(9).fill(''),
-  commentStyle: commentStyle || {},
-  stringEscape: 'C/C++言語風 \\',
-  useRegexKeywords: false,
-  regexKeywords: [],
-});
+  keywordSet1?: string,
+  commentStyle?: CommentStyleSetting,
+  extras?: TypeItemExtras
+): TypeSettingItem => {
+  const mergedColors: Record<string, ColorItemSetting> = {};
+  for (const [k, v] of Object.entries(INITIAL_COLOR_SETTINGS)) {
+    mergedColors[k] = extras?.colorOverrides?.[k]
+      ? { ...v, ...extras.colorOverrides[k] }
+      : { ...v };
+  }
+
+  return {
+    id,
+    name,
+    extensions,
+    wrapConfig: { wrapMode, wrapColumn, tabSize },
+    insertSpacesForTab: false,
+    lineSpacing: 1,
+    charSpacing: 0,
+    autoIndent: true,
+    lineNumberType: 'logical',
+    showRuler: true,
+    showLineNumbers: true,
+    fontSize: 14,
+    fontFamily: "'BIZ UDGothic', 'MS Gothic', monospace",
+    syntaxName,
+    outlineRule,
+    showSymbols: { fullSpace: true, halfSpace: false, tab: true, lineEnd: true, eof: true },
+    colorSettings: mergedColors,
+    theme: { ...classicSakuraTheme },
+    keywordSet1: keywordSet1 !== undefined ? keywordSet1 : (syntaxName !== 'Text' ? syntaxName : ''),
+    keywordSets2to10: Array(9).fill(''),
+    commentStyle: commentStyle || {},
+    stringEscape: 'C/C++言語風 \\',
+    useRegexKeywords: extras?.useRegexKeywords ?? false,
+    regexKeywords: extras?.regexKeywords ? extras.regexKeywords.map((r) => ({ ...r })) : [],
+  };
+};
+
+export const DEFAULT_MARKDOWN_REGEX_KEYWORDS: RegexKeywordEntry[] = [
+  { id: 'md-fence', pattern: '/^`{3,}.*$/k', colorName: '正規表現キーワード4' },
+  { id: 'md-heading', pattern: '/^#{1,6}\\s+.*$/k', colorName: '正規表現キーワード1' },
+  { id: 'md-quote', pattern: '/^>\\s*.*$/k', colorName: '正規表現キーワード2' },
+  { id: 'md-hr', pattern: '/^(\\*{3,}|-{3,}|_{3,})\\s*$/k', colorName: '正規表現キーワード7' },
+  { id: 'md-inline-code', pattern: '/`[^`\\r\\n]+`/k', colorName: '正規表現キーワード3' },
+  { id: 'md-bold-ast', pattern: '/\\*\\*[^*\\r\\n]+\\*\\*/k', colorName: '正規表現キーワード5' },
+  { id: 'md-bold-und', pattern: '/__[^_\\r\\n]+__/k', colorName: '正規表現キーワード5' },
+  { id: 'md-strike', pattern: '/~~[^~\\r\\n]+~~/k', colorName: '正規表現キーワード8' },
+  { id: 'md-link', pattern: '/!?\\[[^\\]\\r\\n]+\\]\\([^)\\r\\n]+\\)/k', colorName: '正規表現キーワード6' },
+  { id: 'md-task', pattern: '/^\\s*[-*+]\\s+\\[[ xX]\\]/k', colorName: '正規表現キーワード10' },
+  { id: 'md-list', pattern: '/^\\s*([-*+]|\\d+\\.)\\s+/k', colorName: '正規表現キーワード9' },
+];
+
+const MARKDOWN_COLOR_OVERRIDES: Record<string, Partial<ColorItemSetting>> = {
+  regex1: { fg: '#0000cc', bold: true, underline: false, show: true },        // 見出し (# 〜 ######)
+  regex2: { fg: '#008000', bold: false, underline: false, show: true },       // 引用 (> ...)
+  regex3: { fg: '#a52a2a', bg: '#f4f1e6', bold: false, underline: false, show: true }, // インラインコード (`code`)
+  regex4: { fg: '#6a5acd', bold: true, underline: false, show: true },        // フェンスコード区切り (```)
+  regex5: { fg: '#003366', bold: true, underline: false, show: true },        // 太字 (**bold**, __bold__)
+  regex6: { fg: '#0055cc', bold: false, underline: true, show: true },        // リンク・画像 ([text](url))
+  regex7: { fg: '#707070', bold: true, underline: false, show: true },        // 水平線 (---, ***, ___)
+  regex8: { fg: '#888888', bold: false, underline: false, show: true },       // 打ち消し線 (~~strike~~)
+  regex9: { fg: '#007777', bold: true, underline: false, show: true },        // リスト記号 (- , * , 1. )
+  regex10: { fg: '#c75000', bold: true, underline: false, show: true },       // タスクリスト (- [ ], - [x])
+};
 
 export const DEFAULT_TYPE_SETTINGS: TypeSettingItem[] = [
   createTypeItem('type-base', '基本', '', 'Text', 'text', 'none', 10240, 4, ''),
@@ -164,7 +207,23 @@ export const DEFAULT_TYPE_SETTINGS: TypeSettingItem[] = [
   createTypeItem('type-js', 'JavaScript', 'js,mjs,cjs', 'JavaScript/TypeScript', 'cpp', 'none', 80, 2, 'JavaScript', { block1: { start: '/*', end: '*/' }, line1: '//' }),
   createTypeItem('type-ts', 'TypeScript', 'ts,tsx,jsx', 'JavaScript/TypeScript', 'cpp', 'none', 80, 2, 'JavaScript', { block1: { start: '/*', end: '*/' }, line1: '//' }),
   createTypeItem('type-json', 'JSON', 'json,jsonc,geojson', 'JSON', 'text', 'none', 80, 2, 'JSON'),
-  createTypeItem('type-md', 'Markdown', 'md,markdown,mdown,mkd', 'Markdown', 'markdown', 'none', 80, 2, 'Markdown'),
+  createTypeItem(
+    'type-md',
+    'Markdown',
+    'md,markdown,mdown,mkd',
+    'Markdown',
+    'markdown',
+    'none',
+    80,
+    2,
+    '',
+    { block1: { start: '<!--', end: '-->' } },
+    {
+      useRegexKeywords: true,
+      regexKeywords: DEFAULT_MARKDOWN_REGEX_KEYWORDS,
+      colorOverrides: MARKDOWN_COLOR_OVERRIDES,
+    }
+  ),
   createTypeItem('type-cs', 'C#', 'cs,csx', 'C#', 'cpp', 'none', 80, 4, 'C#', { block1: { start: '/*', end: '*/' }, line1: '//' }),
   createTypeItem('type-go', 'Go', 'go', 'Go', 'cpp', 'none', 80, 4, 'Go', { block1: { start: '/*', end: '*/' }, line1: '//' }),
   createTypeItem('type-rust', 'Rust', 'rs', 'Rust', 'cpp', 'none', 80, 4, 'Rust', { block1: { start: '/*', end: '*/' }, line1: '//' }),
