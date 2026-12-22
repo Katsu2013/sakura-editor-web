@@ -374,8 +374,8 @@ export class CanvasRenderer {
           ci += charStep;
         }
 
-        // 下線描画 (URL またはカラー設定で下線指定されている場合)
-        if (isUnderline || token.type === 'url') {
+        // 下線描画 (カラー設定で下線指定されている場合。show: false の URL には描画しない)
+        if (isUnderline) {
           const startLocal = overlapStart - span.startCharIndex;
           const endLocal = overlapEnd - span.startCharIndex;
           const uStartVCol = span.visualColumns[startLocal] || 0;

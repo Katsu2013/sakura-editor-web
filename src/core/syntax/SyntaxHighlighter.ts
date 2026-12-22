@@ -530,12 +530,12 @@ export class SyntaxHighlighter {
       }
     }
 
-    // Clone base rule or start empty
+    // Clone base rule or start empty (強調キーワードは選択されたセットのみを正とし、base.keywords を無断混入しない)
     const rule: SyntaxRule = {
       name: base?.name || typeItem.syntaxName || typeItem.name,
       caseSensitive: base?.caseSensitive ?? true,
-      keywords: new Set(base?.keywords || []),
-      keywords2: base?.keywords2 ? new Set(base.keywords2) : undefined,
+      keywords: new Set<string>(),
+      keywords2: undefined,
       lineComments,
       blockComments,
       stringDelimiters: base?.stringDelimiters ? [...base.stringDelimiters] : ['"', "'"],
@@ -582,25 +582,34 @@ export class SyntaxHighlighter {
       } catch {}
     }
 
-    // 強調キーワード1の紐付け
-    const targetSet1 = (typeItem.keywordSet1 || typeItem.name || typeItem.syntaxName || '').trim().toLowerCase();
-    if (targetSet1 && kwSetMap.has(targetSet1)) {
-      const data1 = kwSetMap.get(targetSet1)!;
-      rule.caseSensitive = data1.caseSensitive;
-      rule.keywords = new Set(
-        data1.caseSensitive ? data1.keywords : data1.keywords.map((w) => w.toLowerCase())
-      );
-      rule.keywordSets!.push({
-        index: 1,
-        keywords: rule.keywords,
-        caseSensitive: data1.caseSensitive,
-      });
-    } else {
-      rule.keywordSets!.push({
-        index: 1,
-        keywords: rule.keywords,
-        caseSensitive: rule.caseSensitive,
-      });
+    // 強調キーワード1の紐付け（明示的に設定されている場合のみ適用。「なし」の場合は強調しない）
+    const rawSet1Name = (typeItem.keywordSet1 ?? '').trim();
+    const targetSet1 = rawSet1Name.toLowerCase();
+    if (targetSet1) {
+      if (kwSetMap.has(targetSet1)) {
+        const data1 = kwSetMap.get(targetSet1)!;
+        rule.caseSensitive = data1.caseSensitive;
+        rule.keywords = new Set(
+          data1.caseSensitive ? data1.keywords : data1.keywords.map((w) => w.toLowerCase())
+        );
+        rule.keywordSets!.push({
+          index: 1,
+          keywords: rule.keywords,
+          caseSensitive: data1.caseSensitive,
+        });
+      } else {
+        // 共通設定に存在しないビルトイン言語名が明示指定された場合のみ該当言語ルールを参照
+        const builtinFallback = SyntaxHighlighter.getRuleByName(rawSet1Name);
+        if (builtinFallback && builtinFallback.keywords.size > 0) {
+          rule.caseSensitive = builtinFallback.caseSensitive ?? true;
+          rule.keywords = new Set(builtinFallback.keywords);
+          rule.keywordSets!.push({
+            index: 1,
+            keywords: rule.keywords,
+            caseSensitive: rule.caseSensitive,
+          });
+        }
+      }
     }
 
     // 強調キーワード2〜10の紐付け
@@ -845,31 +854,7 @@ export class SyntaxHighlighter {
         }
       }
 
-      // 3.8. プリプロセッサ / アノテーション (@ / #)
-      if ((text[i] === '#' || text[i] === '@') && (rule.preprocessorPrefix === '#' || rule.name === 'Java' || rule.name === 'Python' || rule.name === 'C#')) {
-        const start = i;
-        i++;
-        while (i < len && /[a-zA-Z0-9_]/.test(text[i])) {
-          i++;
-        }
-        tokens.push({ type: 'keyword', start, end: i });
-        continue;
-      }
-
-      // 3.9. 変数プレフィックス ($var, %var%, :label)
-      if (rule.variablePrefixes?.includes(text[i]) || (rule.name === 'Batch' && (text[i] === '%' || text[i] === ':'))) {
-        const start = i;
-        const prefix = text[i];
-        i++;
-        while (i < len && /[a-zA-Z0-9_~]/.test(text[i])) {
-          i++;
-        }
-        if (prefix === '%' && i < len && text[i] === '%') i++;
-        tokens.push({ type: 'keyword', start, end: i });
-        continue;
-      }
-
-      // 3.10. 数値
+      // 3.8. 数値
       if (/[0-9]/.test(text[i])) {
         const start = i;
         while (i < len && /[0-9a-fA-FxX.eE_]/.test(text[i])) {
@@ -879,10 +864,18 @@ export class SyntaxHighlighter {
         continue;
       }
 
-      // 3.11. 単語 / 予約語 (強調キーワード 1〜10)
+      // 3.9. 単語 / 予約語 (強調キーワード 1〜10)
       if (/[a-zA-Z_]/.test(text[i])) {
+        const allowHyphen =
+          rule.name === 'CSS' ||
+          (rule.keywordSets?.some((ks) => {
+            for (const w of ks.keywords) {
+              if (w.includes('-')) return true;
+            }
+            return false;
+          }) ?? false);
         const start = i;
-        while (i < len && /[a-zA-Z0-9_\-]/.test(text[i])) {
+        while (i < len && (allowHyphen ? /[a-zA-Z0-9_-]/.test(text[i]) : /[a-zA-Z0-9_]/.test(text[i]))) {
           i++;
         }
         const rawWord = text.substring(start, i);
@@ -890,8 +883,8 @@ export class SyntaxHighlighter {
 
         let matchedType: TokenType = 'text';
 
-        // 1. 強調キーワード 2〜10 の判定
-        if (rule.keywordSets && rule.keywordSets.length > 0) {
+        // 1. 強調キーワードセット（buildRuleForType 経由の場合は設定されたセットのみ照合）
+        if (rule.keywordSets !== undefined) {
           for (const ks of rule.keywordSets) {
             if (ks.index >= 2) {
               const wordToTest = ks.caseSensitive ? rawWord : rawWord.toLowerCase();
@@ -911,10 +904,8 @@ export class SyntaxHighlighter {
               }
             }
           }
-        }
-
-        // 2. 後方互換性用 (rule.keywords / rule.keywords2)
-        if (matchedType === 'text') {
+        } else {
+          // 2. 後方互換性用 (SyntaxRule 単体を直接渡された場合のみ rule.keywords / rule.keywords2 を参照)
           if (rule.keywords.has(testWord)) {
             matchedType = 'keyword';
           } else if (rule.keywords2?.has(testWord)) {

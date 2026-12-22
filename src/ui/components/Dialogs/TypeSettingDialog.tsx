@@ -83,7 +83,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const fileInputBgImageRef = React.useRef<HTMLInputElement>(null);
 
   const [outlineRuleFile, setOutlineRuleFile] = useState('');
-  const [keywordSet1, setKeywordSet1] = useState(typeItem.keywordSet1 || (typeItem.name !== '基本' && typeItem.name !== 'テキスト' ? typeItem.name : ''));
+  const [keywordSet1, setKeywordSet1] = useState(typeItem.keywordSet1 ?? '');
   const [keywordSets2to10, setKeywordSets2to10] = useState<string[]>(typeItem.keywordSets2to10 || Array(9).fill(''));
   const [commentStyle, setCommentStyle] = useState<CommentStyleSetting>(typeItem.commentStyle || {});
   const [isKeywordSets2to10Open, setIsKeywordSets2to10Open] = useState(false);
@@ -99,7 +99,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     const initialColors = { ...INITIAL_COLOR_SETTINGS, ...(typeItem.colorSettings || {}) };
     setData({ ...typeItem, colorSettings: initialColors });
     setSelectedColorKey('text');
-    setKeywordSet1(typeItem.keywordSet1 || (typeItem.name !== '基本' && typeItem.name !== 'テキスト' ? typeItem.name : ''));
+    setKeywordSet1(typeItem.keywordSet1 ?? '');
     setKeywordSets2to10(typeItem.keywordSets2to10 || Array(9).fill(''));
     setCommentStyle(typeItem.commentStyle || {});
     if (initialTab) setActiveTab(initialTab);
