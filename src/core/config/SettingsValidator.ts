@@ -12,6 +12,7 @@ import {
   INITIAL_COLOR_SETTINGS,
   type ColorItemSetting,
   type CommentStyleSetting,
+  type RegexKeywordEntry,
   type TypeSettingItem,
 } from './TypeSettingsModel';
 import { classicSakuraTheme, type EditorTheme } from '../../renderer/CanvasRenderer';
@@ -508,6 +509,21 @@ function sanitizeCommentStyle(raw: unknown): CommentStyleSetting {
   return out;
 }
 
+function sanitizeRegexKeywords(raw: unknown): RegexKeywordEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RegexKeywordEntry[] = [];
+  for (let i = 0; i < Math.min(raw.length, 200); i++) {
+    const item = raw[i];
+    if (!isPlainObject(item)) continue;
+    const pattern = asString(item.pattern, '', 500);
+    if (!pattern) continue;
+    const colorName = asString(item.colorName, '正規表現キーワード1', 100);
+    const id = asString(item.id, `regex-${i + 1}`, 100);
+    out.push({ id, pattern, colorName });
+  }
+  return out;
+}
+
 /**
  * 単一の TypeSettingItem を検証・サニタイズする
  */
@@ -562,6 +578,10 @@ export function validateTypeSettingItem(
       : base.keywordSets2to10 || Array(9).fill(''),
     commentStyle: sanitizeCommentStyle(raw.commentStyle ?? base.commentStyle),
     stringEscape: asString(raw.stringEscape, base.stringEscape || 'C/C++言語風 \\', 100),
+    useRegexKeywords: asBool(raw.useRegexKeywords, base.useRegexKeywords ?? false),
+    regexKeywords: Array.isArray(raw.regexKeywords)
+      ? sanitizeRegexKeywords(raw.regexKeywords)
+      : (base.regexKeywords ? [...base.regexKeywords] : []),
   };
 }
 

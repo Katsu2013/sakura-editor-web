@@ -10,6 +10,12 @@ export interface CommentStyleSetting {
   line3?: string;
 }
 
+export interface RegexKeywordEntry {
+  id: string;
+  pattern: string;
+  colorName: string;
+}
+
 export interface ColorItemSetting {
   name: string;
   key: string;
@@ -49,6 +55,8 @@ export interface TypeSettingItem {
   keywordSets2to10?: string[];
   commentStyle?: CommentStyleSetting;
   stringEscape?: string;
+  useRegexKeywords?: boolean;
+  regexKeywords?: RegexKeywordEntry[];
 }
 
 export const INITIAL_COLOR_SETTINGS: Record<string, ColorItemSetting> = {
@@ -73,6 +81,16 @@ export const INITIAL_COLOR_SETTINGS: Record<string, ColorItemSetting> = {
   keyword8: { name: '強調キーワード8', key: 'keyword8', fg: '#006400', bold: false, underline: false, show: true },
   keyword9: { name: '強調キーワード9', key: 'keyword9', fg: '#1e90ff', bold: false, underline: false, show: true },
   keyword10: { name: '強調キーワード10', key: 'keyword10', fg: '#ff1493', bold: false, underline: false, show: true },
+  regex1: { name: '正規表現キーワード1', key: 'regex1', fg: '#0000cc', bold: true, underline: false, show: true },
+  regex2: { name: '正規表現キーワード2', key: 'regex2', fg: '#008080', bold: false, underline: false, show: true },
+  regex3: { name: '正規表現キーワード3', key: 'regex3', fg: '#b8860b', bold: false, underline: false, show: true },
+  regex4: { name: '正規表現キーワード4', key: 'regex4', fg: '#8b0000', bold: false, underline: false, show: true },
+  regex5: { name: '正規表現キーワード5', key: 'regex5', fg: '#4b0082', bold: false, underline: false, show: true },
+  regex6: { name: '正規表現キーワード6', key: 'regex6', fg: '#2f4f4f', bold: false, underline: false, show: true },
+  regex7: { name: '正規表現キーワード7', key: 'regex7', fg: '#800000', bold: false, underline: false, show: true },
+  regex8: { name: '正規表現キーワード8', key: 'regex8', fg: '#006400', bold: false, underline: false, show: true },
+  regex9: { name: '正規表現キーワード9', key: 'regex9', fg: '#1e90ff', bold: false, underline: false, show: true },
+  regex10: { name: '正規表現キーワード10', key: 'regex10', fg: '#ff1493', bold: false, underline: false, show: true },
   comment: { name: 'コメント', key: 'comment', fg: '#008000', show: true },
   string: { name: '文字列', key: 'string', fg: '#a52a2a', show: true },
   number: { name: '数値', key: 'number', fg: '#800080', show: true },
@@ -118,6 +136,8 @@ const createTypeItem = (
   keywordSets2to10: Array(9).fill(''),
   commentStyle: commentStyle || {},
   stringEscape: 'C/C++言語風 \\',
+  useRegexKeywords: false,
+  regexKeywords: [],
 });
 
 export const DEFAULT_TYPE_SETTINGS: TypeSettingItem[] = [

@@ -1,4 +1,5 @@
 import type { TypeSettingItem } from '../config/TypeSettingsModel';
+import { SearchEngine } from '../search/SearchEngine';
 
 export type TokenType =
   | 'text'
@@ -12,6 +13,16 @@ export type TokenType =
   | 'keyword8'
   | 'keyword9'
   | 'keyword10'
+  | 'regex1'
+  | 'regex2'
+  | 'regex3'
+  | 'regex4'
+  | 'regex5'
+  | 'regex6'
+  | 'regex7'
+  | 'regex8'
+  | 'regex9'
+  | 'regex10'
   | 'comment'
   | 'string'
   | 'number'
@@ -38,6 +49,13 @@ export interface KeywordSetRule {
   index: number; // 1 to 10
   keywords: Set<string>;
   caseSensitive?: boolean;
+  /** 英数字/アンダースコア以外の文字を含むキーワード（記号・日本語等、長い順） */
+  nonWordKeywords?: string[];
+}
+
+export interface RegexKeywordRule {
+  regex: RegExp;
+  tokenType: TokenType;
 }
 
 export interface SyntaxRule {
@@ -46,6 +64,8 @@ export interface SyntaxRule {
   keywords: Set<string>;
   keywords2?: Set<string>;
   keywordSets?: KeywordSetRule[];
+  regexKeywords?: RegexKeywordRule[];
+  highlightNumbers?: boolean;
   lineComments?: string[];
   blockComments?: BlockCommentRule[];
   stringDelimiters?: string[];
@@ -355,8 +375,8 @@ export const INI_RULES: SyntaxRule = {
 export const MARKDOWN_RULES: SyntaxRule = {
   name: 'Markdown',
   caseSensitive: false,
-  multilineStrings: ['```'],
-  stringDelimiters: ['`'],
+  multilineStrings: [],
+  stringDelimiters: [],
   keywords: new Set([]),
 };
 
@@ -486,6 +506,89 @@ export class SyntaxHighlighter {
     return undefined;
   }
 
+  /**
+   * 正規表現キーワードの色指定ラベルを TokenType に変換
+   */
+  public static mapRegexColorNameToTokenType(colorName: string): TokenType {
+    const trimmed = (colorName || '').trim();
+    const regexMatch = trimmed.match(/^正規表現キーワード([1-9]|10)$/);
+    if (regexMatch) {
+      return `regex${regexMatch[1]}` as TokenType;
+    }
+    if (trimmed === 'URL' || trimmed.toLowerCase() === 'url') return 'url';
+    if (trimmed === '強調キーワード1' || trimmed === 'キーワード (予約語)') return 'keyword';
+    const kwMatch = trimmed.match(/^強調キーワード([2-9]|10)$/);
+    if (kwMatch) {
+      return `keyword${kwMatch[1]}` as TokenType;
+    }
+    if (trimmed === 'コメント') return 'comment';
+    if (trimmed === '文字列') return 'string';
+    if (trimmed === '数値') return 'number';
+    return 'regex1';
+  }
+
+  /**
+   * サクラエディタ形式 (/pattern/flags) または生正規表現文字列を安全にコンパイルする
+   */
+  public static compileRegexKeywordPattern(rawPattern: string): RegExp | null {
+    const trimmed = (rawPattern || '').trim();
+    if (!trimmed) return null;
+
+    // '///k' や '//k' のような空パターンは無視
+    if (/^\/+\s*[a-zA-Z]*$/.test(trimmed)) {
+      return null;
+    }
+
+    let source = trimmed;
+    let flags = 'g';
+
+    // サクラエディタ形式: /pattern/k, /pattern/ki 等
+    const slashMatch = trimmed.match(/^\/(.+)\/([a-zA-Z]*)$/);
+    if (slashMatch) {
+      source = slashMatch[1];
+      const rawFlags = slashMatch[2];
+      // 'k' はサクラエディタの正規表現キーワード識別フラグのため除外し、JS 標準フラグのみ反映
+      if (rawFlags.includes('i')) flags += 'i';
+      if (rawFlags.includes('m')) flags += 'm';
+      if (rawFlags.includes('u')) flags += 'u';
+    }
+
+    if (!source) return null;
+
+    // ReDoS 対策の静的安全性チェック
+    const safety = SearchEngine.validateRegexSafety(source);
+    if (!safety.safe) return null;
+
+    try {
+      return new RegExp(source, flags);
+    } catch {
+      return null;
+    }
+  }
+
+  private static splitKeywordSet(
+    rawWords: Iterable<string>,
+    caseSensitive: boolean
+  ): { wordSet: Set<string>; nonWordKeywords: string[] } {
+    const wordSet = new Set<string>();
+    const nonWordSet = new Set<string>();
+
+    for (const raw of rawWords) {
+      const w = raw.trim();
+      if (!w) continue;
+      const normalized = caseSensitive ? w : w.toLowerCase();
+      if (/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(w)) {
+        wordSet.add(normalized);
+      } else {
+        nonWordSet.add(normalized);
+      }
+    }
+
+    // 長いキーワードを優先して最長一致させる
+    const nonWordKeywords = Array.from(nonWordSet).sort((a, b) => b.length - a.length);
+    return { wordSet, nonWordKeywords };
+  }
+
   public static buildRuleForType(
     typeItem?: TypeSettingItem,
     commonKeywordSets?: Array<{ id?: number; name: string; caseSensitive?: boolean; keywords: string[] }> | Record<string, { matchCase?: boolean; keywords: string[] }>
@@ -493,44 +596,64 @@ export class SyntaxHighlighter {
     if (!typeItem) return undefined;
     const base = SyntaxHighlighter.getRuleByName(typeItem.syntaxName || typeItem.name);
 
-    // If no base rule exists and no custom keywords/comments, treat as Text
-    const hasKeywordSet1 = !!typeItem.keywordSet1;
-    const hasKeywordSets2to10 = !!typeItem.keywordSets2to10?.some((k) => !!k);
+    const hasKeywordSet1 = !!(typeItem.keywordSet1 && typeItem.keywordSet1.trim());
+    const hasKeywordSets2to10 = !!typeItem.keywordSets2to10?.some((k) => !!(k && k.trim()));
+    const hasRegexKeywords = !!(typeItem.useRegexKeywords && typeItem.regexKeywords && typeItem.regexKeywords.length > 0);
     const hasCommentStyle = !!(
       typeItem.commentStyle?.block1?.start ||
       typeItem.commentStyle?.block2?.start ||
-      typeItem.commentStyle?.line1
+      typeItem.commentStyle?.line1 ||
+      typeItem.commentStyle?.line2 ||
+      typeItem.commentStyle?.line3
     );
 
-    if (!base && !hasKeywordSet1 && !hasKeywordSets2to10 && !hasCommentStyle) {
-      return undefined;
-    }
-
-    const blockComments: BlockCommentRule[] = [...(base?.blockComments || (base?.blockCommentStart && base?.blockCommentEnd ? [{ start: base.blockCommentStart, end: base.blockCommentEnd }] : []))];
-    const lineComments: string[] = [...(base?.lineComments || (base?.lineComment ? [base.lineComment] : []))];
-
-    // 1. カスタムコメントスタイルの反映
+    // 1. コメントスタイルは typeItem.commentStyle の設定のみを使用（未設定言語に勝手なコメントを混入しない）
+    const blockComments: BlockCommentRule[] = [];
+    const lineComments: string[] = [];
     if (typeItem.commentStyle) {
       const cs = typeItem.commentStyle;
       if (cs.block1?.start && cs.block1?.end) {
-        const idx = blockComments.findIndex((b) => b.start === cs.block1!.start);
-        if (idx !== -1) blockComments.splice(idx, 1);
-        blockComments.unshift({ start: cs.block1.start, end: cs.block1.end });
+        blockComments.push({ start: cs.block1.start, end: cs.block1.end });
       }
       if (cs.block2?.start && cs.block2?.end) {
-        const idx = blockComments.findIndex((b) => b.start === cs.block2!.start);
-        if (idx !== -1) blockComments.splice(idx, 1);
-        blockComments.push({ start: cs.block2.start, end: cs.block2.end });
+        if (!blockComments.some((b) => b.start === cs.block2!.start && b.end === cs.block2!.end)) {
+          blockComments.push({ start: cs.block2.start, end: cs.block2.end });
+        }
       }
       const customLines = [cs.line1, cs.line2, cs.line3].filter(Boolean) as string[];
       for (const cl of customLines) {
         if (!lineComments.includes(cl)) {
-          lineComments.unshift(cl);
+          lineComments.push(cl);
         }
       }
     }
 
-    // Clone base rule or start empty (強調キーワードは選択されたセットのみを正とし、base.keywords を無断混入しない)
+    const isPlainDocumentType =
+      !base ||
+      base.name === 'Markdown' ||
+      typeItem.syntaxName === 'Text' ||
+      typeItem.syntaxName === 'Markdown';
+
+    // 文字列リテラル・数値の自動強調は、プログラミング言語タイプかつカラー表示 ON の場合のみ有効化
+    const stringShow = typeItem.colorSettings?.string?.show !== false;
+    const numberShow = typeItem.colorSettings?.number?.show !== false;
+    const stringDelimiters =
+      !isPlainDocumentType && stringShow && base?.stringDelimiters ? [...base.stringDelimiters] : [];
+    const multilineStrings =
+      !isPlainDocumentType && stringShow && base?.multilineStrings ? [...base.multilineStrings] : [];
+    const highlightNumbers = !isPlainDocumentType && numberShow;
+
+    if (
+      isPlainDocumentType &&
+      !hasKeywordSet1 &&
+      !hasKeywordSets2to10 &&
+      !hasRegexKeywords &&
+      !hasCommentStyle
+    ) {
+      return undefined;
+    }
+
+    // 強調キーワード・正規表現キーワードは明示的に設定されたもののみを正とする
     const rule: SyntaxRule = {
       name: base?.name || typeItem.syntaxName || typeItem.name,
       caseSensitive: base?.caseSensitive ?? true,
@@ -538,11 +661,11 @@ export class SyntaxHighlighter {
       keywords2: undefined,
       lineComments,
       blockComments,
-      stringDelimiters: base?.stringDelimiters ? [...base.stringDelimiters] : ['"', "'"],
-      multilineStrings: base?.multilineStrings ? [...base.multilineStrings] : [],
-      preprocessorPrefix: base?.preprocessorPrefix,
-      variablePrefixes: base?.variablePrefixes ? [...base.variablePrefixes] : undefined,
+      stringDelimiters,
+      multilineStrings,
+      highlightNumbers,
       keywordSets: [],
+      regexKeywords: [],
     };
 
     // 2. キーワードセットマップ構築 (共通設定 & localStorage 連携)
@@ -582,49 +705,64 @@ export class SyntaxHighlighter {
       } catch {}
     }
 
-    // 強調キーワード1の紐付け（明示的に設定されている場合のみ適用。「なし」の場合は強調しない）
+    // 3. 強調キーワード1の紐付け（明示的に設定されている場合のみ適用。「なし」の場合は強調しない）
     const rawSet1Name = (typeItem.keywordSet1 ?? '').trim();
     const targetSet1 = rawSet1Name.toLowerCase();
     if (targetSet1) {
       if (kwSetMap.has(targetSet1)) {
         const data1 = kwSetMap.get(targetSet1)!;
+        const { wordSet, nonWordKeywords } = SyntaxHighlighter.splitKeywordSet(data1.keywords, data1.caseSensitive);
         rule.caseSensitive = data1.caseSensitive;
-        rule.keywords = new Set(
-          data1.caseSensitive ? data1.keywords : data1.keywords.map((w) => w.toLowerCase())
-        );
+        rule.keywords = wordSet;
         rule.keywordSets!.push({
           index: 1,
-          keywords: rule.keywords,
+          keywords: wordSet,
           caseSensitive: data1.caseSensitive,
+          nonWordKeywords,
         });
       } else {
         // 共通設定に存在しないビルトイン言語名が明示指定された場合のみ該当言語ルールを参照
         const builtinFallback = SyntaxHighlighter.getRuleByName(rawSet1Name);
         if (builtinFallback && builtinFallback.keywords.size > 0) {
-          rule.caseSensitive = builtinFallback.caseSensitive ?? true;
-          rule.keywords = new Set(builtinFallback.keywords);
+          const cs = builtinFallback.caseSensitive ?? true;
+          const { wordSet, nonWordKeywords } = SyntaxHighlighter.splitKeywordSet(builtinFallback.keywords, cs);
+          rule.caseSensitive = cs;
+          rule.keywords = wordSet;
           rule.keywordSets!.push({
             index: 1,
-            keywords: rule.keywords,
-            caseSensitive: rule.caseSensitive,
+            keywords: wordSet,
+            caseSensitive: cs,
+            nonWordKeywords,
           });
         }
       }
     }
 
-    // 強調キーワード2〜10の紐付け
+    // 4. 強調キーワード2〜10の紐付け
     if (typeItem.keywordSets2to10 && Array.isArray(typeItem.keywordSets2to10)) {
       for (let i = 0; i < typeItem.keywordSets2to10.length; i++) {
         const setName = (typeItem.keywordSets2to10[i] || '').trim().toLowerCase();
         if (setName && kwSetMap.has(setName)) {
           const data = kwSetMap.get(setName)!;
-          const kSet = new Set(
-            data.caseSensitive ? data.keywords : data.keywords.map((w) => w.toLowerCase())
-          );
+          const { wordSet, nonWordKeywords } = SyntaxHighlighter.splitKeywordSet(data.keywords, data.caseSensitive);
           rule.keywordSets!.push({
             index: i + 2,
-            keywords: kSet,
+            keywords: wordSet,
             caseSensitive: data.caseSensitive,
+            nonWordKeywords,
+          });
+        }
+      }
+    }
+
+    // 5. 正規表現キーワードのコンパイル・紐付け（useRegexKeywords が有効な場合のみ適用）
+    if (hasRegexKeywords && typeItem.regexKeywords) {
+      for (const entry of typeItem.regexKeywords) {
+        const compiled = SyntaxHighlighter.compileRegexKeywordPattern(entry.pattern);
+        if (compiled) {
+          rule.regexKeywords!.push({
+            regex: compiled,
+            tokenType: SyntaxHighlighter.mapRegexColorNameToTokenType(entry.colorName),
           });
         }
       }
@@ -675,24 +813,57 @@ export class SyntaxHighlighter {
     // 後方互換性のためルール定義のコメント・区切り文字を正規化
     const lineComments = rule?.lineComments || (rule?.lineComment ? [rule.lineComment] : []);
     const blockComments = rule?.blockComments || (rule?.blockCommentStart && rule?.blockCommentEnd ? [{ start: rule.blockCommentStart, end: rule.blockCommentEnd }] : []);
-    const stringDelims = rule?.stringDelimiters || ['"', "'"];
+    const stringDelims = rule?.stringDelimiters !== undefined ? rule.stringDelimiters : [];
     const multilineDelims = rule?.multilineStrings || [];
     const isCaseSensitive = rule?.caseSensitive ?? true;
+    const highlightNumbers = rule?.highlightNumbers !== false;
+
+    // 正規表現キーワードの行内マッチ区間を事前収集（リスト上位ルール優先・重複除外）
+    const regexMatchByStart = new Map<number, { end: number; tokenType: TokenType }>();
+    if (rule?.regexKeywords && rule.regexKeywords.length > 0 && text.length > 0) {
+      const occupied: Array<{ start: number; end: number }> = [];
+      for (const rk of rule.regexKeywords) {
+        const rx = new RegExp(rk.regex.source, rk.regex.flags);
+        let match: RegExpExecArray | null;
+        let guard = 0;
+        while ((match = rx.exec(text)) !== null && guard < 1000) {
+          guard++;
+          const mStart = match.index;
+          const mEnd = mStart + match[0].length;
+          if (mEnd === mStart) {
+            rx.lastIndex = mStart + 1;
+            continue;
+          }
+          const overlaps = occupied.some((o) => mStart < o.end && mEnd > o.start);
+          if (!overlaps) {
+            occupied.push({ start: mStart, end: mEnd });
+            regexMatchByStart.set(mStart, { end: mEnd, tokenType: rk.tokenType });
+          }
+        }
+      }
+    }
+
+    const allowHyphenInWord =
+      rule?.name === 'CSS' ||
+      (rule?.keywordSets?.some((ks) => {
+        for (const w of ks.keywords) {
+          if (w.includes('-')) return true;
+        }
+        return false;
+      }) ?? false);
 
     // 3. 行内トークン解析ループ
     while (i < len) {
-      // 3.0. URL / メールアドレスの検出 (サクラエディタ標準: 青色＋下線表示)
-      if (text.startsWith('http://', i) || text.startsWith('https://', i) || text.startsWith('mailto:', i) || text.startsWith('ftp://', i)) {
-        const start = i;
-        while (i < len && !/[\s"'<>\u3000\uff08\uff09\(\)\[\]\{\}]/.test(text[i])) {
-          i++;
+      // ルール未指定の場合のみ URL 以外のテキストを素通し
+      if (!rule) {
+        if (text.startsWith('http://', i) || text.startsWith('https://', i) || text.startsWith('mailto:', i) || text.startsWith('ftp://', i)) {
+          const start = i;
+          while (i < len && !/[\s"'<>\u3000\uff08\uff09()[\]{}]/.test(text[i])) {
+            i++;
+          }
+          tokens.push({ type: 'url', start, end: i });
+          continue;
         }
-        tokens.push({ type: 'url', start, end: i });
-        continue;
-      }
-
-      // ルール未指定 (Text形式) の場合
-      if (!rule || rule.name === 'Text') {
         const start = i;
         while (
           i < len &&
@@ -743,7 +914,7 @@ export class SyntaxHighlighter {
       }
       if (matchedLineComment) break;
 
-      // 3.3. 複数行文字列 / バッククォート / Markdownコードブロックの判定
+      // 3.3. 複数行文字列の判定
       let matchedMultiline = false;
       for (const ml of multilineDelims) {
         if (text.startsWith(ml, i)) {
@@ -781,81 +952,59 @@ export class SyntaxHighlighter {
         continue;
       }
 
-      // 3.5. HTML / XML タグの解析
-      if (rule.name === 'HTML' && text[i] === '<') {
-        const start = i;
-        i++;
-        // 終了タグ </
-        if (i < len && text[i] === '/') i++;
-        // !DOCTYPE / ?xml
-        if (i < len && (text[i] === '!' || text[i] === '?')) i++;
-
-        while (i < len && /[a-zA-Z0-9_\-:]/.test(text[i])) {
-          i++;
-        }
-        tokens.push({ type: 'keyword', start, end: i });
-
-        // タグ内部の属性 & クォート
-        while (i < len && text[i] !== '>') {
-          if (text[i] === '"' || text[i] === "'") {
-            const q = text[i];
-            const qStart = i;
-            i++;
-            while (i < len && text[i] !== q) i++;
-            if (i < len) i++;
-            tokens.push({ type: 'string', start: qStart, end: i });
-          } else if (/[a-zA-Z0-9_\-:]/.test(text[i])) {
-            const aStart = i;
-            while (i < len && /[a-zA-Z0-9_\-:]/.test(text[i])) i++;
-            tokens.push({ type: 'keyword', start: aStart, end: i });
-          } else {
-            tokens.push({ type: 'text', start: i, end: i + 1 });
-            i++;
-          }
-        }
-        if (i < len && text[i] === '>') {
-          tokens.push({ type: 'keyword', start: i, end: i + 1 });
-          i++;
-        }
+      // 3.5. 正規表現キーワードの判定（設定されているルールをリスト順に最優先適用）
+      const rxMatch = regexMatchByStart.get(i);
+      if (rxMatch) {
+        tokens.push({ type: rxMatch.tokenType, start: i, end: rxMatch.end });
+        i = rxMatch.end;
         continue;
       }
 
-      // 3.6. Markdown 見出し (#) / 引用 (>) / リスト (- *)
-      if (rule.name === 'Markdown') {
-        if (i === 0 && /^#{1,6}\s+/.test(text)) {
-          const match = text.match(/^#{1,6}\s+/);
-          if (match) {
-            tokens.push({ type: 'keyword', start: 0, end: len });
-            return { tokens, nextState };
-          }
+      // 3.6. URL / メールアドレスの検出 (サクラエディタ標準: 青色＋下線表示)
+      if (text.startsWith('http://', i) || text.startsWith('https://', i) || text.startsWith('mailto:', i) || text.startsWith('ftp://', i)) {
+        const start = i;
+        while (i < len && !/[\s"'<>\u3000\uff08\uff09()[\]{}]/.test(text[i])) {
+          i++;
         }
-        if (i === 0 && /^>\s+/.test(text)) {
-          tokens.push({ type: 'comment', start: 0, end: len });
-          return { tokens, nextState };
-        }
-        if (i === 0 && /^\s*([*\-+]|\d+\.)\s+/.test(text)) {
-          const match = text.match(/^\s*([*\-+]|\d+\.)\s+/);
-          if (match) {
-            tokens.push({ type: 'keyword', start: 0, end: match[0].length });
-            i = match[0].length;
-            continue;
-          }
-        }
+        tokens.push({ type: 'url', start, end: i });
+        continue;
       }
 
-      // 3.7. INI セクション [Section]
-      if (rule.name === 'INI' && text[i] === '[') {
-        const start = i;
-        const closeIdx = text.indexOf(']', i);
-        if (closeIdx !== -1) {
-          tokens.push({ type: 'keyword', start, end: closeIdx + 1 });
-          i = closeIdx + 1;
+      // 3.7. 記号・日本語・非ASCIIを含む強調キーワード 1〜10 の判定
+      if (rule.keywordSets && rule.keywordSets.length > 0) {
+        let matchedNonWord: { end: number; type: TokenType } | null = null;
+        const orderedSets = [...rule.keywordSets].sort((a, b) => a.index - b.index);
+        for (const ks of orderedSets) {
+          if (!ks.nonWordKeywords || ks.nonWordKeywords.length === 0) continue;
+          const remaining = ks.caseSensitive ? text.substring(i) : text.substring(i).toLowerCase();
+          for (const kw of ks.nonWordKeywords) {
+            if (remaining.startsWith(kw)) {
+              const endPos = i + kw.length;
+              // キーワード端が英数字なら単語境界を確認
+              const startsWord = /[a-zA-Z0-9_]/.test(kw[0]);
+              const endsWord = /[a-zA-Z0-9_]/.test(kw[kw.length - 1]);
+              const prevOk = !startsWord || i === 0 || !/[a-zA-Z0-9_]/.test(text[i - 1]);
+              const nextOk = !endsWord || endPos >= len || !/[a-zA-Z0-9_]/.test(text[endPos]);
+              if (prevOk && nextOk) {
+                matchedNonWord = {
+                  end: endPos,
+                  type: ks.index === 1 ? 'keyword' : (`keyword${ks.index}` as TokenType),
+                };
+                break;
+              }
+            }
+          }
+          if (matchedNonWord) break;
+        }
+        if (matchedNonWord) {
+          tokens.push({ type: matchedNonWord.type, start: i, end: matchedNonWord.end });
+          i = matchedNonWord.end;
           continue;
         }
       }
 
-      // 3.8. 数値
-      if (/[0-9]/.test(text[i])) {
+      // 3.8. 数値（プログラミング言語タイプかつカラー表示 ON の場合のみ）
+      if (highlightNumbers && /[0-9]/.test(text[i])) {
         const start = i;
         while (i < len && /[0-9a-fA-FxX.eE_]/.test(text[i])) {
           i++;
@@ -864,18 +1013,10 @@ export class SyntaxHighlighter {
         continue;
       }
 
-      // 3.9. 単語 / 予約語 (強調キーワード 1〜10)
+      // 3.9. 英数字単語 / 強調キーワード 1〜10
       if (/[a-zA-Z_]/.test(text[i])) {
-        const allowHyphen =
-          rule.name === 'CSS' ||
-          (rule.keywordSets?.some((ks) => {
-            for (const w of ks.keywords) {
-              if (w.includes('-')) return true;
-            }
-            return false;
-          }) ?? false);
         const start = i;
-        while (i < len && (allowHyphen ? /[a-zA-Z0-9_-]/.test(text[i]) : /[a-zA-Z0-9_]/.test(text[i]))) {
+        while (i < len && (allowHyphenInWord ? /[a-zA-Z0-9_-]/.test(text[i]) : /[a-zA-Z0-9_]/.test(text[i]))) {
           i++;
         }
         const rawWord = text.substring(start, i);
@@ -885,23 +1026,12 @@ export class SyntaxHighlighter {
 
         // 1. 強調キーワードセット（buildRuleForType 経由の場合は設定されたセットのみ照合）
         if (rule.keywordSets !== undefined) {
-          for (const ks of rule.keywordSets) {
-            if (ks.index >= 2) {
-              const wordToTest = ks.caseSensitive ? rawWord : rawWord.toLowerCase();
-              if (ks.keywords.has(wordToTest)) {
-                matchedType = `keyword${ks.index}` as TokenType;
-                break;
-              }
-            }
-          }
-          // 強調キーワード 1 の判定
-          if (matchedType === 'text') {
-            const set1 = rule.keywordSets.find((ks) => ks.index === 1);
-            if (set1) {
-              const wordToTest = set1.caseSensitive ? rawWord : rawWord.toLowerCase();
-              if (set1.keywords.has(wordToTest)) {
-                matchedType = 'keyword';
-              }
+          const orderedSets = [...rule.keywordSets].sort((a, b) => a.index - b.index);
+          for (const ks of orderedSets) {
+            const wordToTest = ks.caseSensitive ? rawWord : rawWord.toLowerCase();
+            if (ks.keywords.has(wordToTest)) {
+              matchedType = ks.index === 1 ? 'keyword' : (`keyword${ks.index}` as TokenType);
+              break;
             }
           }
         } else {
@@ -917,7 +1047,7 @@ export class SyntaxHighlighter {
         continue;
       }
 
-      // 3.12. 記号・空白・その他
+      // 3.10. 記号・空白・その他
       tokens.push({ type: 'text', start: i, end: i + 1 });
       i++;
     }
@@ -956,11 +1086,12 @@ export class DocumentSyntaxStateTracker {
     rule?: SyntaxRule
   ): SyntaxLineState {
     if (lineIndex <= 0) return {};
-    if (!rule || rule.name === 'Text') return {};
+    if (!rule) return {};
 
-    if (rule.name !== this.currentRuleName) {
+    const sig = `${rule.name}|${(rule.blockComments || []).map((b) => `${b.start}:${b.end}`).join(',')}|${(rule.multilineStrings || []).join(',')}`;
+    if (sig !== this.currentRuleName) {
       this.reset();
-      this.currentRuleName = rule.name;
+      this.currentRuleName = sig;
     }
 
     const target = lineIndex - 1;

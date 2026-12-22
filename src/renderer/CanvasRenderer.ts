@@ -325,6 +325,11 @@ export class CanvasRenderer {
             case 'string': tokenColor = theme.stringColor; break;
             case 'number': tokenColor = theme.numberColor; break;
             case 'url': tokenColor = theme.urlColor || '#0000ee'; isUnderline = true; break;
+            default:
+              if (token.type.startsWith('keyword') || token.type.startsWith('regex')) {
+                tokenColor = theme.keywordColor;
+              }
+              break;
           }
         }
 

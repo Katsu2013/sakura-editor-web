@@ -4,6 +4,7 @@ import {
   type TypeSettingItem,
   type ColorItemSetting,
   type CommentStyleSetting,
+  type RegexKeywordEntry,
 } from '../../../core/config/TypeSettingsModel';
 import { KeywordDialog } from './KeywordDialog';
 import { validateColorSettingsImport } from '../../../core/config/SettingsValidator';
@@ -46,16 +47,12 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const [supportCppSplitUndo, setSupportCppSplitUndo] = useState(false);
   const [supportDetectIndentStyle, setSupportDetectIndentStyle] = useState(true);
 
-  // 正規表現キーワードタブの状態 (media_1791380225123.png準拠)
-  const [useRegexKeywords, setUseRegexKeywords] = useState(false);
-  const [regexList, setRegexList] = useState<{ id: string; pattern: string; colorName: string }[]>([
-    { id: '1', pattern: '///k', colorName: '正規表現キーワード1' },
-    { id: '2', pattern: 'https?://[\\w/:%#\\$&\\?\\(\\)~\\.=\\+\\-]+', colorName: 'URL' },
-    { id: '3', pattern: '/[0-9]+(\\.[0-9]+)?/', colorName: '正規表現キーワード2' },
-  ]);
-  const [selectedRegexId, setSelectedRegexId] = useState<string>('1');
-  const [regexInputPattern, setRegexInputPattern] = useState('///k');
-  const [regexInputColor, setRegexInputColor] = useState('正規表現キーワード1');
+  // 正規表現キーワードタブの状態 (typeItem と同期)
+  const [useRegexKeywords, setUseRegexKeywords] = useState<boolean>(!!typeItem.useRegexKeywords);
+  const [regexList, setRegexList] = useState<RegexKeywordEntry[]>(typeItem.regexKeywords || []);
+  const [selectedRegexId, setSelectedRegexId] = useState<string>(typeItem.regexKeywords?.[0]?.id || '');
+  const [regexInputPattern, setRegexInputPattern] = useState<string>(typeItem.regexKeywords?.[0]?.pattern || '');
+  const [regexInputColor, setRegexInputColor] = useState<string>(typeItem.regexKeywords?.[0]?.colorName || '正規表現キーワード1');
 
   // キーワードヘルプタブの状態 (media_1791380232055.png準拠)
   const [useKeywordHelp, setUseKeywordHelp] = useState(false);
@@ -102,6 +99,12 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     setKeywordSet1(typeItem.keywordSet1 ?? '');
     setKeywordSets2to10(typeItem.keywordSets2to10 || Array(9).fill(''));
     setCommentStyle(typeItem.commentStyle || {});
+    setUseRegexKeywords(!!typeItem.useRegexKeywords);
+    const syncedRegex = typeItem.regexKeywords || [];
+    setRegexList(syncedRegex);
+    setSelectedRegexId(syncedRegex[0]?.id || '');
+    setRegexInputPattern(syncedRegex[0]?.pattern || '');
+    setRegexInputColor(syncedRegex[0]?.colorName || '正規表現キーワード1');
     if (initialTab) setActiveTab(initialTab);
     const standardNames = [
       'C/C++', 'HTML', 'JavaScript', 'Python', 'SQL', 'Java', 'C#', 'PHP', 'Ruby', 'Go', 'Rust',
@@ -375,6 +378,8 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       keywordSet1,
       keywordSets2to10,
       commentStyle,
+      useRegexKeywords,
+      regexKeywords: regexList,
     };
     onSave(updatedItem);
     onClose();
@@ -1603,6 +1608,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                           disabled={!useRegexKeywords}
                           value={regexInputPattern}
                           onChange={(e) => setRegexInputPattern(e.target.value)}
+                          placeholder="例: ^#{1,6}\s+.*$ または /TODO/i"
                           style={{ padding: '1px 3px' }}
                         />
 
