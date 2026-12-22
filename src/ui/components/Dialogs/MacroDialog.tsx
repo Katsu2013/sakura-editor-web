@@ -8,16 +8,18 @@ interface MacroDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onExecute: (scriptText: string) => void;
+  onScriptLoaded?: (scriptText: string) => void;
   lastRecordedScript: string;
 }
 
 const DEFAULT_MACRO_SAMPLE =
-  `// サクラエディタ マクロ例\nEditor.InsText("【サクラエディタマクロ実行】\\n");\nEditor.BookmarkSet();\nEditor.Down();`;
+  `//キーボードマクロのファイル\r\nS_InsText('【サクラエディタマクロ実行】\\r\\n');\r\nS_BookmarkSet(0);\r\nS_Down(0);\r\nS_ReDraw(0);`;
 
 export const MacroDialog: React.FC<MacroDialogProps> = ({
   isOpen,
   onClose,
   onExecute,
+  onScriptLoaded,
   lastRecordedScript,
 }) => {
   const [script, setScript] = useState(lastRecordedScript || DEFAULT_MACRO_SAMPLE);
@@ -48,6 +50,7 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
       setLoadedFromFile(file.name);
       setMacroEncoding(decoded.encoding);
       setMacroLineEnding(decoded.lineEnding);
+      onScriptLoaded?.(decoded.text);
     } catch {
       alert('マクロファイルの読み込みに失敗しました。');
     } finally {

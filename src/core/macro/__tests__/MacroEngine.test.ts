@@ -4,6 +4,7 @@ import {
   MacroRecorder,
   buildMacroSandboxIframeHtml,
   buildMacroWorkerSource,
+  formatSakuraMacroString,
   parseSafeCommandMacro,
   replayMacroOps,
   validateMacroOps,
@@ -13,26 +14,29 @@ import { TextBuffer } from '../../buffer/TextBuffer';
 import { BookmarkManager } from '../../navigation/BookmarkManager';
 
 describe('MacroRecorder', () => {
-  it('records commands correctly during recording session', () => {
+  it('records commands in authentic Sakura Editor .mac format with header and S_ReDraw(0)', () => {
     const recorder = new MacroRecorder();
     expect(recorder.getIsRecording()).toBe(false);
     expect(recorder.hasRecorded()).toBe(false);
 
-    recorder.record('Editor.Down();');
+    recorder.record('S_Down(0);');
     expect(recorder.hasRecorded()).toBe(false);
 
     recorder.start();
     expect(recorder.getIsRecording()).toBe(true);
 
-    recorder.record('Editor.InsText("Hello");');
-    recorder.record('Editor.Down();');
-    recorder.record('Editor.GoLineEnd();');
+    recorder.record(`S_InsText(${formatSakuraMacroString("Hello'World")});`);
+    recorder.record('S_Down(0);');
+    recorder.record('S_GoLineEnd(0);');
 
     expect(recorder.hasRecorded()).toBe(true);
 
     const script = recorder.stop();
     expect(recorder.getIsRecording()).toBe(false);
-    expect(script).toBe('Editor.InsText("Hello");\r\nEditor.Down();\r\nEditor.GoLineEnd();');
+    expect(script).toBe(
+      "//キーボードマクロのファイル\r\nS_InsText('Hello\\'World');\r\nS_Down(0);\r\nS_GoLineEnd(0);\r\nS_ReDraw(0);"
+    );
+    expect(MacroEngine.isCommandOnlyMacro(script)).toBe(true);
   });
 });
 
@@ -274,5 +278,202 @@ describe('MacroEngine', () => {
 
     expect(posted[0].ok).toBe(false);
     expect(posted[0].error).toContain('上限');
+  });
+
+  it('executes real-world Sakura .mac files with (0) dummy args, S_ReDraw, selection, copy/paste, and line join deletion', async () => {
+    const buffer = new TextBuffer('abc\r\ndef\r\nghi', 'CRLF');
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+    };
+
+    const macScript = [
+      '//キーボードマクロのファイル',
+      'S_Right_Sel(0);',
+      'S_Right_Sel(0);',
+      'S_Copy(0);',
+      'S_GoLineEnd(0);',
+      'S_Delete(0);', // EOL(col 3) で次行結合: "abcdef"、カーソルは col 3 のまま
+      'S_Paste(0);',  // col 3 に "ab" を貼付 -> "abcabdef"
+      'S_Char(0x3042);', // 「あ」 -> "abcabあdef"
+      'S_ReDraw(0);',
+    ].join('\r\n');
+
+    expect(MacroEngine.isCommandOnlyMacro(macScript)).toBe(true);
+    await MacroEngine.executeMacro(macScript, context);
+    expect(buffer.getLine(0)).toBe('abcabあdef');
+    expect(buffer.getLine(1)).toBe('ghi');
+  });
+
+  it('supports authentic Sakura bitflag SearchNext, ReplaceAll, and TextTransform commands', async () => {
+    const buffer = new TextBuffer('foo 123\r\nFOO 456\r\nfoo 123', 'CRLF');
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+    };
+
+    // 0x04 (正規表現) | 0x02 (大小文字区別) = 6
+    const macScript = [
+      "S_ReplaceAll('foo (\\\\d+)', 'bar-$1', 6);",
+      'S_Merge(0);',
+      'S_SortAsc(0);',
+      'S_ToUpper(0);',
+    ].join('\r\n');
+
+    await MacroEngine.executeMacro(macScript, context);
+    expect(buffer.getLineCount()).toBe(2);
+    expect(buffer.getLine(0)).toBe('BAR-123');
+    expect(buffer.getLine(1)).toBe('FOO 456');
+  });
+
+  it('exposes authentic Sakura v2.4.3 JS query APIs (GetLineStr, IsTextSelected, ExpandParameter, GetLineCode, GetCharCode) in worker', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: any[] = [];
+    const fakeSelf: Record<string, any> = {
+      postMessage: (msg: any) => posted.push(msg),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage({
+      data: {
+        script: `
+          const l0 = Editor.GetLineStr(0);
+          const l1 = Editor.GetLineStr(1);
+          const selState = Editor.IsTextSelected();
+          const info = Editor.ExpandParameter("$f:$y:$x");
+          const codes = Editor.GetLineCode() + "," + Editor.GetCharCode();
+          Editor.GoFileEnd();
+          Editor.InsText("\\n" + selState + "|" + info + "|" + codes + "|" + l0.trim() + "|" + l1.trim());
+        `,
+        snapshot: {
+          lines: ['First', 'Second'],
+          cursor: { line: 1, column: 2 },
+          selection: { start: { line: 0, column: 0 }, end: { line: 0, column: 5 }, isBoxSelect: false },
+          bookmarks: [],
+          fileName: 'sample.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          clipboardText: '',
+        },
+        maxOps: 100,
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    const buffer = new TextBuffer('First\nSecond', 'LF');
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 1, column: 2 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    };
+    replayMacroOps(validateMacroOps(posted[0].ops), context);
+    // LF -> GetLineCode()=2, UTF-8 -> GetCharCode()=4
+    expect(buffer.getLine(2)).toBe('1|sample.txt:2:3|2,4|Second|First');
+  });
+
+  it('keeps Worker virtual state in sync across SearchNext -> GetSelectedString -> InsText, ReplaceAll(0x40), BracketPair, and ExpandParameter($C/$b)', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: any[] = [];
+    const fakeSelf: Record<string, any> = {
+      postMessage: (msg: any) => posted.push(msg),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage({
+      data: {
+        script: `
+          Editor.SearchNext("hello", 0);
+          if (Editor.IsTextSelected() === 1) {
+            const matched = Editor.ExpandParameter("$C/$b");
+            Editor.InsText(matched.toUpperCase());
+          }
+          Editor.SetClipboard(0, "CLIP");
+          Editor.ReplaceAll("world", "", 0x40);
+          Editor.GoLineTop(0);
+          Editor.SearchNext("(", 0);
+          Editor.Left();
+          Editor.BracketPair();
+          Editor.InsText("!");
+        `,
+        snapshot: {
+          lines: ['hello world (ok)'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          bookmarks: [],
+          fileName: 'memo.md',
+          encoding: 'UTF-8',
+          lineEnding: 'CRLF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        maxOps: 100,
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    const buffer = new TextBuffer('hello world (ok)', 'CRLF');
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      fileName: 'memo.md',
+      encoding: 'UTF-8',
+      lineEnding: 'CRLF',
+      tabSize: 4,
+    };
+    replayMacroOps(validateMacroOps(posted[0].ops), context);
+    expect(buffer.getLine(0)).toBe('HELLO/MD CLIP (ok!)');
+  });
+
+  it('executes LineDeleteToEnd, WordDelete, CopyCRLF, and PageDown in command-only .mac mode', async () => {
+    const buffer = new TextBuffer('alpha beta gamma\r\nsecond line', 'CRLF');
+    let copied = '';
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 6 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      setClipboardText: (t) => {
+        copied = t;
+      },
+    };
+
+    const mac = [
+      'S_WordDelete(0);',
+      'S_LineDeleteToEnd(0);',
+      'S_SelectAll(0);',
+      'S_CopyCRLF(0);',
+      'S_ReDraw(0);',
+    ].join('\r\n');
+
+    expect(MacroEngine.isCommandOnlyMacro(mac)).toBe(true);
+    await MacroEngine.executeMacro(mac, context);
+    expect(buffer.getLine(0)).toBe('alpha ');
+    expect(copied).toBe('alpha \r\nsecond line');
   });
 });

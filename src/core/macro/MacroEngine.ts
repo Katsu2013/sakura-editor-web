@@ -1,6 +1,7 @@
 import type { TextBuffer } from '../buffer/TextBuffer';
-import type { Position, SelectionRange } from '../buffer/types';
-import type { BookmarkManager } from '../navigation/BookmarkManager';
+import type { CharacterEncoding, LineEnding, Position, SelectionRange } from '../buffer/types';
+import { BracketMatcher, type BookmarkManager } from '../navigation/BookmarkManager';
+import { TextTransform } from '../transform/TextTransform';
 
 export interface MacroContext {
   buffer: TextBuffer;
@@ -12,6 +13,15 @@ export interface MacroContext {
   triggerChange: () => void;
   undo?: () => void;
   redo?: () => void;
+  fileName?: string;
+  encoding?: CharacterEncoding;
+  lineEnding?: LineEnding;
+  tabSize?: number;
+  clipboardText?: string;
+  setClipboardText?: (text: string) => void;
+  onSearchMark?: (query: string, isRegex: boolean, matchCase: boolean) => void;
+  onClearSearchMark?: () => void;
+  onMessage?: (msg: string) => void;
 }
 
 export interface MacroExecutionOptions {
@@ -23,51 +33,188 @@ export interface MacroExecutionOptions {
 
 export type MacroOp =
   | { type: 'InsText'; text: string }
+  | { type: 'Char'; code: number }
   | { type: 'Delete' }
   | { type: 'DeleteBack' }
+  | { type: 'DeleteLine' }
+  | { type: 'CutLine' }
+  | { type: 'LineDeleteToEnd' }
+  | { type: 'LineCutToEnd' }
+  | { type: 'WordDelete' }
+  | { type: 'WordDeleteToStart' }
+  | { type: 'WordDeleteToEnd' }
+  | { type: 'DuplicateLine' }
+  | { type: 'IndentTab' }
+  | { type: 'UnindentTab' }
   | { type: 'Down' }
   | { type: 'Up' }
   | { type: 'Left' }
   | { type: 'Right' }
-  | { type: 'GoLineTop' }
+  | { type: 'Down_Sel' }
+  | { type: 'Up_Sel' }
+  | { type: 'Left_Sel' }
+  | { type: 'Right_Sel' }
+  | { type: 'PageUp' }
+  | { type: 'PageDown' }
+  | { type: 'PageUp_Sel' }
+  | { type: 'PageDown_Sel' }
+  | { type: 'HalfPageUp' }
+  | { type: 'HalfPageDown' }
+  | { type: 'HalfPageUp_Sel' }
+  | { type: 'HalfPageDown_Sel' }
+  | { type: 'BracketPair' }
+  | { type: 'WordLeft' }
+  | { type: 'WordRight' }
+  | { type: 'WordLeft_Sel' }
+  | { type: 'WordRight_Sel' }
+  | { type: 'GoLineTop'; opt?: number }
+  | { type: 'GoLineTop_Sel'; opt?: number }
   | { type: 'GoLineEnd' }
+  | { type: 'GoLineEnd_Sel' }
   | { type: 'GoFileTop' }
+  | { type: 'GoFileTop_Sel' }
   | { type: 'GoFileEnd' }
+  | { type: 'GoFileEnd_Sel' }
   | { type: 'BookmarkSet' }
   | { type: 'BookmarkNext' }
   | { type: 'BookmarkPrev' }
+  | { type: 'BookmarkReset' }
   | { type: 'SelectAll' }
+  | { type: 'SelectLine' }
+  | { type: 'SelectWord' }
+  | { type: 'CancelMode' }
+  | { type: 'Copy' }
+  | { type: 'CopyCRLF' }
+  | { type: 'CopyLine' }
+  | { type: 'Cut' }
+  | { type: 'Paste' }
+  | { type: 'SetClipboard'; text: string }
+  | { type: 'SearchNext'; pattern: string; opt: number }
+  | { type: 'SearchPrev'; pattern: string; opt: number }
+  | { type: 'Replace'; from: string; to: string; opt: number }
+  | { type: 'ReplaceAll'; from: string; to: string; opt: number }
+  | { type: 'SearchClearMark' }
+  | { type: 'ToLower' }
+  | { type: 'ToUpper' }
+  | { type: 'ToHankaku' }
+  | { type: 'ToZenkaku' }
+  | { type: 'ToZenKata' }
+  | { type: 'ToZenHira' }
+  | { type: 'ToHanKata' }
+  | { type: 'ToHanEi' }
+  | { type: 'ToZenEi' }
+  | { type: 'TABToSPACE' }
+  | { type: 'SPACEToTAB' }
+  | { type: 'LTrim' }
+  | { type: 'RTrim' }
+  | { type: 'SortAsc' }
+  | { type: 'SortDesc' }
+  | { type: 'Merge' }
   | { type: 'Jump'; line: number; col: number }
+  | { type: 'MoveCursor'; row: number; col: number; sel: number }
   | { type: 'Undo' }
-  | { type: 'Redo' };
+  | { type: 'Redo' }
+  | { type: 'ReDraw' }
+  | { type: 'MessageBox'; text: string };
 
 export const DEFAULT_MACRO_TIMEOUT_MS = 5000;
 export const DEFAULT_MAX_MACRO_OPS = 10000;
 export const MAX_MACRO_SCRIPT_LENGTH = 200_000;
 export const MAX_MACRO_TEXT_PER_OP = 100_000;
 export const MAX_MACRO_TOTAL_INSERTED_CHARS = 1_000_000;
+const MAX_MACRO_MESSAGES_PER_RUN = 10;
 
-const ZERO_ARG_COMMANDS = new Set<string>([
+// 本家サクラエディタ .mac では引数省略またはダミー数値引数 (0) が付与されるコマンド群
+const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'Delete',
   'DeleteBack',
+  'DeleteLine',
+  'CutLine',
+  'LineDeleteToEnd',
+  'LineCutToEnd',
+  'WordDelete',
+  'WordDeleteToStart',
+  'WordDeleteToEnd',
+  'DuplicateLine',
+  'IndentTab',
+  'UnindentTab',
   'Down',
   'Up',
   'Left',
   'Right',
-  'GoLineTop',
+  'Down_Sel',
+  'Up_Sel',
+  'Left_Sel',
+  'Right_Sel',
+  'PageUp',
+  'PageDown',
+  'PageUp_Sel',
+  'PageDown_Sel',
+  'HalfPageUp',
+  'HalfPageDown',
+  'HalfPageUp_Sel',
+  'HalfPageDown_Sel',
+  'BracketPair',
+  'WordLeft',
+  'WordRight',
+  'WordLeft_Sel',
+  'WordRight_Sel',
   'GoLineEnd',
+  'GoLineEnd_Sel',
   'GoFileTop',
+  'GoFileTop_Sel',
   'GoFileEnd',
+  'GoFileEnd_Sel',
   'BookmarkSet',
   'BookmarkNext',
   'BookmarkPrev',
+  'BookmarkReset',
   'SelectAll',
+  'SelectLine',
+  'SelectWord',
+  'CancelMode',
+  'Copy',
+  'CopyCRLF',
+  'CopyLine',
+  'Cut',
+  'Paste',
+  'SearchClearMark',
+  'ToLower',
+  'ToUpper',
+  'ToHankaku',
+  'ToZenkaku',
+  'ToZenKata',
+  'ToZenHira',
+  'ToHanKata',
+  'ToHanEi',
+  'ToZenEi',
+  'TABToSPACE',
+  'SPACEToTAB',
+  'LTrim',
+  'RTrim',
+  'SortAsc',
+  'SortDesc',
+  'Merge',
   'Undo',
   'Redo',
+  'ReDraw',
 ]);
 
 /**
- * 単純な JS 文字列リテラル ("..." または '...') を安全にパースする
+ * 本家サクラエディタ .mac 形式のシングルクォート文字列リテラルへエスケープ変換する
+ */
+export function formatSakuraMacroString(text: string): string {
+  const escaped = text
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
+  return `'${escaped}'`;
+}
+
+/**
+ * 単純な JS / .mac 文字列リテラル ("..." または '...') を安全にパースする
  */
 function parseStringLiteral(raw: string): string | null {
   const trimmed = raw.trim();
@@ -115,7 +262,6 @@ function parseStringLiteral(raw: string): string | null {
           break;
       }
     } else if (ch === quote) {
-      // エスケープされていない同種クォートが途中にある（文字列結合等）
       return null;
     } else {
       result += ch;
@@ -125,36 +271,127 @@ function parseStringLiteral(raw: string): string | null {
 }
 
 /**
+ * カンマ区切り引数リストを文字列リテラル内のカンマを考慮して分割する
+ */
+function splitMacroArgs(argsRaw: string): string[] | null {
+  const trimmed = argsRaw.trim();
+  if (!trimmed) return [];
+  const args: string[] = [];
+  let current = '';
+  let inQuote: string | null = null;
+  let escape = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (escape) {
+      current += ch;
+      escape = false;
+      continue;
+    }
+    if (inQuote) {
+      current += ch;
+      if (ch === '\\') {
+        escape = true;
+      } else if (ch === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      current += ch;
+    } else if (ch === ',') {
+      args.push(current.trim());
+      current = '';
+    } else if (ch === '(' || ch === ')' || ch === '{' || ch === '}' || ch === ';') {
+      // 関数呼び出しや複文が混入している場合は JS 実行へ回す
+      return null;
+    } else {
+      current += ch;
+    }
+  }
+  if (inQuote) return null;
+  args.push(current.trim());
+  return args;
+}
+
+function parseIntLiteral(raw: string): number | null {
+  const t = raw.trim();
+  if (/^-?\d+$/.test(t)) return parseInt(t, 10);
+  if (/^0x[0-9a-fA-F]+$/.test(t)) return parseInt(t, 16);
+  return null;
+}
+
+function eolStringFor(lineEnding?: LineEnding): string {
+  if (lineEnding === 'LF') return '\n';
+  if (lineEnding === 'CR') return '\r';
+  return '\r\n';
+}
+
+function charCodeToText(code: number): string {
+  if (code === 13 || code === 10) return '\n';
+  if (code === 9) return '\t';
+  if (Number.isFinite(code) && code >= 32 && code <= 0x10ffff) {
+    return String.fromCodePoint(Math.floor(code));
+  }
+  return '';
+}
+
+function isWordChar(ch: string): boolean {
+  return /[a-zA-Z0-9_\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(ch);
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function unescapeReplacementText(to: string, isRegex: boolean): string {
+  if (!isRegex) return to;
+  return to
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+    .replace(/\\\\/g, '\\');
+}
+
+function buildSearchRegex(pattern: string, opt: number, global: boolean): RegExp | null {
+  if (!pattern) return null;
+  const wholeWord = (opt & 0x01) !== 0;
+  const matchCase = (opt & 0x02) !== 0;
+  const isRegex = (opt & 0x04) !== 0;
+  let source = isRegex ? pattern : escapeRegExp(pattern);
+  if (wholeWord) {
+    source = `\\b${source}\\b`;
+  }
+  const flags = `${global ? 'g' : ''}${matchCase ? '' : 'i'}m`;
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeSel(sel: SelectionRange): { start: Position; end: Position } {
+  const s = sel.start;
+  const e = sel.end;
+  if (s.line > e.line || (s.line === e.line && s.column > e.column)) {
+    return { start: e, end: s };
+  }
+  return { start: s, end: e };
+}
+
+/**
  * 制御構文や任意式を含まない純粋なコマンド列 (.mac / Editor.xxx() 列) かどうかを解析する。
  * コマンド列のみであれば eval / Function を一切使わず安全に実行できる。
  */
 export function parseSafeCommandMacro(script: string): MacroOp[] | null {
-  const lines = script.split(/\r\n|\r|\n/);
+  const lines = script.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   const ops: MacroOp[] = [];
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith('//') || line.startsWith('#')) {
       continue;
-    }
-
-    // S_Char(code)
-    const charMatch = line.match(/^S_Char\(\s*(\d+)\s*\);?$/i);
-    if (charMatch) {
-      const code = parseInt(charMatch[1], 10);
-      if (code === 13) {
-        ops.push({ type: 'InsText', text: '\n' });
-        continue;
-      }
-      if (code === 9) {
-        ops.push({ type: 'InsText', text: '\t' });
-        continue;
-      }
-      if (code >= 32 && code <= 0x10ffff) {
-        ops.push({ type: 'InsText', text: String.fromCodePoint(code) });
-        continue;
-      }
-      return null;
     }
 
     // Editor.Cmd(...) / S_Cmd(...) / Cmd(...)
@@ -165,34 +402,116 @@ export function parseSafeCommandMacro(script: string): MacroOp[] | null {
 
     const cmd = callMatch[1];
     const argsRaw = callMatch[2].trim();
+    const args = splitMacroArgs(argsRaw);
+    if (args === null) return null;
 
-    if (ZERO_ARG_COMMANDS.has(cmd)) {
-      if (argsRaw !== '') return null;
-      ops.push({ type: cmd } as MacroOp);
+    if (cmd === 'Char' || cmd === 'CharIme') {
+      if (args.length !== 1) return null;
+      const code = parseIntLiteral(args[0]);
+      if (code === null || code < 0 || code > 0x10ffff) return null;
+      ops.push({ type: 'Char', code });
       continue;
     }
 
+    if (ZERO_OR_OPT_ARG_COMMANDS.has(cmd)) {
+      if (args.length === 0) {
+        ops.push({ type: cmd } as MacroOp);
+        continue;
+      }
+      if (args.length === 1 && parseIntLiteral(args[0]) !== null) {
+        ops.push({ type: cmd } as MacroOp);
+        continue;
+      }
+      return null;
+    }
+
+    if (cmd === 'GoLineTop' || cmd === 'GoLineTop_Sel') {
+      if (args.length === 0) {
+        ops.push({ type: cmd });
+        continue;
+      }
+      if (args.length === 1) {
+        const opt = parseIntLiteral(args[0]);
+        if (opt === null) return null;
+        ops.push({ type: cmd, opt });
+        continue;
+      }
+      return null;
+    }
+
     if (cmd === 'InsText') {
-      const parsed = parseStringLiteral(argsRaw);
+      if (args.length !== 1) return null;
+      const parsed = parseStringLiteral(args[0]);
       if (parsed === null) return null;
       ops.push({ type: 'InsText', text: parsed });
       continue;
     }
 
-    if (cmd === 'Jump') {
-      const parts = argsRaw.split(',').map((p) => p.trim());
-      if (parts.length < 1 || parts.length > 2) return null;
-      if (!/^\d+$/.test(parts[0])) return null;
-      if (parts.length === 2 && !/^\d+$/.test(parts[1])) return null;
-      ops.push({
-        type: 'Jump',
-        line: parseInt(parts[0], 10),
-        col: parts.length === 2 ? parseInt(parts[1], 10) : 1,
-      });
+    if (cmd === 'MessageBox' || cmd === 'InfoMsg' || cmd === 'TraceOut') {
+      if (args.length < 1 || args.length > 2) return null;
+      const parsed = parseStringLiteral(args[0]);
+      if (parsed === null) return null;
+      ops.push({ type: 'MessageBox', text: parsed });
       continue;
     }
 
-    // 未対応のコマンドや GetSelectedString 等の戻り値利用を含む場合は JS 実行へフォールバック
+    if (cmd === 'SetClipboard') {
+      if (args.length === 1) {
+        const parsed = parseStringLiteral(args[0]);
+        if (parsed === null) return null;
+        ops.push({ type: 'SetClipboard', text: parsed });
+        continue;
+      }
+      if (args.length === 2 && parseIntLiteral(args[0]) !== null) {
+        const parsed = parseStringLiteral(args[1]);
+        if (parsed === null) return null;
+        ops.push({ type: 'SetClipboard', text: parsed });
+        continue;
+      }
+      return null;
+    }
+
+    if (cmd === 'SearchNext' || cmd === 'SearchPrev') {
+      if (args.length < 1 || args.length > 2) return null;
+      const pattern = parseStringLiteral(args[0]);
+      if (pattern === null) return null;
+      const opt = args.length === 2 ? parseIntLiteral(args[1]) : 0;
+      if (opt === null) return null;
+      ops.push({ type: cmd, pattern, opt });
+      continue;
+    }
+
+    if (cmd === 'Replace' || cmd === 'ReplaceAll') {
+      if (args.length < 2 || args.length > 3) return null;
+      const from = parseStringLiteral(args[0]);
+      const to = parseStringLiteral(args[1]);
+      if (from === null || to === null) return null;
+      const opt = args.length === 3 ? parseIntLiteral(args[2]) : 0;
+      if (opt === null) return null;
+      ops.push({ type: cmd, from, to, opt });
+      continue;
+    }
+
+    if (cmd === 'Jump') {
+      if (args.length < 1 || args.length > 2) return null;
+      const lineNum = parseIntLiteral(args[0]);
+      const colNum = args.length === 2 ? parseIntLiteral(args[1]) : 1;
+      if (lineNum === null || colNum === null) return null;
+      ops.push({ type: 'Jump', line: lineNum, col: colNum });
+      continue;
+    }
+
+    if (cmd === 'MoveCursor') {
+      if (args.length < 2 || args.length > 3) return null;
+      const row = parseIntLiteral(args[0]);
+      const col = parseIntLiteral(args[1]);
+      const sel = args.length === 3 ? parseIntLiteral(args[2]) : 0;
+      if (row === null || col === null || sel === null) return null;
+      ops.push({ type: 'MoveCursor', row, col, sel });
+      continue;
+    }
+
+    // 未対応のコマンドや GetLineStr 等の戻り値利用を含む場合は JS 隔離実行へフォールバック
     return null;
   }
 
@@ -227,8 +546,11 @@ export function validateMacroOps(
       throw new Error('不正なマクロ操作タイプです。');
     }
 
-    if (ZERO_ARG_COMMANDS.has(type)) {
+    if (ZERO_OR_OPT_ARG_COMMANDS.has(type)) {
       validated.push({ type } as MacroOp);
+    } else if (type === 'GoLineTop' || type === 'GoLineTop_Sel') {
+      const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : undefined;
+      validated.push({ type, opt });
     } else if (type === 'InsText') {
       if (typeof op.text !== 'string') {
         throw new Error('InsText の引数が文字列ではありません。');
@@ -241,10 +563,47 @@ export function validateMacroOps(
         throw new Error(`マクロの総挿入文字数が上限（${maxTotalInsertedChars.toLocaleString()}文字）を超えました。`);
       }
       validated.push({ type: 'InsText', text: op.text });
+    } else if (type === 'Char') {
+      const code = typeof op.code === 'number' && Number.isFinite(op.code) ? Math.floor(op.code) : -1;
+      if (code < 0 || code > 0x10ffff) {
+        throw new Error('Char の文字コードが不正です。');
+      }
+      totalInsertedChars += 1;
+      if (totalInsertedChars > maxTotalInsertedChars) {
+        throw new Error(`マクロの総挿入文字数が上限（${maxTotalInsertedChars.toLocaleString()}文字）を超えました。`);
+      }
+      validated.push({ type: 'Char', code });
+    } else if (type === 'SetClipboard' || type === 'MessageBox') {
+      if (typeof op.text !== 'string' || op.text.length > maxTextPerOp) {
+        throw new Error(`${type} の引数が不正です。`);
+      }
+      validated.push({ type, text: op.text });
+    } else if (type === 'SearchNext' || type === 'SearchPrev') {
+      if (typeof op.pattern !== 'string' || op.pattern.length > 2000) {
+        throw new Error(`${type} の検索文字列が不正です。`);
+      }
+      const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : 0;
+      validated.push({ type, pattern: op.pattern, opt });
+    } else if (type === 'Replace' || type === 'ReplaceAll') {
+      if (
+        typeof op.from !== 'string' ||
+        typeof op.to !== 'string' ||
+        op.from.length > 2000 ||
+        op.to.length > maxTextPerOp
+      ) {
+        throw new Error(`${type} の引数が不正です。`);
+      }
+      const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : 0;
+      validated.push({ type, from: op.from, to: op.to, opt });
     } else if (type === 'Jump') {
       const line = typeof op.line === 'number' && Number.isFinite(op.line) ? Math.floor(op.line) : 1;
       const col = typeof op.col === 'number' && Number.isFinite(op.col) ? Math.floor(op.col) : 1;
       validated.push({ type: 'Jump', line, col });
+    } else if (type === 'MoveCursor') {
+      const row = typeof op.row === 'number' && Number.isFinite(op.row) ? Math.floor(op.row) : 1;
+      const col = typeof op.col === 'number' && Number.isFinite(op.col) ? Math.floor(op.col) : 1;
+      const sel = typeof op.sel === 'number' && Number.isFinite(op.sel) ? Math.floor(op.sel) : 0;
+      validated.push({ type: 'MoveCursor', row, col, sel });
     } else {
       throw new Error(`許可されていないマクロ操作です: ${type}`);
     }
@@ -258,6 +617,10 @@ export function validateMacroOps(
  */
 export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
   const { buffer, bookmarkManager, setCursor, setSelection, triggerChange } = context;
+  const tabSize = context.tabSize || 4;
+  const eol = eolStringFor(context.lineEnding);
+  let clipboard = context.clipboardText ?? '';
+  let messageCount = 0;
 
   let cursorDirty = false;
   let selectionDirty = false;
@@ -278,21 +641,181 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
     }
   };
 
+  const updateCursorAndSel = (newPos: Position, extendSel: boolean) => {
+    if (extendSel) {
+      context.selection = {
+        start: context.selection ? context.selection.start : context.cursor,
+        end: newPos,
+        isBoxSelect: false,
+      };
+      selectionDirty = true;
+    } else if (context.selection) {
+      context.selection = null;
+      selectionDirty = true;
+    }
+    context.cursor = newPos;
+    cursorDirty = true;
+  };
+
+  const deleteCurrentSelection = (): Position => {
+    const sel = context.selection!;
+    let newPos: Position;
+    if (sel.isBoxSelect && sel.boxStartCol !== undefined && sel.boxEndCol !== undefined) {
+      buffer.deleteBox(sel.start.line, sel.end.line, sel.boxStartCol, sel.boxEndCol);
+      newPos = {
+        line: Math.min(sel.start.line, sel.end.line),
+        column: Math.min(sel.boxStartCol, sel.boxEndCol),
+      };
+    } else {
+      newPos = buffer.deleteRange(sel).newPos;
+    }
+    context.selection = null;
+    context.cursor = newPos;
+    selectionDirty = true;
+    cursorDirty = true;
+    contentDirty = true;
+    return newPos;
+  };
+
+  const applySelectionOrAllTransform = (fn: (text: string) => string) => {
+    if (context.selection) {
+      const norm = normalizeSel(context.selection);
+      const selected = buffer.getTextInRange(context.selection);
+      const transformed = fn(selected);
+      const delPos = deleteCurrentSelection();
+      const endPos = buffer.insert(delPos, transformed);
+      context.selection = { start: norm.start, end: endPos, isBoxSelect: false };
+      context.cursor = endPos;
+      selectionDirty = true;
+      cursorDirty = true;
+      contentDirty = true;
+    } else {
+      const full = buffer.getText();
+      buffer.setText(fn(full));
+      contentDirty = true;
+    }
+  };
+
+  const applyLineTransform = (fn: (lines: string[]) => string[]) => {
+    if (context.selection) {
+      const norm = normalizeSel(context.selection);
+      const sLine = Math.max(0, Math.min(buffer.getLineCount() - 1, norm.start.line));
+      const eLine = Math.max(0, Math.min(buffer.getLineCount() - 1, norm.end.line));
+      const targetLines: string[] = [];
+      for (let i = sLine; i <= eLine; i++) targetLines.push(buffer.getLine(i));
+      const transformed = fn(targetLines);
+      const allLines: string[] = [];
+      for (let i = 0; i < buffer.getLineCount(); i++) allLines.push(buffer.getLine(i));
+      allLines.splice(sLine, eLine - sLine + 1, ...transformed);
+      buffer.setText(allLines.join(eol));
+      context.selection = null;
+      context.cursor = { line: Math.min(sLine, Math.max(0, buffer.getLineCount() - 1)), column: 0 };
+      selectionDirty = true;
+      cursorDirty = true;
+      contentDirty = true;
+    } else {
+      const allLines: string[] = [];
+      for (let i = 0; i < buffer.getLineCount(); i++) allLines.push(buffer.getLine(i));
+      const transformed = fn(allLines);
+      buffer.setText(transformed.join(eol));
+      context.cursor = { line: Math.min(context.cursor.line, Math.max(0, buffer.getLineCount() - 1)), column: 0 };
+      cursorDirty = true;
+      contentDirty = true;
+    }
+  };
+
+  const getOffsetFromPos = (pos: Position): number => {
+    let offset = 0;
+    for (let i = 0; i < pos.line; i++) {
+      offset += buffer.getLine(i).length + 1; // normalized '\n'
+    }
+    return offset + Math.min(pos.column, buffer.getLine(pos.line).length);
+  };
+
+  const getPosFromOffset = (offset: number): Position => {
+    let remaining = Math.max(0, offset);
+    const total = buffer.getLineCount();
+    for (let i = 0; i < total; i++) {
+      const len = buffer.getLine(i).length;
+      if (remaining <= len) {
+        return { line: i, column: remaining };
+      }
+      remaining -= len + 1;
+    }
+    const last = Math.max(0, total - 1);
+    return { line: last, column: buffer.getLine(last).length };
+  };
+
+  const findMatch = (pattern: string, opt: number, backward: boolean): { start: Position; end: Position } | null => {
+    const regex = buildSearchRegex(pattern, opt, true);
+    if (!regex) return null;
+    const text = buffer.getText('LF');
+    const wrap = (opt & 0x20) !== 0;
+
+    const matches: Array<{ start: number; end: number }> = [];
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(text)) !== null) {
+      if (m[0].length === 0) {
+        regex.lastIndex++;
+        continue;
+      }
+      matches.push({ start: m.index, end: m.index + m[0].length });
+    }
+    if (matches.length === 0) return null;
+
+    const startOffset = context.selection
+      ? getOffsetFromPos(backward ? normalizeSel(context.selection).start : normalizeSel(context.selection).end)
+      : getOffsetFromPos(context.cursor);
+
+    let chosen: { start: number; end: number } | undefined;
+    if (!backward) {
+      chosen = matches.find((x) => x.start >= startOffset);
+      if (!chosen && wrap) chosen = matches[0];
+    } else {
+      for (let i = matches.length - 1; i >= 0; i--) {
+        if (matches[i].end <= startOffset) {
+          chosen = matches[i];
+          break;
+        }
+      }
+      if (!chosen && wrap) chosen = matches[matches.length - 1];
+    }
+    if (!chosen) return null;
+    return { start: getPosFromOffset(chosen.start), end: getPosFromOffset(chosen.end) };
+  };
+
   for (const op of ops) {
     switch (op.type) {
       case 'InsText': {
+        let insertPos = context.cursor;
         if (context.selection) {
-          buffer.deleteRange(context.selection);
-          context.selection = null;
-          selectionDirty = true;
+          insertPos = deleteCurrentSelection();
         }
-        const newPos = buffer.insert(context.cursor, op.text);
+        const newPos = buffer.insert(insertPos, op.text);
         context.cursor = newPos;
         cursorDirty = true;
         contentDirty = true;
         break;
       }
+      case 'Char': {
+        const text = charCodeToText(op.code);
+        if (text) {
+          let insertPos = context.cursor;
+          if (context.selection) {
+            insertPos = deleteCurrentSelection();
+          }
+          const newPos = buffer.insert(insertPos, text);
+          context.cursor = newPos;
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
       case 'Delete': {
+        if (context.selection) {
+          deleteCurrentSelection();
+          break;
+        }
         const curLine = buffer.getLine(context.cursor.line);
         if (context.cursor.column < curLine.length) {
           buffer.deleteRange({
@@ -301,10 +824,21 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
             isBoxSelect: false,
           });
           contentDirty = true;
+        } else if (context.cursor.line < buffer.getLineCount() - 1) {
+          buffer.deleteRange({
+            start: context.cursor,
+            end: { line: context.cursor.line + 1, column: 0 },
+            isBoxSelect: false,
+          });
+          contentDirty = true;
         }
         break;
       }
       case 'DeleteBack': {
+        if (context.selection) {
+          deleteCurrentSelection();
+          break;
+        }
         if (context.cursor.column > 0) {
           buffer.deleteRange({
             start: { line: context.cursor.line, column: context.cursor.column - 1 },
@@ -314,55 +848,261 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
           context.cursor = { line: context.cursor.line, column: context.cursor.column - 1 };
           cursorDirty = true;
           contentDirty = true;
+        } else if (context.cursor.line > 0) {
+          const prevLineLen = buffer.getLine(context.cursor.line - 1).length;
+          buffer.deleteRange({
+            start: { line: context.cursor.line - 1, column: prevLineLen },
+            end: context.cursor,
+            isBoxSelect: false,
+          });
+          context.cursor = { line: context.cursor.line - 1, column: prevLineLen };
+          cursorDirty = true;
+          contentDirty = true;
         }
         break;
       }
-      case 'Down': {
+      case 'DeleteLine':
+      case 'CutLine': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        if (op.type === 'CutLine') {
+          clipboard = lineText + eol;
+          context.setClipboardText?.(clipboard);
+        }
+        const total = buffer.getLineCount();
+        if (l < total - 1) {
+          buffer.deleteRange({ start: { line: l, column: 0 }, end: { line: l + 1, column: 0 }, isBoxSelect: false });
+        } else {
+          buffer.deleteRange({ start: { line: l, column: 0 }, end: { line: l, column: lineText.length }, isBoxSelect: false });
+        }
+        context.selection = null;
+        context.cursor = { line: Math.min(l, buffer.getLineCount() - 1), column: 0 };
+        selectionDirty = true;
+        cursorDirty = true;
+        contentDirty = true;
+        break;
+      }
+      case 'LineDeleteToEnd':
+      case 'LineCutToEnd': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        if (context.cursor.column < lineText.length) {
+          if (op.type === 'LineCutToEnd') {
+            clipboard = lineText.slice(context.cursor.column);
+            context.setClipboardText?.(clipboard);
+          }
+          buffer.deleteRange({
+            start: context.cursor,
+            end: { line: l, column: lineText.length },
+            isBoxSelect: false,
+          });
+          context.selection = null;
+          selectionDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'WordDelete': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        let s = context.cursor.column;
+        let e = context.cursor.column;
+        while (s > 0 && isWordChar(lineText[s - 1])) s--;
+        while (e < lineText.length && isWordChar(lineText[e])) e++;
+        if (s < e) {
+          buffer.deleteRange({ start: { line: l, column: s }, end: { line: l, column: e }, isBoxSelect: false });
+          context.cursor = { line: l, column: s };
+          context.selection = null;
+          selectionDirty = true;
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'WordDeleteToStart': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        let s = context.cursor.column;
+        if (s > 0) {
+          s--;
+          while (s > 0 && !isWordChar(lineText[s])) s--;
+          while (s > 0 && isWordChar(lineText[s - 1])) s--;
+          buffer.deleteRange({ start: { line: l, column: s }, end: context.cursor, isBoxSelect: false });
+          context.cursor = { line: l, column: s };
+          context.selection = null;
+          selectionDirty = true;
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'WordDeleteToEnd': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        let e = context.cursor.column;
+        if (e < lineText.length) {
+          e++;
+          while (e < lineText.length && isWordChar(lineText[e])) e++;
+          while (e < lineText.length && !isWordChar(lineText[e])) e++;
+          buffer.deleteRange({ start: context.cursor, end: { line: l, column: e }, isBoxSelect: false });
+          context.selection = null;
+          selectionDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'PageUp':
+      case 'PageUp_Sel':
+      case 'PageDown':
+      case 'PageDown_Sel':
+      case 'HalfPageUp':
+      case 'HalfPageUp_Sel':
+      case 'HalfPageDown':
+      case 'HalfPageDown_Sel': {
+        const step = op.type.startsWith('Half') ? 12 : 25;
+        const delta = op.type.includes('Up') ? -step : step;
+        const targetLine = Math.max(0, Math.min(buffer.getLineCount() - 1, context.cursor.line + delta));
+        const clampedCol = Math.min(context.cursor.column, buffer.getLine(targetLine).length);
+        updateCursorAndSel({ line: targetLine, column: clampedCol }, op.type.endsWith('_Sel'));
+        break;
+      }
+      case 'BracketPair': {
+        const match = BracketMatcher.findMatchingBracket(buffer, context.cursor);
+        if (match) {
+          updateCursorAndSel(match, false);
+        }
+        break;
+      }
+      case 'DuplicateLine': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        buffer.insert({ line: l, column: lineText.length }, '\n' + lineText);
+        context.cursor = { line: l + 1, column: context.cursor.column };
+        cursorDirty = true;
+        contentDirty = true;
+        break;
+      }
+      case 'IndentTab': {
+        const sLine = context.selection ? normalizeSel(context.selection).start.line : context.cursor.line;
+        const eLine = context.selection ? normalizeSel(context.selection).end.line : context.cursor.line;
+        for (let i = sLine; i <= eLine; i++) {
+          buffer.insert({ line: i, column: 0 }, '\t');
+        }
+        contentDirty = true;
+        break;
+      }
+      case 'UnindentTab': {
+        const sLine = context.selection ? normalizeSel(context.selection).start.line : context.cursor.line;
+        const eLine = context.selection ? normalizeSel(context.selection).end.line : context.cursor.line;
+        for (let i = sLine; i <= eLine; i++) {
+          const line = buffer.getLine(i);
+          if (line.startsWith('\t')) {
+            buffer.deleteRange({ start: { line: i, column: 0 }, end: { line: i, column: 1 }, isBoxSelect: false });
+          } else {
+            const lead = line.match(/^ +/)?.[0].length || 0;
+            const rem = Math.min(tabSize, lead);
+            if (rem > 0) {
+              buffer.deleteRange({ start: { line: i, column: 0 }, end: { line: i, column: rem }, isBoxSelect: false });
+            }
+          }
+        }
+        contentDirty = true;
+        break;
+      }
+      case 'Down':
+      case 'Down_Sel': {
         const nextLine = Math.min(buffer.getLineCount() - 1, context.cursor.line + 1);
-        context.cursor = { line: nextLine, column: context.cursor.column };
-        cursorDirty = true;
+        const clampedCol = Math.min(context.cursor.column, buffer.getLine(nextLine).length);
+        updateCursorAndSel({ line: nextLine, column: clampedCol }, op.type === 'Down_Sel');
         break;
       }
-      case 'Up': {
+      case 'Up':
+      case 'Up_Sel': {
         const prevLine = Math.max(0, context.cursor.line - 1);
-        context.cursor = { line: prevLine, column: context.cursor.column };
-        cursorDirty = true;
+        const clampedCol = Math.min(context.cursor.column, buffer.getLine(prevLine).length);
+        updateCursorAndSel({ line: prevLine, column: clampedCol }, op.type === 'Up_Sel');
         break;
       }
-      case 'Left': {
-        const prevCol = Math.max(0, context.cursor.column - 1);
-        context.cursor = { line: context.cursor.line, column: prevCol };
-        cursorDirty = true;
+      case 'Left':
+      case 'Left_Sel': {
+        let newPos: Position;
+        if (context.cursor.column > 0) {
+          newPos = { line: context.cursor.line, column: context.cursor.column - 1 };
+        } else if (context.cursor.line > 0) {
+          const prevLen = buffer.getLine(context.cursor.line - 1).length;
+          newPos = { line: context.cursor.line - 1, column: prevLen };
+        } else {
+          newPos = { ...context.cursor };
+        }
+        updateCursorAndSel(newPos, op.type === 'Left_Sel');
         break;
       }
-      case 'Right': {
+      case 'Right':
+      case 'Right_Sel': {
         const lineLen = buffer.getLine(context.cursor.line).length;
-        const nextCol = Math.min(lineLen, context.cursor.column + 1);
-        context.cursor = { line: context.cursor.line, column: nextCol };
-        cursorDirty = true;
+        let newPos: Position;
+        if (context.cursor.column < lineLen) {
+          newPos = { line: context.cursor.line, column: context.cursor.column + 1 };
+        } else if (context.cursor.line < buffer.getLineCount() - 1) {
+          newPos = { line: context.cursor.line + 1, column: 0 };
+        } else {
+          newPos = { ...context.cursor };
+        }
+        updateCursorAndSel(newPos, op.type === 'Right_Sel');
         break;
       }
-      case 'GoLineTop': {
-        context.cursor = { line: context.cursor.line, column: 0 };
-        cursorDirty = true;
+      case 'WordLeft':
+      case 'WordLeft_Sel': {
+        const lineText = buffer.getLine(context.cursor.line);
+        let col = context.cursor.column;
+        if (col > 0) {
+          col--;
+          while (col > 0 && !isWordChar(lineText[col])) col--;
+          while (col > 0 && isWordChar(lineText[col - 1])) col--;
+        }
+        updateCursorAndSel({ line: context.cursor.line, column: col }, op.type === 'WordLeft_Sel');
         break;
       }
-      case 'GoLineEnd': {
+      case 'WordRight':
+      case 'WordRight_Sel': {
+        const lineText = buffer.getLine(context.cursor.line);
+        let col = context.cursor.column;
+        if (col < lineText.length) {
+          col++;
+          while (col < lineText.length && isWordChar(lineText[col])) col++;
+          while (col < lineText.length && !isWordChar(lineText[col])) col++;
+        }
+        updateCursorAndSel({ line: context.cursor.line, column: col }, op.type === 'WordRight_Sel');
+        break;
+      }
+      case 'GoLineTop':
+      case 'GoLineTop_Sel': {
+        const curLineText = buffer.getLine(context.cursor.line);
+        let targetCol = 0;
+        // 本家 GoLineTop(opt): bit0(1)=先頭空白を無視(スマートHome)
+        if (op.opt !== undefined && (op.opt & 1) !== 0) {
+          const firstNonWs = curLineText.search(/\S/);
+          targetCol = context.cursor.column === firstNonWs ? 0 : firstNonWs !== -1 ? firstNonWs : 0;
+        }
+        updateCursorAndSel({ line: context.cursor.line, column: targetCol }, op.type === 'GoLineTop_Sel');
+        break;
+      }
+      case 'GoLineEnd':
+      case 'GoLineEnd_Sel': {
         const lineLen = buffer.getLine(context.cursor.line).length;
-        context.cursor = { line: context.cursor.line, column: lineLen };
-        cursorDirty = true;
+        updateCursorAndSel({ line: context.cursor.line, column: lineLen }, op.type === 'GoLineEnd_Sel');
         break;
       }
-      case 'GoFileTop': {
-        context.cursor = { line: 0, column: 0 };
-        cursorDirty = true;
+      case 'GoFileTop':
+      case 'GoFileTop_Sel': {
+        updateCursorAndSel({ line: 0, column: 0 }, op.type === 'GoFileTop_Sel');
         break;
       }
-      case 'GoFileEnd': {
+      case 'GoFileEnd':
+      case 'GoFileEnd_Sel': {
         const total = buffer.getLineCount();
         const lastLineLen = buffer.getLine(total - 1).length;
-        context.cursor = { line: total - 1, column: lastLineLen };
-        cursorDirty = true;
+        updateCursorAndSel({ line: total - 1, column: lastLineLen }, op.type === 'GoFileEnd_Sel');
         break;
       }
       case 'BookmarkSet': {
@@ -386,24 +1126,233 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         }
         break;
       }
+      case 'BookmarkReset': {
+        bookmarkManager.clearAll();
+        contentDirty = true;
+        break;
+      }
       case 'SelectAll': {
         const total = buffer.getLineCount();
         const lastLen = buffer.getLine(total - 1).length;
-        const sel: SelectionRange = {
+        context.selection = {
           start: { line: 0, column: 0 },
           end: { line: total - 1, column: lastLen },
           isBoxSelect: false,
         };
-        context.selection = sel;
+        context.cursor = { line: total - 1, column: lastLen };
         selectionDirty = true;
+        cursorDirty = true;
         break;
       }
+      case 'SelectLine': {
+        const l = context.cursor.line;
+        const nextLine = l < buffer.getLineCount() - 1 ? l + 1 : l;
+        const endCol = l < buffer.getLineCount() - 1 ? 0 : buffer.getLine(l).length;
+        context.selection = {
+          start: { line: l, column: 0 },
+          end: { line: nextLine, column: endCol },
+          isBoxSelect: false,
+        };
+        context.cursor = { line: nextLine, column: endCol };
+        selectionDirty = true;
+        cursorDirty = true;
+        break;
+      }
+      case 'SelectWord': {
+        const lineText = buffer.getLine(context.cursor.line);
+        let s = context.cursor.column;
+        let e = context.cursor.column;
+        while (s > 0 && isWordChar(lineText[s - 1])) s--;
+        while (e < lineText.length && isWordChar(lineText[e])) e++;
+        if (s < e) {
+          context.selection = {
+            start: { line: context.cursor.line, column: s },
+            end: { line: context.cursor.line, column: e },
+            isBoxSelect: false,
+          };
+          context.cursor = { line: context.cursor.line, column: e };
+          selectionDirty = true;
+          cursorDirty = true;
+        }
+        break;
+      }
+      case 'CancelMode': {
+        if (context.selection) {
+          context.selection = null;
+          selectionDirty = true;
+        }
+        context.onClearSearchMark?.();
+        break;
+      }
+      case 'Copy': {
+        if (context.selection) {
+          clipboard = buffer.getTextInRange(context.selection);
+        } else {
+          clipboard = buffer.getLine(context.cursor.line) + eol;
+        }
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'CopyCRLF': {
+        const raw = context.selection
+          ? buffer.getTextInRange(context.selection)
+          : buffer.getLine(context.cursor.line) + '\r\n';
+        clipboard = raw.replace(/\r\n|\r|\n/g, '\r\n');
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'CopyLine': {
+        clipboard = buffer.getLine(context.cursor.line) + eol;
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'Cut': {
+        if (context.selection) {
+          clipboard = buffer.getTextInRange(context.selection);
+          context.setClipboardText?.(clipboard);
+          deleteCurrentSelection();
+        } else {
+          const l = context.cursor.line;
+          const lineText = buffer.getLine(l);
+          clipboard = lineText + eol;
+          context.setClipboardText?.(clipboard);
+          if (l < buffer.getLineCount() - 1) {
+            buffer.deleteRange({ start: { line: l, column: 0 }, end: { line: l + 1, column: 0 }, isBoxSelect: false });
+          } else {
+            buffer.deleteRange({ start: { line: l, column: 0 }, end: { line: l, column: lineText.length }, isBoxSelect: false });
+          }
+          context.cursor = { line: Math.min(l, buffer.getLineCount() - 1), column: 0 };
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'Paste': {
+        if (clipboard) {
+          let pos = context.cursor;
+          if (context.selection) pos = deleteCurrentSelection();
+          const newPos = buffer.insert(pos, clipboard);
+          context.cursor = newPos;
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'SetClipboard': {
+        clipboard = op.text;
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'SearchNext':
+      case 'SearchPrev': {
+        const found = findMatch(op.pattern, op.opt, op.type === 'SearchPrev');
+        context.onSearchMark?.(op.pattern, (op.opt & 0x04) !== 0, (op.opt & 0x02) !== 0);
+        if (found) {
+          context.selection = { start: found.start, end: found.end, isBoxSelect: false };
+          context.cursor = found.end;
+          selectionDirty = true;
+          cursorDirty = true;
+        }
+        break;
+      }
+      case 'Replace': {
+        const isRegex = (op.opt & 0x04) !== 0;
+        const useClipboard = (op.opt & 0x40) !== 0;
+        const repText = useClipboard ? clipboard : unescapeReplacementText(op.to, isRegex);
+        const regex = buildSearchRegex(op.from, op.opt, false);
+        if (regex) {
+          // 既に選択中のテキストが一致すれば置換、そうでなければ次を検索して置換
+          let target = context.selection ? normalizeSel(context.selection) : null;
+          if (target) {
+            const curSelText = buffer.getTextInRange(context.selection!);
+            if (!regex.test(curSelText)) {
+              target = findMatch(op.from, op.opt, false);
+            }
+          } else {
+            target = findMatch(op.from, op.opt, false);
+          }
+          if (target) {
+            const matchedText = buffer.getTextInRange({ start: target.start, end: target.end, isBoxSelect: false });
+            const replaced = useClipboard ? repText : matchedText.replace(regex, repText);
+            buffer.deleteRange({ start: target.start, end: target.end, isBoxSelect: false });
+            const endPos = buffer.insert(target.start, replaced);
+            context.selection = null;
+            context.cursor = endPos;
+            selectionDirty = true;
+            cursorDirty = true;
+            contentDirty = true;
+          }
+        }
+        break;
+      }
+      case 'ReplaceAll': {
+        const isRegex = (op.opt & 0x04) !== 0;
+        const useClipboard = (op.opt & 0x40) !== 0;
+        const inSelection = (op.opt & 0x80) !== 0 && !!context.selection;
+        const regex = buildSearchRegex(op.from, op.opt, true);
+        if (regex) {
+          const repText = useClipboard ? clipboard : unescapeReplacementText(op.to, isRegex);
+          const doReplace = (src: string) => (useClipboard ? src.replace(regex, () => repText) : src.replace(regex, repText));
+          if (inSelection && context.selection) {
+            const norm = normalizeSel(context.selection);
+            const selText = buffer.getTextInRange(context.selection);
+            const replaced = doReplace(selText);
+            if (replaced !== selText) {
+              const delPos = deleteCurrentSelection();
+              const endPos = buffer.insert(delPos, replaced);
+              context.selection = { start: norm.start, end: endPos, isBoxSelect: false };
+              context.cursor = endPos;
+              selectionDirty = true;
+              cursorDirty = true;
+              contentDirty = true;
+            }
+          } else {
+            const full = buffer.getText('LF');
+            const replaced = doReplace(full);
+            if (replaced !== full) {
+              buffer.setText(replaced.replace(/\n/g, eol));
+              context.selection = null;
+              context.cursor = { line: Math.min(context.cursor.line, buffer.getLineCount() - 1), column: 0 };
+              selectionDirty = true;
+              cursorDirty = true;
+              contentDirty = true;
+            }
+          }
+        }
+        break;
+      }
+      case 'SearchClearMark': {
+        context.onClearSearchMark?.();
+        break;
+      }
+      case 'ToLower': applySelectionOrAllTransform(TextTransform.toLowerCase); break;
+      case 'ToUpper': applySelectionOrAllTransform(TextTransform.toUpperCase); break;
+      case 'ToHankaku': applySelectionOrAllTransform(TextTransform.toHalfWidth); break;
+      case 'ToZenkaku': applySelectionOrAllTransform(TextTransform.toFullWidth); break;
+      case 'ToZenKata': applySelectionOrAllTransform(TextTransform.hanPlusZenHiraToZenKata); break;
+      case 'ToZenHira': applySelectionOrAllTransform(TextTransform.hanPlusZenKataToZenHira); break;
+      case 'ToHanKata': applySelectionOrAllTransform(TextTransform.zenKataToHan); break;
+      case 'ToHanEi': applySelectionOrAllTransform(TextTransform.zenAlnumToHan); break;
+      case 'ToZenEi': applySelectionOrAllTransform(TextTransform.hanAlnumToZen); break;
+      case 'TABToSPACE': applySelectionOrAllTransform((t) => TextTransform.tabToSpaces(t, tabSize)); break;
+      case 'SPACEToTAB': applySelectionOrAllTransform((t) => TextTransform.spacesToTab(t, tabSize)); break;
+      case 'LTrim': applyLineTransform(TextTransform.trimLineStart); break;
+      case 'RTrim': applyLineTransform(TextTransform.trimLineEnd); break;
+      case 'SortAsc': applyLineTransform(TextTransform.sortLinesAsc); break;
+      case 'SortDesc': applyLineTransform(TextTransform.sortLinesDesc); break;
+      case 'Merge': applyLineTransform(TextTransform.removeDuplicateLines); break;
       case 'Jump': {
         const targetLine = Math.max(0, Math.min(buffer.getLineCount() - 1, op.line - 1));
         const lineLen = buffer.getLine(targetLine).length;
         const targetCol = Math.max(0, Math.min(lineLen, op.col - 1));
-        context.cursor = { line: targetLine, column: targetCol };
-        cursorDirty = true;
+        updateCursorAndSel({ line: targetLine, column: targetCol }, false);
+        break;
+      }
+      case 'MoveCursor': {
+        const targetLine = Math.max(0, Math.min(buffer.getLineCount() - 1, op.row - 1));
+        const lineLen = buffer.getLine(targetLine).length;
+        const targetCol = Math.max(0, Math.min(lineLen, op.col - 1));
+        updateCursorAndSel({ line: targetLine, column: targetCol }, op.sel === 1);
         break;
       }
       case 'Undo': {
@@ -414,6 +1363,16 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'Redo': {
         flushUiState();
         context.redo?.();
+        break;
+      }
+      case 'ReDraw': {
+        break;
+      }
+      case 'MessageBox': {
+        if (messageCount < MAX_MACRO_MESSAGES_PER_RUN) {
+          messageCount++;
+          context.onMessage?.(op.text);
+        }
         break;
       }
     }
@@ -469,6 +1428,12 @@ export function buildMacroWorkerSource(): string {
       isBoxSelect: Boolean(snapshot.selection.isBoxSelect)
     } : null;
     var bookmarks = new Set(Array.isArray(snapshot.bookmarks) ? snapshot.bookmarks : []);
+    var fileName = typeof snapshot.fileName === 'string' ? snapshot.fileName : '';
+    var lineEnding = snapshot.lineEnding || 'CRLF';
+    var encoding = snapshot.encoding || 'Shift_JIS';
+    var tabSize = Number(snapshot.tabSize) > 0 ? Math.floor(Number(snapshot.tabSize)) : 4;
+    var eol = lineEnding === 'LF' ? '\\n' : lineEnding === 'CR' ? '\\r' : '\\r\\n';
+    var clipboard = typeof snapshot.clipboardText === 'string' ? snapshot.clipboardText : '';
     var ops = [];
     var totalInsertedChars = 0;
 
@@ -488,13 +1453,190 @@ export function buildMacroWorkerSource(): string {
       return { start: s, end: e };
     }
 
+    function getSelectedTextLocal(sep) {
+      if (!selection) return '';
+      var r = normalizeRange(selection);
+      var sLine = Math.max(0, Math.min(lines.length - 1, r.start.line));
+      var eLine = Math.max(0, Math.min(lines.length - 1, r.end.line));
+      if (sLine === eLine) {
+        return (lines[sLine] || '').slice(r.start.column, r.end.column);
+      }
+      var res = [(lines[sLine] || '').slice(r.start.column)];
+      for (var l = sLine + 1; l < eLine; l++) {
+        res.push(lines[l] || '');
+      }
+      res.push((lines[eLine] || '').slice(0, r.end.column));
+      return res.join(sep !== undefined ? sep : eol);
+    }
+
+    function escapeReLocal(s) {
+      return String(s).replace(/[.*+?^$()|[\\]\\\\{}]/g, '\\\\$&');
+    }
+
+    function unescapeRepLocal(to, isRegex) {
+      if (!isRegex) return to;
+      return String(to)
+        .replace(/\\\\r\\\\n/g, '\\n')
+        .replace(/\\\\n/g, '\\n')
+        .replace(/\\\\t/g, '\\t')
+        .replace(/\\\\\\\\/g, '\\\\');
+    }
+
+    function buildRegexLocal(pattern, opt, globalFlag) {
+      if (!pattern) return null;
+      var wholeWord = (opt & 0x01) !== 0;
+      var matchCase = (opt & 0x02) !== 0;
+      var isRegex = (opt & 0x04) !== 0;
+      var src = isRegex ? pattern : escapeReLocal(pattern);
+      if (wholeWord) src = '\\\\b' + src + '\\\\b';
+      var flags = (globalFlag ? 'g' : '') + (matchCase ? '' : 'i') + 'm';
+      try {
+        return new RegExp(src, flags);
+      } catch (_e) {
+        return null;
+      }
+    }
+
+    function offsetFromPosLocal(pos) {
+      var off = 0;
+      for (var i = 0; i < pos.line && i < lines.length; i++) {
+        off += (lines[i] || '').length + 1;
+      }
+      return off + Math.min(pos.column, (lines[pos.line] || '').length);
+    }
+
+    function posFromOffsetLocal(offset) {
+      var rem = Math.max(0, offset);
+      for (var i = 0; i < lines.length; i++) {
+        var len = (lines[i] || '').length;
+        if (rem <= len) return { line: i, column: rem };
+        rem -= len + 1;
+      }
+      var last = Math.max(0, lines.length - 1);
+      return { line: last, column: (lines[last] || '').length };
+    }
+
+    function findMatchLocal(pattern, opt, backward) {
+      var re = buildRegexLocal(pattern, opt, true);
+      if (!re) return null;
+      var full = lines.join('\\n');
+      var wrap = (opt & 0x20) !== 0;
+      var matches = [];
+      var m;
+      while ((m = re.exec(full)) !== null) {
+        if (m[0].length === 0) {
+          re.lastIndex++;
+          continue;
+        }
+        matches.push({ start: m.index, end: m.index + m[0].length });
+      }
+      if (matches.length === 0) return null;
+      var startOff = selection
+        ? offsetFromPosLocal(backward ? normalizeRange(selection).start : normalizeRange(selection).end)
+        : offsetFromPosLocal(cursor);
+      var chosen = null;
+      if (!backward) {
+        for (var i = 0; i < matches.length; i++) {
+          if (matches[i].start >= startOff) { chosen = matches[i]; break; }
+        }
+        if (!chosen && wrap) chosen = matches[0];
+      } else {
+        for (var j = matches.length - 1; j >= 0; j--) {
+          if (matches[j].end <= startOff) { chosen = matches[j]; break; }
+        }
+        if (!chosen && wrap) chosen = matches[matches.length - 1];
+      }
+      if (!chosen) return null;
+      return { start: posFromOffsetLocal(chosen.start), end: posFromOffsetLocal(chosen.end) };
+    }
+
+    function applySelOrAllLocal(fn) {
+      if (selection) {
+        var norm = normalizeRange(selection);
+        var selTxt = getSelectedTextLocal('\\n');
+        var tr = fn(selTxt);
+        deleteSelectionLocal();
+        insertTextLocal(tr);
+        selection = { start: norm.start, end: { line: cursor.line, column: cursor.column }, isBoxSelect: false };
+      } else {
+        var full = lines.join('\\n');
+        lines = fn(full).split(/\\r\\n|\\r|\\n/);
+        if (lines.length === 0) lines = [''];
+      }
+    }
+
+    function applyLinesLocal(fn) {
+      if (selection) {
+        var norm = normalizeRange(selection);
+        var sL = Math.max(0, Math.min(lines.length - 1, norm.start.line));
+        var eL = Math.max(0, Math.min(lines.length - 1, norm.end.line));
+        var slice = lines.slice(sL, eL + 1);
+        var tr = fn(slice);
+        lines.splice(sL, eL - sL + 1, ...tr);
+        if (lines.length === 0) lines = [''];
+        selection = null;
+        cursor = { line: Math.min(sL, lines.length - 1), column: 0 };
+      } else {
+        lines = fn(lines.slice());
+        if (lines.length === 0) lines = [''];
+        cursor = { line: Math.min(cursor.line, lines.length - 1), column: 0 };
+      }
+    }
+
+    function toHalfLocal(t) {
+      return t
+        .replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
+        .replace(/　/g, ' ');
+    }
+    function toFullLocal(t) {
+      return t
+        .replace(/[!-~]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0xfee0); })
+        .replace(/ /g, '　');
+    }
+    function toKataLocal(t) {
+      return t.replace(/[\\u3041-\\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); });
+    }
+    function toHiraLocal(t) {
+      return t.replace(/[\\u30a1-\\u30f6]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); });
+    }
+    function toHanKataLocal(t) {
+      var m = { 'ア':'ｱ','イ':'ｲ','ウ':'ｳ','エ':'ｴ','オ':'ｵ','カ':'ｶ','キ':'ｷ','ク':'ｸ','ケ':'ｹ','コ':'ｺ','サ':'ｻ','シ':'ｼ','ス':'ｽ','セ':'ｾ','ソ':'ｿ','タ':'ﾀ','チ':'ﾁ','ツ':'ﾂ','テ':'ﾃ','ト':'ﾄ','ナ':'ﾅ','ニ':'ﾆ','ヌ':'ﾇ','ネ':'ﾈ','ノ':'ﾉ','ハ':'ﾊ','ヒ':'ﾋ','フ':'ﾌ','ヘ':'ﾍ','ホ':'ﾎ','マ':'ﾏ','ミ':'ﾐ','ム':'ﾑ','メ':'ﾒ','モ':'ﾓ','ヤ':'ﾔ','ユ':'ﾕ','ヨ':'ﾖ','ラ':'ﾗ','リ':'ﾘ','ル':'ﾙ','レ':'ﾚ','ロ':'ﾛ','ワ':'ﾜ','ヲ':'ｦ','ン':'ﾝ','ァ':'ｧ','ィ':'ｨ','ゥ':'ｩ','ェ':'ｪ','ォ':'ｫ','ッ':'ｯ','ャ':'ｬ','ュ':'ｭ','ョ':'ｮ','ガ':'ｶﾞ','ギ':'ｷﾞ','グ':'ｸﾞ','ゲ':'ｹﾞ','ゴ':'ｺﾞ','ザ':'ｻﾞ','ジ':'ｼﾞ','ズ':'ｽﾞ','ゼ':'ｾﾞ','ゾ':'ｿﾞ','ダ':'ﾀﾞ','ヂ':'ﾁﾞ','ヅ':'ﾂﾞ','デ':'ﾃﾞ','ド':'ﾄﾞ','バ':'ﾊﾞ','ビ':'ﾋﾞ','ブ':'ﾌﾞ','ベ':'ﾍﾞ','ボ':'ﾎﾞ','パ':'ﾊﾟ','ピ':'ﾋﾟ','プ':'ﾌﾟ','ペ':'ﾍﾟ','ポ':'ﾎﾟ','ヴ':'ｳﾞ','ー':'ｰ','・':'･','「':'｢','」':'｣' };
+      return t.replace(/[\\u30a1-\\u30f6ー・「」]/g, function (c) { return m[c] || c; });
+    }
+    function findBracketLocal() {
+      var pairs = { '(':')', ')':'(', '[':']', ']':'[', '{':'}', '}':'{', '「':'」', '」':'「', '『':'』', '』':'『', '【':'】', '】':'【', '<':'>', '>':'<', '（':'）', '）':'（' };
+      var opens = { '(':1, '[':1, '{':1, '「':1, '『':1, '【':1, '<':1, '（':1 };
+      var ch = (lines[cursor.line] || '')[cursor.column];
+      if (!ch || !pairs[ch]) return null;
+      var target = pairs[ch];
+      var depth = 0;
+      if (opens[ch]) {
+        for (var l = cursor.line; l < lines.length; l++) {
+          var s = lines[l] || '';
+          for (var c = (l === cursor.line ? cursor.column : 0); c < s.length; c++) {
+            if (s[c] === ch) depth++;
+            else if (s[c] === target && --depth === 0) return { line: l, column: c };
+          }
+        }
+      } else {
+        for (var l2 = cursor.line; l2 >= 0; l2--) {
+          var s2 = lines[l2] || '';
+          for (var c2 = (l2 === cursor.line ? cursor.column : s2.length - 1); c2 >= 0; c2--) {
+            if (s2[c2] === ch) depth++;
+            else if (s2[c2] === target && --depth === 0) return { line: l2, column: c2 };
+          }
+        }
+      }
+      return null;
+    }
+
     function deleteSelectionLocal() {
       if (!selection) return;
       var r = normalizeRange(selection);
       var sLine = Math.max(0, Math.min(lines.length - 1, r.start.line));
       var eLine = Math.max(0, Math.min(lines.length - 1, r.end.line));
-      var prefix = lines[sLine].slice(0, r.start.column);
-      var suffix = lines[eLine].slice(r.end.column);
+      var prefix = (lines[sLine] || '').slice(0, r.start.column);
+      var suffix = (lines[eLine] || '').slice(r.end.column);
       lines.splice(sLine, eLine - sLine + 1, prefix + suffix);
       cursor = { line: sLine, column: prefix.length };
       selection = null;
@@ -521,69 +1663,351 @@ export function buildMacroWorkerSource(): string {
       }
     }
 
+    function moveLocal(newPos, extendSel) {
+      if (extendSel) {
+        selection = {
+          start: selection ? selection.start : { line: cursor.line, column: cursor.column },
+          end: newPos,
+          isBoxSelect: false
+        };
+      } else {
+        selection = null;
+      }
+      cursor = newPos;
+    }
+
+    function isWordCh(ch) {
+      return /[a-zA-Z0-9_\\u3040-\\u309F\\u30A0-\\u30FF\\u4E00-\\u9FAF]/.test(ch);
+    }
+
+    function checkInsertBudget(str) {
+      if (str.length > maxTextPerOp) {
+        throw new Error('InsText の1回あたり挿入文字数が上限（' + maxTextPerOp + '文字）を超えました。');
+      }
+      totalInsertedChars += str.length;
+      if (totalInsertedChars > maxTotalInsertedChars) {
+        throw new Error('マクロの総挿入文字数が上限（' + maxTotalInsertedChars + '文字）を超えました。');
+      }
+    }
+
     var Editor = Object.freeze({
       InsText: function (text) {
         var str = String(text === undefined || text === null ? '' : text);
-        if (str.length > maxTextPerOp) {
-          throw new Error('InsText の1回あたり挿入文字数が上限（' + maxTextPerOp + '文字）を超えました。');
-        }
-        totalInsertedChars += str.length;
-        if (totalInsertedChars > maxTotalInsertedChars) {
-          throw new Error('マクロの総挿入文字数が上限（' + maxTotalInsertedChars + '文字）を超えました。');
-        }
+        checkInsertBudget(str);
         if (selection) deleteSelectionLocal();
         insertTextLocal(str);
         pushOp({ type: 'InsText', text: str });
       },
+      Char: function (code) {
+        var c = Math.floor(Number(code));
+        if (!Number.isFinite(c) || c < 0 || c > 0x10ffff) return;
+        var str = (c === 13 || c === 10) ? '\\n' : (c === 9 ? '\\t' : (c >= 32 ? String.fromCodePoint(c) : ''));
+        if (str) {
+          checkInsertBudget(str);
+          if (selection) deleteSelectionLocal();
+          insertTextLocal(str);
+        }
+        pushOp({ type: 'Char', code: c });
+      },
+      CharIme: function (code) {
+        Editor.Char(code);
+      },
       Delete: function () {
-        var cur = lines[cursor.line] || '';
-        if (cursor.column < cur.length) {
-          lines[cursor.line] = cur.slice(0, cursor.column) + cur.slice(cursor.column + 1);
+        if (selection) {
+          deleteSelectionLocal();
+        } else {
+          var cur = lines[cursor.line] || '';
+          if (cursor.column < cur.length) {
+            lines[cursor.line] = cur.slice(0, cursor.column) + cur.slice(cursor.column + 1);
+          } else if (cursor.line < lines.length - 1) {
+            lines.splice(cursor.line, 2, cur + (lines[cursor.line + 1] || ''));
+          }
         }
         pushOp({ type: 'Delete' });
       },
       DeleteBack: function () {
-        if (cursor.column > 0) {
+        if (selection) {
+          deleteSelectionLocal();
+        } else if (cursor.column > 0) {
           var cur = lines[cursor.line] || '';
           lines[cursor.line] = cur.slice(0, cursor.column - 1) + cur.slice(cursor.column);
           cursor = { line: cursor.line, column: cursor.column - 1 };
+        } else if (cursor.line > 0) {
+          var prev = lines[cursor.line - 1] || '';
+          var curL = lines[cursor.line] || '';
+          lines.splice(cursor.line - 1, 2, prev + curL);
+          cursor = { line: cursor.line - 1, column: prev.length };
         }
         pushOp({ type: 'DeleteBack' });
       },
+      DeleteLine: function () {
+        if (lines.length > 1) {
+          lines.splice(cursor.line, 1);
+          cursor = { line: Math.min(cursor.line, lines.length - 1), column: 0 };
+        } else {
+          lines[0] = '';
+          cursor = { line: 0, column: 0 };
+        }
+        selection = null;
+        pushOp({ type: 'DeleteLine' });
+      },
+      CutLine: function () {
+        clipboard = (lines[cursor.line] || '') + eol;
+        if (lines.length > 1) {
+          lines.splice(cursor.line, 1);
+          cursor = { line: Math.min(cursor.line, lines.length - 1), column: 0 };
+        } else {
+          lines[0] = '';
+          cursor = { line: 0, column: 0 };
+        }
+        selection = null;
+        pushOp({ type: 'CutLine' });
+      },
+      LineDeleteToEnd: function () {
+        var cur = lines[cursor.line] || '';
+        lines[cursor.line] = cur.slice(0, cursor.column);
+        selection = null;
+        pushOp({ type: 'LineDeleteToEnd' });
+      },
+      LineCutToEnd: function () {
+        var cur = lines[cursor.line] || '';
+        clipboard = cur.slice(cursor.column);
+        lines[cursor.line] = cur.slice(0, cursor.column);
+        selection = null;
+        pushOp({ type: 'LineCutToEnd' });
+      },
+      WordDelete: function () {
+        var lt = lines[cursor.line] || '';
+        var s = cursor.column, e = cursor.column;
+        while (s > 0 && isWordCh(lt[s - 1])) s--;
+        while (e < lt.length && isWordCh(lt[e])) e++;
+        if (s < e) {
+          lines[cursor.line] = lt.slice(0, s) + lt.slice(e);
+          cursor = { line: cursor.line, column: s };
+          selection = null;
+        }
+        pushOp({ type: 'WordDelete' });
+      },
+      WordDeleteToStart: function () {
+        var lt = lines[cursor.line] || '';
+        var s = cursor.column;
+        if (s > 0) {
+          s--;
+          while (s > 0 && !isWordCh(lt[s])) s--;
+          while (s > 0 && isWordCh(lt[s - 1])) s--;
+          lines[cursor.line] = lt.slice(0, s) + lt.slice(cursor.column);
+          cursor = { line: cursor.line, column: s };
+          selection = null;
+        }
+        pushOp({ type: 'WordDeleteToStart' });
+      },
+      WordDeleteToEnd: function () {
+        var lt = lines[cursor.line] || '';
+        var e = cursor.column;
+        if (e < lt.length) {
+          e++;
+          while (e < lt.length && isWordCh(lt[e])) e++;
+          while (e < lt.length && !isWordCh(lt[e])) e++;
+          lines[cursor.line] = lt.slice(0, cursor.column) + lt.slice(e);
+          selection = null;
+        }
+        pushOp({ type: 'WordDeleteToEnd' });
+      },
+      DuplicateLine: function () {
+        var cur = lines[cursor.line] || '';
+        lines.splice(cursor.line + 1, 0, cur);
+        cursor = { line: cursor.line + 1, column: cursor.column };
+        pushOp({ type: 'DuplicateLine' });
+      },
+      IndentTab: function () {
+        var sL = selection ? normalizeRange(selection).start.line : cursor.line;
+        var eL = selection ? normalizeRange(selection).end.line : cursor.line;
+        for (var i = sL; i <= eL; i++) lines[i] = '\\t' + (lines[i] || '');
+        pushOp({ type: 'IndentTab' });
+      },
+      UnindentTab: function () {
+        var sL = selection ? normalizeRange(selection).start.line : cursor.line;
+        var eL = selection ? normalizeRange(selection).end.line : cursor.line;
+        for (var i = sL; i <= eL; i++) {
+          var l = lines[i] || '';
+          if (l.startsWith('\\t')) lines[i] = l.slice(1);
+          else {
+            var m = l.match(/^ +/);
+            if (m) lines[i] = l.slice(Math.min(tabSize, m[0].length));
+          }
+        }
+        pushOp({ type: 'UnindentTab' });
+      },
+      PageUp: function () {
+        var tl = Math.max(0, cursor.line - 25);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, false);
+        pushOp({ type: 'PageUp' });
+      },
+      PageUp_Sel: function () {
+        var tl = Math.max(0, cursor.line - 25);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, true);
+        pushOp({ type: 'PageUp_Sel' });
+      },
+      PageDown: function () {
+        var tl = Math.min(lines.length - 1, cursor.line + 25);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, false);
+        pushOp({ type: 'PageDown' });
+      },
+      PageDown_Sel: function () {
+        var tl = Math.min(lines.length - 1, cursor.line + 25);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, true);
+        pushOp({ type: 'PageDown_Sel' });
+      },
+      HalfPageUp: function () {
+        var tl = Math.max(0, cursor.line - 12);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, false);
+        pushOp({ type: 'HalfPageUp' });
+      },
+      HalfPageUp_Sel: function () {
+        var tl = Math.max(0, cursor.line - 12);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, true);
+        pushOp({ type: 'HalfPageUp_Sel' });
+      },
+      HalfPageDown: function () {
+        var tl = Math.min(lines.length - 1, cursor.line + 12);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, false);
+        pushOp({ type: 'HalfPageDown' });
+      },
+      HalfPageDown_Sel: function () {
+        var tl = Math.min(lines.length - 1, cursor.line + 12);
+        moveLocal({ line: tl, column: Math.min(cursor.column, (lines[tl] || '').length) }, true);
+        pushOp({ type: 'HalfPageDown_Sel' });
+      },
+      BracketPair: function () {
+        var bm = findBracketLocal();
+        if (bm) moveLocal(bm, false);
+        pushOp({ type: 'BracketPair' });
+      },
       Down: function () {
-        cursor = { line: Math.min(lines.length - 1, cursor.line + 1), column: cursor.column };
+        var nl = Math.min(lines.length - 1, cursor.line + 1);
+        moveLocal({ line: nl, column: Math.min(cursor.column, (lines[nl] || '').length) }, false);
         pushOp({ type: 'Down' });
       },
+      Down_Sel: function () {
+        var nl = Math.min(lines.length - 1, cursor.line + 1);
+        moveLocal({ line: nl, column: Math.min(cursor.column, (lines[nl] || '').length) }, true);
+        pushOp({ type: 'Down_Sel' });
+      },
       Up: function () {
-        cursor = { line: Math.max(0, cursor.line - 1), column: cursor.column };
+        var pl = Math.max(0, cursor.line - 1);
+        moveLocal({ line: pl, column: Math.min(cursor.column, (lines[pl] || '').length) }, false);
         pushOp({ type: 'Up' });
       },
+      Up_Sel: function () {
+        var pl = Math.max(0, cursor.line - 1);
+        moveLocal({ line: pl, column: Math.min(cursor.column, (lines[pl] || '').length) }, true);
+        pushOp({ type: 'Up_Sel' });
+      },
       Left: function () {
-        cursor = { line: cursor.line, column: Math.max(0, cursor.column - 1) };
+        var np = cursor.column > 0
+          ? { line: cursor.line, column: cursor.column - 1 }
+          : (cursor.line > 0 ? { line: cursor.line - 1, column: (lines[cursor.line - 1] || '').length } : { line: cursor.line, column: cursor.column });
+        moveLocal(np, false);
         pushOp({ type: 'Left' });
+      },
+      Left_Sel: function () {
+        var np = cursor.column > 0
+          ? { line: cursor.line, column: cursor.column - 1 }
+          : (cursor.line > 0 ? { line: cursor.line - 1, column: (lines[cursor.line - 1] || '').length } : { line: cursor.line, column: cursor.column });
+        moveLocal(np, true);
+        pushOp({ type: 'Left_Sel' });
       },
       Right: function () {
         var len = (lines[cursor.line] || '').length;
-        cursor = { line: cursor.line, column: Math.min(len, cursor.column + 1) };
+        var np = cursor.column < len
+          ? { line: cursor.line, column: cursor.column + 1 }
+          : (cursor.line < lines.length - 1 ? { line: cursor.line + 1, column: 0 } : { line: cursor.line, column: cursor.column });
+        moveLocal(np, false);
         pushOp({ type: 'Right' });
       },
-      GoLineTop: function () {
-        cursor = { line: cursor.line, column: 0 };
-        pushOp({ type: 'GoLineTop' });
+      Right_Sel: function () {
+        var len = (lines[cursor.line] || '').length;
+        var np = cursor.column < len
+          ? { line: cursor.line, column: cursor.column + 1 }
+          : (cursor.line < lines.length - 1 ? { line: cursor.line + 1, column: 0 } : { line: cursor.line, column: cursor.column });
+        moveLocal(np, true);
+        pushOp({ type: 'Right_Sel' });
+      },
+      WordLeft: function () {
+        var lt = lines[cursor.line] || '';
+        var col = cursor.column;
+        if (col > 0) { col--; while (col > 0 && !isWordCh(lt[col])) col--; while (col > 0 && isWordCh(lt[col - 1])) col--; }
+        moveLocal({ line: cursor.line, column: col }, false);
+        pushOp({ type: 'WordLeft' });
+      },
+      WordLeft_Sel: function () {
+        var lt = lines[cursor.line] || '';
+        var col = cursor.column;
+        if (col > 0) { col--; while (col > 0 && !isWordCh(lt[col])) col--; while (col > 0 && isWordCh(lt[col - 1])) col--; }
+        moveLocal({ line: cursor.line, column: col }, true);
+        pushOp({ type: 'WordLeft_Sel' });
+      },
+      WordRight: function () {
+        var lt = lines[cursor.line] || '';
+        var col = cursor.column;
+        if (col < lt.length) { col++; while (col < lt.length && isWordCh(lt[col])) col++; while (col < lt.length && !isWordCh(lt[col])) col++; }
+        moveLocal({ line: cursor.line, column: col }, false);
+        pushOp({ type: 'WordRight' });
+      },
+      WordRight_Sel: function () {
+        var lt = lines[cursor.line] || '';
+        var col = cursor.column;
+        if (col < lt.length) { col++; while (col < lt.length && isWordCh(lt[col])) col++; while (col < lt.length && !isWordCh(lt[col])) col++; }
+        moveLocal({ line: cursor.line, column: col }, true);
+        pushOp({ type: 'WordRight_Sel' });
+      },
+      GoLineTop: function (opt) {
+        var o = typeof opt === 'number' && Number.isFinite(opt) ? Math.floor(opt) : undefined;
+        var col = 0;
+        if (o !== undefined && (o & 1) !== 0) {
+          var lt = lines[cursor.line] || '';
+          var fnw = lt.search(/\\S/);
+          col = cursor.column === fnw ? 0 : (fnw !== -1 ? fnw : 0);
+        }
+        moveLocal({ line: cursor.line, column: col }, false);
+        pushOp({ type: 'GoLineTop', opt: o });
+      },
+      GoLineTop_Sel: function (opt) {
+        var o = typeof opt === 'number' && Number.isFinite(opt) ? Math.floor(opt) : undefined;
+        var col = 0;
+        if (o !== undefined && (o & 1) !== 0) {
+          var lt = lines[cursor.line] || '';
+          var fnw = lt.search(/\\S/);
+          col = cursor.column === fnw ? 0 : (fnw !== -1 ? fnw : 0);
+        }
+        moveLocal({ line: cursor.line, column: col }, true);
+        pushOp({ type: 'GoLineTop_Sel', opt: o });
       },
       GoLineEnd: function () {
-        var len = (lines[cursor.line] || '').length;
-        cursor = { line: cursor.line, column: len };
+        moveLocal({ line: cursor.line, column: (lines[cursor.line] || '').length }, false);
         pushOp({ type: 'GoLineEnd' });
       },
+      GoLineEnd_Sel: function () {
+        moveLocal({ line: cursor.line, column: (lines[cursor.line] || '').length }, true);
+        pushOp({ type: 'GoLineEnd_Sel' });
+      },
       GoFileTop: function () {
-        cursor = { line: 0, column: 0 };
+        moveLocal({ line: 0, column: 0 }, false);
         pushOp({ type: 'GoFileTop' });
+      },
+      GoFileTop_Sel: function () {
+        moveLocal({ line: 0, column: 0 }, true);
+        pushOp({ type: 'GoFileTop_Sel' });
       },
       GoFileEnd: function () {
         var lastIdx = lines.length - 1;
-        cursor = { line: lastIdx, column: (lines[lastIdx] || '').length };
+        moveLocal({ line: lastIdx, column: (lines[lastIdx] || '').length }, false);
         pushOp({ type: 'GoFileEnd' });
+      },
+      GoFileEnd_Sel: function () {
+        var lastIdx = lines.length - 1;
+        moveLocal({ line: lastIdx, column: (lines[lastIdx] || '').length }, true);
+        pushOp({ type: 'GoFileEnd_Sel' });
       },
       BookmarkSet: function () {
         if (bookmarks.has(cursor.line)) bookmarks.delete(cursor.line);
@@ -604,6 +2028,10 @@ export function buildMacroWorkerSource(): string {
         if (prev !== undefined) cursor = { line: prev, column: 0 };
         pushOp({ type: 'BookmarkPrev' });
       },
+      BookmarkReset: function () {
+        bookmarks.clear();
+        pushOp({ type: 'BookmarkReset' });
+      },
       SelectAll: function () {
         var lastIdx = lines.length - 1;
         selection = {
@@ -611,8 +2039,166 @@ export function buildMacroWorkerSource(): string {
           end: { line: lastIdx, column: (lines[lastIdx] || '').length },
           isBoxSelect: false
         };
+        cursor = { line: lastIdx, column: (lines[lastIdx] || '').length };
         pushOp({ type: 'SelectAll' });
       },
+      SelectLine: function () {
+        var l = cursor.line;
+        var nl = l < lines.length - 1 ? l + 1 : l;
+        var ec = l < lines.length - 1 ? 0 : (lines[l] || '').length;
+        selection = { start: { line: l, column: 0 }, end: { line: nl, column: ec }, isBoxSelect: false };
+        cursor = { line: nl, column: ec };
+        pushOp({ type: 'SelectLine' });
+      },
+      SelectWord: function () {
+        var lt = lines[cursor.line] || '';
+        var s = cursor.column, e = cursor.column;
+        while (s > 0 && isWordCh(lt[s - 1])) s--;
+        while (e < lt.length && isWordCh(lt[e])) e++;
+        if (s < e) {
+          selection = { start: { line: cursor.line, column: s }, end: { line: cursor.line, column: e }, isBoxSelect: false };
+          cursor = { line: cursor.line, column: e };
+        }
+        pushOp({ type: 'SelectWord' });
+      },
+      CancelMode: function () {
+        selection = null;
+        pushOp({ type: 'CancelMode' });
+      },
+      Copy: function () {
+        clipboard = selection ? getSelectedTextLocal() : ((lines[cursor.line] || '') + eol);
+        pushOp({ type: 'Copy' });
+      },
+      CopyCRLF: function () {
+        var raw = selection ? getSelectedTextLocal('\\r\\n') : ((lines[cursor.line] || '') + '\\r\\n');
+        clipboard = raw.replace(/\\r\\n|\\r|\\n/g, '\\r\\n');
+        pushOp({ type: 'CopyCRLF' });
+      },
+      CopyLine: function () {
+        clipboard = (lines[cursor.line] || '') + eol;
+        pushOp({ type: 'CopyLine' });
+      },
+      Cut: function () {
+        if (selection) {
+          clipboard = getSelectedTextLocal();
+          deleteSelectionLocal();
+        } else {
+          clipboard = (lines[cursor.line] || '') + eol;
+          if (lines.length > 1) {
+            lines.splice(cursor.line, 1);
+            cursor = { line: Math.min(cursor.line, lines.length - 1), column: 0 };
+          } else {
+            lines[0] = '';
+            cursor = { line: 0, column: 0 };
+          }
+        }
+        pushOp({ type: 'Cut' });
+      },
+      Paste: function () {
+        if (clipboard) {
+          checkInsertBudget(clipboard);
+          if (selection) deleteSelectionLocal();
+          insertTextLocal(clipboard);
+        }
+        pushOp({ type: 'Paste' });
+      },
+      GetClipboard: function () {
+        return clipboard;
+      },
+      SetClipboard: function (a, b) {
+        var txt = b !== undefined ? String(b) : String(a === undefined ? '' : a);
+        clipboard = txt;
+        pushOp({ type: 'SetClipboard', text: txt });
+      },
+      SearchNext: function (pattern, opt) {
+        var p = String(pattern || ''), o = Number(opt) || 0;
+        var found = findMatchLocal(p, o, false);
+        if (found) {
+          selection = { start: found.start, end: found.end, isBoxSelect: false };
+          cursor = { line: found.end.line, column: found.end.column };
+        }
+        pushOp({ type: 'SearchNext', pattern: p, opt: o });
+      },
+      SearchPrev: function (pattern, opt) {
+        var p = String(pattern || ''), o = Number(opt) || 0;
+        var found = findMatchLocal(p, o, true);
+        if (found) {
+          selection = { start: found.start, end: found.end, isBoxSelect: false };
+          cursor = { line: found.end.line, column: found.end.column };
+        }
+        pushOp({ type: 'SearchPrev', pattern: p, opt: o });
+      },
+      Replace: function (from, to, opt) {
+        var f = String(from || ''), t = String(to || ''), o = Number(opt) || 0;
+        var isRe = (o & 0x04) !== 0;
+        var useClip = (o & 0x40) !== 0;
+        var re = buildRegexLocal(f, o, false);
+        if (re) {
+          var target = selection ? normalizeRange(selection) : null;
+          if (target) {
+            if (!re.test(getSelectedTextLocal('\\n'))) target = findMatchLocal(f, o, false);
+          } else {
+            target = findMatchLocal(f, o, false);
+          }
+          if (target) {
+            selection = { start: target.start, end: target.end, isBoxSelect: false };
+            var matched = getSelectedTextLocal('\\n');
+            var repTxt = useClip ? clipboard : unescapeRepLocal(t, isRe);
+            var replaced = useClip ? repTxt : matched.replace(re, repTxt);
+            deleteSelectionLocal();
+            insertTextLocal(replaced);
+          }
+        }
+        pushOp({ type: 'Replace', from: f, to: t, opt: o });
+      },
+      ReplaceAll: function (from, to, opt) {
+        var f = String(from || ''), t = String(to || ''), o = Number(opt) || 0;
+        var isRe = (o & 0x04) !== 0;
+        var useClip = (o & 0x40) !== 0;
+        var inSel = (o & 0x80) !== 0 && !!selection;
+        var re = buildRegexLocal(f, o, true);
+        if (re) {
+          var repTxt = useClip ? clipboard : unescapeRepLocal(t, isRe);
+          var doRep = function (src) { return useClip ? src.replace(re, function () { return repTxt; }) : src.replace(re, repTxt); };
+          if (inSel && selection) {
+            var norm = normalizeRange(selection);
+            var selTxt = getSelectedTextLocal('\\n');
+            var rSel = doRep(selTxt);
+            if (rSel !== selTxt) {
+              deleteSelectionLocal();
+              insertTextLocal(rSel);
+              selection = { start: norm.start, end: { line: cursor.line, column: cursor.column }, isBoxSelect: false };
+            }
+          } else {
+            var full = lines.join('\\n');
+            var rAll = doRep(full);
+            if (rAll !== full) {
+              lines = rAll.split(/\\r\\n|\\r|\\n/);
+              if (lines.length === 0) lines = [''];
+              selection = null;
+              cursor = { line: Math.min(cursor.line, lines.length - 1), column: 0 };
+            }
+          }
+        }
+        pushOp({ type: 'ReplaceAll', from: f, to: t, opt: o });
+      },
+      SearchClearMark: function () { pushOp({ type: 'SearchClearMark' }); },
+      ToLower: function () { applySelOrAllLocal(function (s) { return s.toLowerCase(); }); pushOp({ type: 'ToLower' }); },
+      ToUpper: function () { applySelOrAllLocal(function (s) { return s.toUpperCase(); }); pushOp({ type: 'ToUpper' }); },
+      ToHankaku: function () { applySelOrAllLocal(toHalfLocal); pushOp({ type: 'ToHankaku' }); },
+      ToZenkaku: function () { applySelOrAllLocal(toFullLocal); pushOp({ type: 'ToZenkaku' }); },
+      ToZenKata: function () { applySelOrAllLocal(toKataLocal); pushOp({ type: 'ToZenKata' }); },
+      ToZenHira: function () { applySelOrAllLocal(toHiraLocal); pushOp({ type: 'ToZenHira' }); },
+      ToHanKata: function () { applySelOrAllLocal(toHanKataLocal); pushOp({ type: 'ToHanKata' }); },
+      ToHanEi: function () { applySelOrAllLocal(function (s) { return s.replace(/[０-９Ａ-Ｚａ-ｚ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); }); }); pushOp({ type: 'ToHanEi' }); },
+      ToZenEi: function () { applySelOrAllLocal(function (s) { return s.replace(/[0-9A-Za-z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0xfee0); }); }); pushOp({ type: 'ToZenEi' }); },
+      TABToSPACE: function () { var sp = ' '.repeat(tabSize); applySelOrAllLocal(function (s) { return s.replace(/\\t/g, sp); }); pushOp({ type: 'TABToSPACE' }); },
+      SPACEToTAB: function () { var reSp = new RegExp(' {' + tabSize + '}', 'g'); applySelOrAllLocal(function (s) { return s.replace(reSp, '\\t'); }); pushOp({ type: 'SPACEToTAB' }); },
+      LTrim: function () { applyLinesLocal(function (ls) { return ls.map(function (l) { return l.replace(/^[ \\t　]+/, ''); }); }); pushOp({ type: 'LTrim' }); },
+      RTrim: function () { applyLinesLocal(function (ls) { return ls.map(function (l) { return l.replace(/[ \\t　]+$/, ''); }); }); pushOp({ type: 'RTrim' }); },
+      SortAsc: function () { applyLinesLocal(function (ls) { return ls.slice().sort(function (a, b) { return a.localeCompare(b); }); }); pushOp({ type: 'SortAsc' }); },
+      SortDesc: function () { applyLinesLocal(function (ls) { return ls.slice().sort(function (a, b) { return b.localeCompare(a); }); }); pushOp({ type: 'SortDesc' }); },
+      Merge: function () { applyLinesLocal(function (ls) { var seen = new Set(); return ls.filter(function (l) { if (seen.has(l)) return false; seen.add(l); return true; }); }); pushOp({ type: 'Merge' }); },
       GetSelectedString: function () {
         if (!selection) return '';
         var r = normalizeRange(selection);
@@ -628,6 +2214,17 @@ export function buildMacroWorkerSource(): string {
         res.push((lines[eLine] || '').slice(0, r.end.column));
         return res.join('\\n');
       },
+      IsTextSelected: function () {
+        if (!selection) return 0;
+        return selection.isBoxSelect ? 2 : 1;
+      },
+      GetLineStr: function (line) {
+        var n = Math.floor(Number(line));
+        var idx = (!Number.isFinite(n) || n === 0) ? cursor.line : (n - 1);
+        if (idx < 0 || idx >= lines.length) return '';
+        var text = lines[idx] || '';
+        return idx < lines.length - 1 ? text + eol : text;
+      },
       GetLineData: function (line) {
         var idx = Math.floor(Number(line)) - 1;
         if (idx < 0 || idx >= lines.length) return '';
@@ -636,25 +2233,99 @@ export function buildMacroWorkerSource(): string {
       GetLineCount: function () {
         return lines.length;
       },
+      GetFilename: function () {
+        return fileName;
+      },
+      GetLineCode: function () {
+        return lineEnding === 'CR' ? 1 : (lineEnding === 'LF' ? 2 : 0);
+      },
+      GetCharCode: function () {
+        switch (encoding) {
+          case 'Shift_JIS': return 0;
+          case 'ISO-2022-JP': return 1;
+          case 'EUC-JP': return 2;
+          case 'UTF-16LE': return 3;
+          case 'UTF-8':
+          case 'UTF-8-BOM': return 4;
+          case 'UTF-16BE': return 5;
+          default: return 0;
+        }
+      },
+      ExpandParameter: function (tpl) {
+        var s = String(tpl === undefined || tpl === null ? '' : tpl);
+        var now = new Date();
+        var pad = function (n) { return String(n).padStart(2, '0'); };
+        var dateStr = now.getFullYear() + '/' + pad(now.getMonth() + 1) + '/' + pad(now.getDate());
+        var timeStr = pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+        var baseNoExt = fileName.replace(/\\.[^.]+$/, '');
+        var extOnly = fileName.includes('.') ? fileName.split('.').pop() : '';
+        return s.replace(/\\$([$fFgxydeCbt])/g, function (_, k) {
+          switch (k) {
+            case '$': return '$';
+            case 'f':
+            case 'F': return fileName;
+            case 'g': return baseNoExt;
+            case 'b': return extOnly;
+            case 'C': return getSelectedTextLocal('\\n');
+            case 'x': return String(cursor.column + 1);
+            case 'y': return String(cursor.line + 1);
+            case 'd': return dateStr;
+            case 't': return timeStr;
+            case 'e': return encoding;
+            default: return '$' + k;
+          }
+        });
+      },
       Jump: function (line, col) {
         var l = Number.isFinite(Number(line)) ? Math.floor(Number(line)) : 1;
         var c = Number.isFinite(Number(col)) ? Math.floor(Number(col)) : 1;
         var targetLine = Math.max(0, Math.min(lines.length - 1, l - 1));
         var len = (lines[targetLine] || '').length;
         var targetCol = Math.max(0, Math.min(len, c - 1));
-        cursor = { line: targetLine, column: targetCol };
+        moveLocal({ line: targetLine, column: targetCol }, false);
         pushOp({ type: 'Jump', line: l, col: c });
       },
-      Undo: function () {
-        pushOp({ type: 'Undo' });
+      MoveCursor: function (row, col, sel) {
+        var r = Number.isFinite(Number(row)) ? Math.floor(Number(row)) : 1;
+        var c = Number.isFinite(Number(col)) ? Math.floor(Number(col)) : 1;
+        var s = Number.isFinite(Number(sel)) ? Math.floor(Number(sel)) : 0;
+        var targetLine = Math.max(0, Math.min(lines.length - 1, r - 1));
+        var len = (lines[targetLine] || '').length;
+        var targetCol = Math.max(0, Math.min(len, c - 1));
+        moveLocal({ line: targetLine, column: targetCol }, s === 1);
+        pushOp({ type: 'MoveCursor', row: r, col: c, sel: s });
       },
-      Redo: function () {
-        pushOp({ type: 'Redo' });
-      }
+      Undo: function () { pushOp({ type: 'Undo' }); },
+      Redo: function () { pushOp({ type: 'Redo' }); },
+      ReDraw: function () { pushOp({ type: 'ReDraw' }); },
+      MessageBox: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); },
+      InfoMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); },
+      TraceOut: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); }
     });
 
     return { Editor: Editor, ops: ops };
   }
+
+  var API_NAMES = [
+    'InsText', 'Char', 'CharIme', 'Delete', 'DeleteBack', 'DeleteLine', 'CutLine',
+    'LineDeleteToEnd', 'LineCutToEnd', 'WordDelete', 'WordDeleteToStart', 'WordDeleteToEnd', 'DuplicateLine',
+    'IndentTab', 'UnindentTab',
+    'Down', 'Up', 'Left', 'Right', 'Down_Sel', 'Up_Sel', 'Left_Sel', 'Right_Sel',
+    'PageUp', 'PageDown', 'PageUp_Sel', 'PageDown_Sel', 'HalfPageUp', 'HalfPageDown', 'HalfPageUp_Sel', 'HalfPageDown_Sel',
+    'BracketPair',
+    'WordLeft', 'WordRight', 'WordLeft_Sel', 'WordRight_Sel',
+    'GoLineTop', 'GoLineTop_Sel', 'GoLineEnd', 'GoLineEnd_Sel',
+    'GoFileTop', 'GoFileTop_Sel', 'GoFileEnd', 'GoFileEnd_Sel',
+    'SelectAll', 'SelectLine', 'SelectWord', 'CancelMode',
+    'Copy', 'CopyCRLF', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
+    'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',
+    'ToLower', 'ToUpper', 'ToHankaku', 'ToZenkaku', 'ToZenKata', 'ToZenHira', 'ToHanKata',
+    'ToHanEi', 'ToZenEi', 'TABToSPACE', 'SPACEToTAB', 'LTrim', 'RTrim', 'SortAsc', 'SortDesc', 'Merge',
+    'BookmarkSet', 'BookmarkNext', 'BookmarkPrev', 'BookmarkReset',
+    'GetSelectedString', 'IsTextSelected', 'GetLineStr', 'GetLineData', 'GetLineCount',
+    'GetFilename', 'GetLineCode', 'GetCharCode', 'ExpandParameter',
+    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'TraceOut'
+  ];
 
   self.onmessage = function (ev) {
     var payload = ev.data || {};
@@ -666,49 +2337,15 @@ export function buildMacroWorkerSource(): string {
         payload.maxTotalInsertedChars || 1000000
       );
       var Editor = env.Editor;
-      var runner = new Function(
-        'Editor',
-        'S_InsText', 'InsText',
-        'S_Delete', 'Delete',
-        'S_DeleteBack', 'DeleteBack',
-        'S_Down', 'Down',
-        'S_Up', 'Up',
-        'S_Left', 'Left',
-        'S_Right', 'Right',
-        'S_GoLineTop', 'GoLineTop',
-        'S_GoLineEnd', 'GoLineEnd',
-        'S_GoFileTop', 'GoFileTop',
-        'S_GoFileEnd', 'GoFileEnd',
-        'S_SelectAll', 'SelectAll',
-        'S_BookmarkSet', 'BookmarkSet',
-        'S_BookmarkNext', 'BookmarkNext',
-        'S_BookmarkPrev', 'BookmarkPrev',
-        'S_Jump', 'Jump',
-        'S_Undo', 'Undo',
-        'S_Redo', 'Redo',
-        '"use strict";\\n' + String(payload.script || '')
-      );
-      runner(
-        Editor,
-        Editor.InsText, Editor.InsText,
-        Editor.Delete, Editor.Delete,
-        Editor.DeleteBack, Editor.DeleteBack,
-        Editor.Down, Editor.Down,
-        Editor.Up, Editor.Up,
-        Editor.Left, Editor.Left,
-        Editor.Right, Editor.Right,
-        Editor.GoLineTop, Editor.GoLineTop,
-        Editor.GoLineEnd, Editor.GoLineEnd,
-        Editor.GoFileTop, Editor.GoFileTop,
-        Editor.GoFileEnd, Editor.GoFileEnd,
-        Editor.SelectAll, Editor.SelectAll,
-        Editor.BookmarkSet, Editor.BookmarkSet,
-        Editor.BookmarkNext, Editor.BookmarkNext,
-        Editor.BookmarkPrev, Editor.BookmarkPrev,
-        Editor.Jump, Editor.Jump,
-        Editor.Undo, Editor.Undo,
-        Editor.Redo, Editor.Redo
-      );
+      var argNames = ['Editor'];
+      var argValues = [Editor];
+      for (var i = 0; i < API_NAMES.length; i++) {
+        var name = API_NAMES[i];
+        argNames.push('S_' + name, name);
+        argValues.push(Editor[name], Editor[name]);
+      }
+      var runner = new Function(...argNames, '"use strict";\\n' + String(payload.script || ''));
+      runner(...argValues);
       self.postMessage({ ok: true, ops: env.ops });
     } catch (err) {
       self.postMessage({ ok: false, error: err && err.message ? String(err.message) : String(err) });
@@ -854,6 +2491,11 @@ export class MacroEngine {
           }
         : null,
       bookmarks: context.bookmarkManager.getBookmarkedLines(),
+      fileName: context.fileName || '',
+      encoding: context.encoding || 'Shift_JIS',
+      lineEnding: context.lineEnding || 'CRLF',
+      tabSize: context.tabSize || 4,
+      clipboardText: context.clipboardText || '',
     };
   }
 
@@ -951,7 +2593,7 @@ export class MacroEngine {
    * サクラエディタの .mac 形式の記述を JavaScript 形式に変換
    */
   public static normalizeMacroScript(script: string): string {
-    const lines = script.split(/\r\n|\r|\n/);
+    const lines = script.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
     const convertedLines: string[] = [];
 
     for (const rawLine of lines) {
@@ -960,17 +2602,7 @@ export class MacroEngine {
         continue;
       }
 
-      // S_Char(13) 等の改行マクロ
-      if (/^S_Char\(13\)/i.test(line)) {
-        convertedLines.push('Editor.InsText("\\n");');
-        continue;
-      }
-      if (/^S_Char\(9\)/i.test(line)) {
-        convertedLines.push('Editor.InsText("\\t");');
-        continue;
-      }
-
-      // S_ で始まるコマンドを Editor.xxx 呼び出しに変換
+      // S_ で始まる単行コマンド呼び出しを Editor.xxx 呼び出しに変換
       if (/^S_([a-zA-Z0-9_]+)\((.*)\);?$/.test(line)) {
         convertedLines.push(line.replace(/^S_/, 'Editor.') + (line.endsWith(';') ? '' : ';'));
       } else {
@@ -984,6 +2616,7 @@ export class MacroEngine {
 
 /**
  * キーボードマクロレコーダー (Ctrl+Shift+M / Ctrl+Shift+L)
+ * 本家サクラエディタ Ver. 2.4.3 の .mac 形式 (//キーボードマクロのファイル + S_* コマンド + S_ReDraw(0);) で記録する
  */
 export class MacroRecorder {
   private isRecording: boolean = false;
@@ -1009,7 +2642,12 @@ export class MacroRecorder {
   }
 
   public getMacroScript(): string {
-    return this.recordedCommands.join('\r\n');
+    if (this.recordedCommands.length === 0) return '';
+    return [
+      '//キーボードマクロのファイル',
+      ...this.recordedCommands,
+      'S_ReDraw(0);',
+    ].join('\r\n');
   }
 
   public hasRecorded(): boolean {

@@ -27,9 +27,9 @@ description: >-
 - [ ] 必要に応じて `ToolBar.tsx`、`ContextMenu.tsx`、`FunctionKeyBar.tsx` へ追加したか。
 - [ ] `CommandListDialog`（コマンド一覧）にコマンドを登録したか。
 
-## 4. マクロ記録・再生との連携
-- [ ] 記録対象となる編集・移動コマンドの場合、`onRecordMacroCommandRef.current?.('Editor.Xxx(...);')` を送出しているか。
-- [ ] `src/core/macro/MacroEngine.ts` の `Editor` オブジェクトおよび関数引数バインドに該当コマンド（`Xxx` / `S_Xxx`）が実装されているか。
+## 4. マクロ記録・再生との連携（本家 `.mac` / `.js` 完全互換）
+- [ ] 記録対象となる編集・移動・検索・置換・変換コマンドの場合、本家 `.mac` 形式の `S_Xxx(0);`（文字列引数は `formatSakuraMacroString` でシングルクォート化）を送出しているか。
+- [ ] `src/core/macro/MacroEngine.ts` の `parseSafeCommandMacro`・`validateMacroOps`・`replayMacroOps`・Worker 内 `Editor` オブジェクトおよび `API_NAMES`（`S_Xxx` / `Xxx` バインド）に該当コマンドが実装されているか。
 
 ## 5. テスト・検証
 - [ ] `src/core/**/__tests__/*.test.ts` に単体テストを追加したか。

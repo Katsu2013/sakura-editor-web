@@ -95,7 +95,9 @@ export const ALL_COMMANDS: CommandItem[] = [
 
   // ツール
   { id: 'macro-rec', category: 'ツール', name: 'キーマクロ記録の開始/終了', shortcut: 'Ctrl+Shift+M', description: 'キーボード操作のマクロ記録を開始・停止します。' },
-  { id: 'macro-play', category: 'ツール', name: 'キーマクロの実行', shortcut: 'Ctrl+Shift+L', description: '記録したキーマクロを再生実行します。' },
+  { id: 'macro-save', category: 'ツール', name: 'キーマクロの保存', shortcut: '', description: '記録したキーマクロをファイル (.mac) へ保存します。' },
+  { id: 'macro-load', category: 'ツール', name: 'キーマクロの読み込み', shortcut: '', description: '外部のキーマクロファイル (.mac / .js) を読み込みます。' },
+  { id: 'macro-play', category: 'ツール', name: 'キーマクロの実行', shortcut: 'Ctrl+Shift+L', description: '記録・読み込みしたキーマクロを再生実行します。' },
   { id: 'macro-manage', category: 'ツール', name: 'マクロの実行・管理', shortcut: '', description: 'マクロの保存・読み込み・編集を行います。' },
   { id: 'macro-register', category: 'ツール', name: 'マクロ登録', shortcut: '', description: '共通設定のマクロタブを開き、マクロキーやファイルを登録します。' },
   { id: 'external-tool', category: 'ツール', name: '外部コマンド実行', shortcut: '', description: '外部プログラムを呼び出して結果を挿入します。' },

@@ -1,16 +1,29 @@
 # WebApp01 (サクラエディタ Web SPA クローン) エージェント開発ガイド
 
-本リポジトリは **サクラエディタ 32bit Ver. 2.4.3.7173** の動作・外観・仕様をブラウザ上で再現する Web SPA（React + TypeScript + Vite + Canvas 描画）である。
+本リポジトリは **サクラエディタ 32bit Ver. 2.4.3.7173** の動作・外観・仕様・入出力ファイル形式をブラウザ上で再現する Web SPA（React + TypeScript + Vite + Canvas 描画）である。
 
 ---
 
-## 1. 仕様・設計の大原則
+## 1. 仕様・設計の大原則（絶対規約）
 
-- **サクラエディタ実機仕様を基準とする**
-  - 一般的な Web エディタや VS Code の挙動ではなく、サクラエディタ Ver. 2.4.3.7173 の標準仕様に合わせる。
-  - 例：未選択時 `Ctrl+C`（F8）で現在行全体（改行含む）をコピー、単一行選択時の `Tab` 挙動、ソフトタブ（SPACE の挿入）、逆インデント（`Shift+Tab`）の空白幅補正、全角括弧ジャンプ、循環検索時のステータスバー通知、印刷ヘッダー/フッター位置マクロ（`&l`, `&c`, `&r`）。
+- **ブラウザ動作上の制約を除き、本家サクラエディタ 32bit Ver. 2.4.3.7173 との完全互換性を担保する**
+  - 一般的な Web エディタや VS Code の挙動・独自フォーマット（JSON 等）で妥協せず、必ず本家サクラエディタ Ver. 2.4.3.7173 の実機仕様・ファイル形式に合わせる。
+  - **操作・描画仕様の例**: 未選択時 `Ctrl+C`（F8）で現在行全体（改行含む）をコピー、単一行選択時の `Tab` 挙動、ソフトタブ（SPACE 挿入）、逆インデント（`Shift+Tab`）の空白幅補正、全角括弧ジャンプ、循環検索時のステータスバー通知、印刷ヘッダー/フッター位置マクロ（`&l`, `&c`, `&r`）、強調キーワード／正規表現キーワードのみによる厳密な色分け（ハードコードによる勝手な装飾の禁止）。
+  - **設定ファイル形式の完全互換（JSON 廃止）**:
+    - すべての設定インポート／エクスポートは本家形式のみとする（`sakura.ini` / タイプ別設定 `.ini` / 色設定 `.col` / 正規表現キーワード `.rkw` / 強調キーワード `.kwd` / キーワードヘルプ `.khp` / キー割り当て `.key` / メニュー `.mnu`）。
+    - 色値は Win32 `COLORREF` 順（`BBGGRR`）、カラー識別子は正式名（`C[CMT]`, `C[GYO]`, `C[SQT]`, `C[WQT]`, `C[RK1]`〜`C[RK10]` 等）を出力し、読み込み時はエイリアスも許容する。
+    - 出力は UTF-8 (BOM付) + CRLF、読み込み時は `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-8-BOM / UTF-16LE / UTF-16BE 等を自動判別する。
+  - **ファイル保存・文字コード互換**:
+    - 「名前を付けて保存」は `SaveAsDialog` を経由し、文字コード（`Shift_JIS` / `ISO-2022-JP` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `UTF-8`）、BOM 有無、改行コード（`変換しない` / `CRLF` / `LF` / `CR`）を選択可能とする。
+    - 新規作成時は共通設定の `defaultEncoding` / `defaultBom` / `defaultLineEnding` を反映する。
+  - **マクロ記録・読み込み・実行の完全互換**:
+    - キーマクロ記録は本家 `.mac` 形式（`//キーボードマクロのファイル` + `S_*` コマンド + `S_ReDraw(0);`）で出力し、本家サクラエディタと双方向互換を保つ。
+    - マクロファイル（`.mac` / `.js`）の読み込みは `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-16 等を自動判別し、保存時も文字コード（既定 `Shift_JIS`）・改行コードを選択可能とする。
+    - マクロ実行エンジンは本家 `.mac` 固有の `(0)` ダミー引数・`S_Char(code)`・`S_ReDraw(0)`・ビットフラグ付き `SearchNext` / `ReplaceAll` および `.js` 標準 API（`GetLineStr`, `IsTextSelected`, `ExpandParameter`, `MoveCursor` 等）を完全サポートする。
+  - **ブラウザ制約として明確に対象外とする領域**:
+    - Windows レジストリ操作、エクスプローラー右クリック統合、`.chm` ヘルプ、ネイティブ Win32 DLL プラグイン、VBScript（`.vbs`）/ ActiveX（`WScript.Shell` / `Scripting.FileSystemObject`）、バイナリ `LOGFONT` 構造体。
 - **改行コードの保護**
-  - ファイルごとの改行コード（`CRLF` / `LF` / `CR`）を保持し、編集・コピー・一括置換などで `\n` 固定に汚染しない。
+  - ファイルごとの改行コード（`CRLF` / `LF` / `CR`）を保持し、編集・コピー・一括置換・マクロ実行などで `\n` 固定に汚染しない。
 
 ---
 
@@ -21,7 +34,7 @@
 - `EditorView` に新しい props（コールバックや設定など）を追加した場合、**全6箇所すべてに漏れなく配線する**こと。
 
 ### 2.2 Undo 履歴の徹底
-- バッファ内容または改行コードを変更するあらゆる操作（文字入力、削除、貼付、切取、インデント、一括置換、改行コード変換ダイアログ適用、マクロ実行など）の前に、必ず `pushUndoState()` または `onBeforeChange()` を呼び出す。
+- バッファ内容または改行コードを変更するあらゆる操作（文字入力、削除、貼付、切取、インデント、一括置換、改行コード変換ダイアログ適用、名前を付けて保存での改行変換、マクロ実行など）の前に、必ず `pushUndoState()` または `onBeforeChange()` を呼び出す。
 
 ### 2.3 `TextBuffer` のバージョンと描画同期
 - `src/core/buffer/TextBuffer.ts` の内容を直接変更するメソッド（例：改行コード一括変換）を追加・修正した場合は、必ずバッファのバージョンをインクリメントし、`LineMap` 再構築および Canvas 再描画が確実に走るようにする。
@@ -29,15 +42,16 @@
 ### 2.4 矩形選択（BoxSelect）の分岐
 - 選択範囲に対する削除・切り取り・貼り付け・文字入力などの編集処理では、通常選択だけでなく必ず `selection.isBoxSelect`（`boxStartCol` / `boxEndCol`）の分岐を処理する。
 
-### 2.5 ダイアログの state 同期
+### 2.5 ダイアログの state 同期・静的インポート
 - ダイアログコンポーネント（`src/ui/components/Dialogs/*.tsx`）は、ダイアログを開いた際（`isOpen`）および対象タブの props（文字コード、改行コード、タイプ別設定など）が変化した際に、内部 state を必ず再同期する。タブ切替後に別ファイルの古い値が残らないようにする。
+- ダイアログは `React.lazy` にせず静的インポートする（GitHub Pages 等のチャンク解決失敗による無反応を防止）。
 
 ### 2.6 React Refs と OxLint / React Compiler 規約
 - `src/ui/components/EditorView.tsx` の `bridgeHandlersRef` など、最新 props / コールバックを `useRef` 経由で参照する場合は、**レンダー本体ではなく `useEffect` 内で `ref.current` を更新する**（`react(refs)` 警告回避）。
 
 ### 2.7 マクロエンジン（`MacroEngine.ts`）のサンドボックス制約
-- `src/core/macro/MacroEngine.ts` は `"use strict"` を付与して `new Function(...)` でマクロを実行する。
-- 遮断グローバル引数リストに、strict mode で仮引数名として構文エラーになる予約語（`eval`, `arguments`）を含めないこと。
+- `src/core/macro/MacroEngine.ts` は純粋コマンド列を `eval`/`Function` なしで直接実行し、任意 JS 構文を含むマクロは opaque-origin `sandbox="allow-scripts"` iframe + CSP (`connect-src 'none'`) + Web Worker 内で `"use strict"` 付き `new Function(...)` により隔離実行する。
+- 仮引数名リストに strict mode 予約語（`eval`, `arguments` 等）を含めないこと。
 
 ---
 
@@ -45,12 +59,12 @@
 
 コード変更後は、完了報告の前に必ず以下 3 つすべてを実行してパスさせること。
 
-1. **単体・統合テスト**: `npm test`（Vitest 全件パス）
-2. **静的解析**: `npm run lint`（OxLint エラー 0 件）
-3. **型検査 & 本番ビルド**: `npm run build`（`tsc -b && vite build` 成功）
+1. **単体・統合テスト**: `npm.cmd test`（Vitest 全件パス）
+2. **静的解析**: `npm.cmd run lint`（OxLint エラー 0 件）
+3. **型検査 & 本番ビルド**: `npm.cmd run build`（`tsc -b && vite build` 成功）
 
-- `src/core/` 配下のコアロジック（バッファ、検索・置換、レイアウト、エンコーディング、マクロ、印刷など）を修正・追加した場合は、対応する `src/core/**/__tests__/*.test.ts` に回帰テストを追加する。
-- 本プロジェクトは Windows / PowerShell 環境で運用されている。
+- `src/core/` 配下のコアロジック（バッファ、検索・置換、レイアウト、エンコーディング、設定 INI、マクロ、印刷など）を修正・追加した場合は、対応する `src/core/**/__tests__/*.test.ts` に回帰テストを追加する。
+- 本プロジェクトは Windows / PowerShell 環境で運用されている（`npm` は ExecutionPolicy で失敗するため `npm.cmd` を使用する）。
 
 ---
 

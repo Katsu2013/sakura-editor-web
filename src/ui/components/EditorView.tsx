@@ -9,6 +9,7 @@ import type { Position, SelectionRange } from '../../core/buffer/types';
 import { SyntaxHighlighter, type SyntaxRule } from '../../core/syntax/SyntaxHighlighter';
 import type { TypeSettingItem } from '../../core/config/TypeSettingsModel';
 import { BookmarkManager, BracketMatcher } from '../../core/navigation/BookmarkManager';
+import { formatSakuraMacroString } from '../../core/macro/MacroEngine';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import {
   UndoIcon,
@@ -526,7 +527,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
       if (isPlainTyping) lastTypingRef.current = { time: Date.now(), line: newPos.line, column: newPos.column };
       updateCursorDetails(newPos);
       onContentChange();
-      onRecordMacroCommandRef.current?.(`Editor.InsText(${JSON.stringify(textToInsert)});`);
+      if (textToInsert === '\n' || textToInsert === '\r\n') {
+        onRecordMacroCommandRef.current?.('S_Char(13);');
+      } else if (textToInsert === '\t') {
+        onRecordMacroCommandRef.current?.('S_Char(9);');
+      } else {
+        onRecordMacroCommandRef.current?.(`S_InsText(${formatSakuraMacroString(textToInsert)});`);
+      }
     },
     onDeleteChar: (direction) => {
       if (readOnlyRef.current) return;
@@ -541,7 +548,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           : curCursor.column < curBuffer.getLine(curCursor.line).length || curCursor.line < curBuffer.getLineCount() - 1;
       if (!canDelete) return;
       beginEdit();
-      onRecordMacroCommandRef.current?.(direction === 'backspace' ? 'Editor.DeleteBack();' : 'Editor.Delete();');
+      onRecordMacroCommandRef.current?.(direction === 'backspace' ? 'S_DeleteBack(0);' : 'S_Delete(0);');
 
       if (curSelection) {
         let newPos: Position;
@@ -690,15 +697,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
       }
 
       updateCursorDetails(newPos);
+      const selSuffix = select || isBoxSelect ? '_Sel' : '';
       if (deltaLine < 0) {
-        for (let i = 0; i < Math.abs(deltaLine); i++) onRecordMacroCommandRef.current?.('Editor.Up();');
+        for (let i = 0; i < Math.abs(deltaLine); i++) onRecordMacroCommandRef.current?.(`S_Up${selSuffix}(0);`);
       } else if (deltaLine > 0) {
-        for (let i = 0; i < deltaLine; i++) onRecordMacroCommandRef.current?.('Editor.Down();');
+        for (let i = 0; i < deltaLine; i++) onRecordMacroCommandRef.current?.(`S_Down${selSuffix}(0);`);
       }
       if (deltaCol < 0) {
-        for (let i = 0; i < Math.abs(deltaCol); i++) onRecordMacroCommandRef.current?.('Editor.Left();');
+        for (let i = 0; i < Math.abs(deltaCol); i++) onRecordMacroCommandRef.current?.(`S_Left${selSuffix}(0);`);
       } else if (deltaCol > 0) {
-        for (let i = 0; i < deltaCol; i++) onRecordMacroCommandRef.current?.('Editor.Right();');
+        for (let i = 0; i < deltaCol; i++) onRecordMacroCommandRef.current?.(`S_Right${selSuffix}(0);`);
       }
     },
     onSetCursor: (pos, select) => {
@@ -717,9 +725,19 @@ export const EditorView: React.FC<EditorViewProps> = ({
     },
     onCopy: () => {
       const curSelection = selectionRef.current;
-      if (!curSelection) return;
-      const textToCopy = bufferRef.current.getTextInRange(curSelection);
-      navigator.clipboard.writeText(textToCopy);
+      const curBuffer = bufferRef.current;
+      let textToCopy: string;
+      if (curSelection) {
+        textToCopy = curBuffer.getTextInRange(curSelection);
+      } else {
+        // サクラエディタ標準: 未選択時 Ctrl+C で現在行全体（改行含む）をコピー
+        const lineIdx = cursorRef.current.line;
+        const eolType = curBuffer.getLineEnding(lineIdx);
+        const eol = eolType === 'LF' ? '\n' : eolType === 'CR' ? '\r' : '\r\n';
+        textToCopy = curBuffer.getLine(lineIdx) + eol;
+      }
+      navigator.clipboard.writeText(textToCopy).catch(() => {});
+      onRecordMacroCommandRef.current?.('S_Copy(0);');
     },
     onCut: () => {
       if (readOnlyRef.current) return;
@@ -729,6 +747,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const textToCut = curBuffer.getTextInRange(curSelection);
       navigator.clipboard.writeText(textToCut);
       beginEdit();
+      onRecordMacroCommandRef.current?.('S_Cut(0);');
       let newPos: Position;
       if (curSelection.isBoxSelect && curSelection.boxStartCol !== undefined && curSelection.boxEndCol !== undefined) {
         curBuffer.deleteBox(curSelection.start.line, curSelection.end.line, curSelection.boxStartCol, curSelection.boxEndCol);
@@ -769,6 +788,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       rebuildLayout();
       updateCursorDetails(newPos);
       onContentChange();
+      onRecordMacroCommandRef.current?.('S_Paste(0);');
     },
     onDeleteSelection: () => {
       if (readOnlyRef.current) return;
@@ -776,6 +796,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       if (!curSelection) return;
       const curBuffer = bufferRef.current;
       beginEdit();
+      onRecordMacroCommandRef.current?.('S_Delete(0);');
       let newPos: Position;
       if (curSelection.isBoxSelect && curSelection.boxStartCol !== undefined && curSelection.boxEndCol !== undefined) {
         curBuffer.deleteBox(curSelection.start.line, curSelection.end.line, curSelection.boxStartCol, curSelection.boxEndCol);
@@ -793,36 +814,35 @@ export const EditorView: React.FC<EditorViewProps> = ({
       onContentChange();
     },
     onUndo: () => {
-      onRecordMacroCommandRef.current?.('Editor.Undo();');
       onUndo?.();
     },
     onRedo: () => {
-      onRecordMacroCommandRef.current?.('Editor.Redo();');
       onRedo?.();
     },
     onBookmarkToggle: () => {
       bookmarkManager.toggle(cursorRef.current.line);
       requestRender();
-      onRecordMacroCommandRef.current?.('Editor.BookmarkSet();');
+      onRecordMacroCommandRef.current?.('S_BookmarkSet(0);');
     },
     onBookmarkNext: () => {
       const next = bookmarkManager.getNext(cursorRef.current.line, bufferRef.current.getLineCount());
       if (next !== null) {
         updateCursorDetails({ line: next, column: 0 });
-        onRecordMacroCommandRef.current?.('Editor.BookmarkNext();');
+        onRecordMacroCommandRef.current?.('S_BookmarkNext(0);');
       }
     },
     onBookmarkPrev: () => {
       const prev = bookmarkManager.getPrev(cursorRef.current.line);
       if (prev !== null) {
         updateCursorDetails({ line: prev, column: 0 });
-        onRecordMacroCommandRef.current?.('Editor.BookmarkPrev();');
+        onRecordMacroCommandRef.current?.('S_BookmarkPrev(0);');
       }
     },
     onBracketJump: () => {
       const match = BracketMatcher.findMatchingBracket(bufferRef.current, cursorRef.current);
       if (match) {
         updateCursorDetails(match);
+        onRecordMacroCommandRef.current?.('S_BracketPair(0);');
       }
     },
     onEscape: () => {
@@ -830,6 +850,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onSelectionChange(null);
       }
       onClearSearchHighlight?.();
+      onRecordMacroCommandRef.current?.('S_CancelMode(0);');
     },
     onNavigateHome: (select, isFileTop) => {
       preferredVisualColRef.current = null;
@@ -838,13 +859,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
       let newPos: Position;
       if (isFileTop) {
         newPos = { line: 0, column: 0 };
-        onRecordMacroCommandRef.current?.('Editor.GoFileTop();');
+        onRecordMacroCommandRef.current?.(select ? 'S_GoFileTop_Sel(0);' : 'S_GoFileTop(0);');
       } else {
         const curLineText = curBuffer.getLine(curCursor.line);
         const firstNonWs = curLineText.search(/\S/);
         const targetCol = curCursor.column === firstNonWs ? 0 : firstNonWs !== -1 ? firstNonWs : 0;
         newPos = { line: curCursor.line, column: targetCol };
-        onRecordMacroCommandRef.current?.('Editor.GoLineTop();');
+        onRecordMacroCommandRef.current?.(select ? 'S_GoLineTop_Sel(1);' : 'S_GoLineTop(1);');
       }
       if (select) {
         onSelectionChange({
@@ -865,10 +886,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
       if (isFileBottom) {
         const lastIdx = curBuffer.getLineCount() - 1;
         newPos = { line: lastIdx, column: curBuffer.getLine(lastIdx).length };
-        onRecordMacroCommandRef.current?.('Editor.GoFileEnd();');
+        onRecordMacroCommandRef.current?.(select ? 'S_GoFileEnd_Sel(0);' : 'S_GoFileEnd(0);');
       } else {
         newPos = { line: curCursor.line, column: curBuffer.getLine(curCursor.line).length };
-        onRecordMacroCommandRef.current?.('Editor.GoLineEnd();');
+        onRecordMacroCommandRef.current?.(select ? 'S_GoLineEnd_Sel(0);' : 'S_GoLineEnd(0);');
       }
       if (select) {
         onSelectionChange({
@@ -904,6 +925,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onSelectionChange(null);
       }
       updateCursorDetails(newPos);
+      onRecordMacroCommandRef.current?.(
+        direction === 'up'
+          ? select ? 'S_PageUp_Sel(0);' : 'S_PageUp(0);'
+          : select ? 'S_PageDown_Sel(0);' : 'S_PageDown(0);'
+      );
     },
     onNavigateWord: (direction, select) => {
       preferredVisualColRef.current = null;
@@ -937,6 +963,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onSelectionChange(null);
       }
       updateCursorDetails(newPos);
+      onRecordMacroCommandRef.current?.(
+        direction === 'left'
+          ? select ? 'S_WordLeft_Sel(0);' : 'S_WordLeft(0);'
+          : select ? 'S_WordRight_Sel(0);' : 'S_WordRight(0);'
+      );
     },
     onToggleOverstrike,
     onZoomWheel: (direction: number) => onZoomChange?.(direction),
@@ -953,7 +984,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         isBoxSelect: false,
       });
       updateCursorDetails({ line: lastIdx, column: lastLineLen });
-      onRecordMacroCommandRef.current?.('Editor.SelectAll();');
+      onRecordMacroCommandRef.current?.('S_SelectAll(0);');
     },
     onSave,
     onFind: onOpenSearch,
@@ -986,6 +1017,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           end: { line: curSelection.end.line, column: curSelection.end.column + tabStr.length },
         });
         onContentChange();
+        onRecordMacroCommandRef.current?.('S_IndentTab(0);');
       } else {
         if (curSettings.insertSpacesForTab) {
           const spacesCount = tabSize - (cursorRef.current.column % tabSize);
@@ -1034,6 +1066,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         }
       }
       if (anyChanged) {
+        onRecordMacroCommandRef.current?.('S_UnindentTab(0);');
         rebuildLayout();
         if (curSelection) {
           onSelectionChange({
