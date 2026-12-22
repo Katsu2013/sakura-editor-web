@@ -32,8 +32,19 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
   useEffect(() => {
     if (!isOpen) return;
 
+    const safeParseArray = (key: string, fallback: string[]): string[] => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+
     // ファイル履歴のロード
-    const savedFavs = JSON.parse(localStorage.getItem('sakura_fav_files') || '[]') as string[];
+    const savedFavs = safeParseArray('sakura_fav_files', []);
     const files: HistoryItem[] = recentFiles.map((f, idx) => ({
       id: `f-${idx}-${f}`,
       text: f,
@@ -42,8 +53,8 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
     setFileList(files);
 
     // フォルダー履歴のロード
-    const savedFolders = JSON.parse(localStorage.getItem('sakura_history_folders') || '[]') as string[];
-    const favFolders = JSON.parse(localStorage.getItem('sakura_fav_folders') || '[]') as string[];
+    const savedFolders = safeParseArray('sakura_history_folders', []);
+    const favFolders = safeParseArray('sakura_fav_folders', []);
     setFolderList(
       savedFolders.map((dir, idx) => ({
         id: `dir-${idx}-${dir}`,
@@ -53,7 +64,7 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
     );
 
     // 検索・置換履歴のロード
-    const savedSearch = JSON.parse(localStorage.getItem('sakura_history_search') || '["サクラエディタ", "TextBuffer", "function"]') as string[];
+    const savedSearch = safeParseArray('sakura_history_search', ['サクラエディタ', 'TextBuffer', 'function']);
     setSearchList(
       savedSearch.map((s, idx) => ({
         id: `s-${idx}-${s}`,
@@ -62,7 +73,7 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
       }))
     );
 
-    const savedReplace = JSON.parse(localStorage.getItem('sakura_history_replace') || '["Sakura Editor", "TextBufferModel"]') as string[];
+    const savedReplace = safeParseArray('sakura_history_replace', ['Sakura Editor', 'TextBufferModel']);
     setReplaceList(
       savedReplace.map((r, idx) => ({
         id: `r-${idx}-${r}`,

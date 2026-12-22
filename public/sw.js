@@ -1,5 +1,5 @@
 // Sakura Editor Web Service Worker (サブディレクトリ配備対応 & ネットワーク優先キャッシュ)
-const CACHE_NAME = 'sakura-editor-web-v2';
+const CACHE_NAME = 'sakura-editor-web-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

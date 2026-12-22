@@ -26,43 +26,38 @@ import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
 import { StatusBar } from './ui/components/StatusBar';
 import { EditorView } from './ui/components/EditorView';
-import type { TypeSettingTabKey } from './ui/components/Dialogs/TypeSettingDialog';
+import { TypeSettingDialog, type TypeSettingTabKey } from './ui/components/Dialogs/TypeSettingDialog';
+import { TypeListDialog } from './ui/components/Dialogs/TypeListDialog';
 import { DEFAULT_TYPE_SETTINGS, type TypeSettingItem } from './core/config/TypeSettingsModel';
-import type { CommonTabKey } from './ui/components/Dialogs/CommonSettingDialog';
+import { CommonSettingDialog, type CommonTabKey } from './ui/components/Dialogs/CommonSettingDialog';
 import { PrintDocument } from './ui/components/PrintDocument';
 import { type PageSetupSettings, DEFAULT_PAGE_SETUP_SETTINGS } from './core/print/PrintEngine';
 import { SaveConfirmDialog } from './ui/components/Dialogs/SaveConfirmDialog';
 import { AutoSaveRecoveryDialog, type AutoSaveItem } from './ui/components/Dialogs/AutoSaveRecoveryDialog';
+import { SearchDialog } from './ui/components/Dialogs/SearchDialog';
+import { GrepDialog, type GrepExecuteParams, type GrepFolderSummary, type GrepResultItem } from './ui/components/Dialogs/GrepDialog';
+import { EncodingDialog } from './ui/components/Dialogs/EncodingDialog';
+import { AboutDialog } from './ui/components/Dialogs/AboutDialog';
+import { DiffDialog } from './ui/components/Dialogs/DiffDialog';
+import { JumpDialog } from './ui/components/Dialogs/JumpDialog';
+import { NumberingDialog } from './ui/components/Dialogs/NumberingDialog';
+import { MacroDialog } from './ui/components/Dialogs/MacroDialog';
+import { OutlineDialog } from './ui/components/Dialogs/OutlineDialog';
+import { FilePropertyDialog } from './ui/components/Dialogs/FilePropertyDialog';
+import { PageSetupDialog } from './ui/components/Dialogs/PageSetupDialog';
+import { ExternalToolDialog } from './ui/components/Dialogs/ExternalToolDialog';
+import { PrintPreviewDialog } from './ui/components/Dialogs/PrintPreviewDialog';
+import { CommandListDialog } from './ui/components/Dialogs/CommandListDialog';
+import { FontDialog } from './ui/components/Dialogs/FontDialog';
+import { HtmlPreviewDialog } from './ui/components/Dialogs/HtmlPreviewDialog';
 import { FileHandleStore } from './core/platform/FileHandleStore';
 import { IncrementalSearchBar } from './ui/components/IncrementalSearchBar';
-import type { GrepExecuteParams, GrepFolderSummary, GrepResultItem } from './ui/components/Dialogs/GrepDialog';
 import { FileTreePanel } from './ui/components/FileTreePanel';
 import { TitleBar } from './ui/components/TitleBar';
 import { FunctionKeyBar } from './ui/components/FunctionKeyBar';
 import { DEFAULT_COMMON_SETTINGS, type CommonSettingsModel, type MacroRegistration } from './core/config/CommonSettingsModel';
 import { PlatformService } from './core/platform/PlatformService';
 import type { InputBridge } from './input/InputBridge';
-
-// モーダルダイアログ群の遅延ロード (コード分割・初期起動速度向上 & チャンクサイズ適正化)
-const SearchDialog = React.lazy(() => import('./ui/components/Dialogs/SearchDialog').then((m) => ({ default: m.SearchDialog })));
-const TypeSettingDialog = React.lazy(() => import('./ui/components/Dialogs/TypeSettingDialog').then((m) => ({ default: m.TypeSettingDialog })));
-const TypeListDialog = React.lazy(() => import('./ui/components/Dialogs/TypeListDialog').then((m) => ({ default: m.TypeListDialog })));
-const GrepDialog = React.lazy(() => import('./ui/components/Dialogs/GrepDialog').then((m) => ({ default: m.GrepDialog })));
-const EncodingDialog = React.lazy(() => import('./ui/components/Dialogs/EncodingDialog').then((m) => ({ default: m.EncodingDialog })));
-const AboutDialog = React.lazy(() => import('./ui/components/Dialogs/AboutDialog').then((m) => ({ default: m.AboutDialog })));
-const DiffDialog = React.lazy(() => import('./ui/components/Dialogs/DiffDialog').then((m) => ({ default: m.DiffDialog })));
-const JumpDialog = React.lazy(() => import('./ui/components/Dialogs/JumpDialog').then((m) => ({ default: m.JumpDialog })));
-const NumberingDialog = React.lazy(() => import('./ui/components/Dialogs/NumberingDialog').then((m) => ({ default: m.NumberingDialog })));
-const MacroDialog = React.lazy(() => import('./ui/components/Dialogs/MacroDialog').then((m) => ({ default: m.MacroDialog })));
-const CommonSettingDialog = React.lazy(() => import('./ui/components/Dialogs/CommonSettingDialog').then((m) => ({ default: m.CommonSettingDialog })));
-const OutlineDialog = React.lazy(() => import('./ui/components/Dialogs/OutlineDialog').then((m) => ({ default: m.OutlineDialog })));
-const FilePropertyDialog = React.lazy(() => import('./ui/components/Dialogs/FilePropertyDialog').then((m) => ({ default: m.FilePropertyDialog })));
-const PageSetupDialog = React.lazy(() => import('./ui/components/Dialogs/PageSetupDialog').then((m) => ({ default: m.PageSetupDialog })));
-const ExternalToolDialog = React.lazy(() => import('./ui/components/Dialogs/ExternalToolDialog').then((m) => ({ default: m.ExternalToolDialog })));
-const PrintPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/PrintPreviewDialog').then((m) => ({ default: m.PrintPreviewDialog })));
-const CommandListDialog = React.lazy(() => import('./ui/components/Dialogs/CommandListDialog').then((m) => ({ default: m.CommandListDialog })));
-const FontDialog = React.lazy(() => import('./ui/components/Dialogs/FontDialog').then((m) => ({ default: m.FontDialog })));
-const HtmlPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/HtmlPreviewDialog').then((m) => ({ default: m.HtmlPreviewDialog })));
 import {
   NewIcon,
   NewWinIcon,
@@ -162,6 +157,58 @@ import {
 import { HistoryManagementDialog } from './ui/components/Dialogs/HistoryManagementDialog';
 import { MiniMapPanel } from './ui/components/MiniMapPanel';
 import './ui/styles/sakura-theme.css';
+
+// ダイアログ遅延ロード失敗・レンダリング例外からアプリ本体を保護する ErrorBoundary
+class DialogErrorBoundary extends React.Component<
+  { children: React.ReactNode; onReset?: () => void },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode; onReset?: () => void }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'ダイアログの読み込みに失敗しました。' };
+  }
+  componentDidCatch(error: Error) {
+    console.error('DialogErrorBoundary caught:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          className="sakura-dialog-overlay"
+          onClick={() => {
+            this.setState({ hasError: false, message: '' });
+            this.props.onReset?.();
+          }}
+        >
+          <div className="sakura-dialog-window" onClick={(e) => e.stopPropagation()} style={{ width: '380px' }}>
+            <div className="sakura-dialog-titlebar">
+              <span>ダイアログエラー</span>
+            </div>
+            <div className="sakura-dialog-body" style={{ gap: '10px' }}>
+              <div>ダイアログの表示中にエラーが発生しました。</div>
+              <div style={{ fontSize: '11px', color: '#666' }}>{this.state.message}</div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                <button
+                  className="sakura-dialog-btn primary"
+                  onClick={() => {
+                    this.setState({ hasError: false, message: '' });
+                    this.props.onReset?.();
+                  }}
+                >
+                  閉じる
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 interface TabDoc {
   id: string;
@@ -2759,6 +2806,26 @@ export const App: React.FC = () => {
       case 'command-list': setIsCommandListOpen(true); break;
       case 'about': setIsAboutOpen(true); break;
       case 'cancel-mode': {
+        if (isTypeSettingsOpen) { setIsTypeSettingsOpen(false); setEditingTypeItem(null); restoreEditorFocus(); break; }
+        if (isTypeListOpen) { setIsTypeListOpen(false); restoreEditorFocus(); break; }
+        if (isCommonSettingsOpen) { setIsCommonSettingsOpen(false); restoreEditorFocus(); break; }
+        if (isFontOpen) { setIsFontOpen(false); restoreEditorFocus(); break; }
+        if (isHistoryOpen) { setIsHistoryOpen(false); restoreEditorFocus(); break; }
+        if (isSearchOpen) { setIsSearchOpen(false); restoreEditorFocus(); break; }
+        if (isGrepOpen) { setIsGrepOpen(false); restoreEditorFocus(); break; }
+        if (isEncodingOpen) { setIsEncodingOpen(false); restoreEditorFocus(); break; }
+        if (isJumpOpen) { setIsJumpOpen(false); restoreEditorFocus(); break; }
+        if (isOutlineOpen) { setIsOutlineOpen(false); restoreEditorFocus(); break; }
+        if (isPropertyOpen) { setIsPropertyOpen(false); restoreEditorFocus(); break; }
+        if (isPageSetupOpen) { setIsPageSetupOpen(false); restoreEditorFocus(); break; }
+        if (isPrintPreviewOpen) { setIsPrintPreviewOpen(false); restoreEditorFocus(); break; }
+        if (isDiffOpen) { setIsDiffOpen(false); restoreEditorFocus(); break; }
+        if (isNumberingOpen) { setIsNumberingOpen(false); restoreEditorFocus(); break; }
+        if (isMacroOpen) { setIsMacroOpen(false); restoreEditorFocus(); break; }
+        if (isExternalToolOpen) { setIsExternalToolOpen(false); restoreEditorFocus(); break; }
+        if (isCommandListOpen) { setIsCommandListOpen(false); restoreEditorFocus(); break; }
+        if (isAboutOpen) { setIsAboutOpen(false); restoreEditorFocus(); break; }
+        if (isBrowsePreviewOpen) { setIsBrowsePreviewOpen(false); restoreEditorFocus(); break; }
         if (isIncSearchOpen) setIsIncSearchOpen(false);
         if (searchHighlight) setSearchHighlight(null);
         if (currentDoc.selection) updateCurrentDoc((d) => ({ ...d, selection: null }));
@@ -2785,6 +2852,12 @@ export const App: React.FC = () => {
       }
       // エディタ入力層 (InputBridge) が処理済みのキーは二重実行しない
       if (e.defaultPrevented) return;
+
+      // モーダルダイアログが開いている間は Esc 以外のエディタショートカットをスキップ
+      const hasOpenModal = !!document.querySelector('.sakura-dialog-overlay');
+      if (hasOpenModal && e.key !== 'Escape') {
+        return;
+      }
 
       // モーダルダイアログ等の入力要素にフォーカスがある場合はエディタショートカットをスキップ (Esc は許可)
       const activeEl = document.activeElement;
@@ -3677,6 +3750,7 @@ export const App: React.FC = () => {
             currentDoc.bookmarkManager.clearAll();
             updateCurrentDoc((d) => ({ ...d }));
           }}
+          onTypeList={() => setIsTypeListOpen(true)}
           onTypeSettings={() => {
             setEditingTypeItem(activeTypeSetting);
             setTypeSettingInitialTab('screen');
@@ -3690,7 +3764,7 @@ export const App: React.FC = () => {
           canRedo={currentDoc.undoManager.canRedo()}
           canSave={currentDoc.isModified}
           canCut={!!currentDoc.selection}
-          canCopy={!!currentDoc.selection}
+          canCopy={true}
           flatButtons={commonSettings.toolbar.flatButtons}
           showTooltips={commonSettings.toolbar.showTooltips}
         />
@@ -4166,233 +4240,330 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* ダイアログ群 (遅延ロード) */}
-      <React.Suspense fallback={null}>
+      {/* ダイアログ群 (静的インポート・ErrorBoundary 保護) */}
+      <DialogErrorBoundary
+        onReset={() => {
+          setIsSearchOpen(false);
+          setIsTypeListOpen(false);
+          setIsTypeSettingsOpen(false);
+          setEditingTypeItem(null);
+          setIsCommonSettingsOpen(false);
+          setIsHistoryOpen(false);
+          setIsOutlineOpen(false);
+          setIsPropertyOpen(false);
+          setIsPageSetupOpen(false);
+          setIsExternalToolOpen(false);
+          setIsGrepOpen(false);
+          setIsFontOpen(false);
+          setIsEncodingOpen(false);
+          setIsDiffOpen(false);
+          setIsJumpOpen(false);
+          setIsNumberingOpen(false);
+          setIsMacroOpen(false);
+          setIsPrintPreviewOpen(false);
+          setIsCommandListOpen(false);
+          setIsAboutOpen(false);
+          setIsBrowsePreviewOpen(false);
+          restoreEditorFocus();
+        }}
+      >
         <SearchDialog
-        isOpen={isSearchOpen}
-        isReplaceMode={isReplaceMode}
-        onClose={() => { setIsSearchOpen(false); restoreEditorFocus(); }}
-        onFindNext={handleFindNext}
-        onFindPrevious={handleFindPrevious}
-        onReplace={handleReplace}
-        onReplaceAll={handleReplaceAll}
-        onMarkAll={handleMarkAll}
-      />
+          isOpen={isSearchOpen}
+          isReplaceMode={isReplaceMode}
+          onClose={() => { setIsSearchOpen(false); restoreEditorFocus(); }}
+          onFindNext={handleFindNext}
+          onFindPrevious={handleFindPrevious}
+          onReplace={handleReplace}
+          onReplaceAll={handleReplaceAll}
+          onMarkAll={handleMarkAll}
+        />
 
-      <TypeListDialog
-        isOpen={isTypeListOpen}
-        typeSettingsList={typeSettingsList}
-        activeTypeId={activeTypeId}
-        onClose={() => { setIsTypeListOpen(false); restoreEditorFocus(); }}
-        onSelectType={(id) => {
-          setActiveTypeId(id);
-          updateCurrentDoc((doc) => ({ ...doc, typeSettingId: id }));
-        }}
-        onEditType={(item) => {
-          setEditingTypeItem(item);
-          setTypeSettingInitialTab('screen');
-          setIsTypeSettingsOpen(true);
-        }}
-        onUpdateList={(newList) => {
-          setTypeSettingsList(newList);
-          try {
-            localStorage.setItem('sakura_type_settings', JSON.stringify(newList));
-          } catch {}
-        }}
-      />
+        {isTypeListOpen && (
+            <TypeListDialog
+              isOpen={isTypeListOpen}
+              typeSettingsList={typeSettingsList}
+              activeTypeId={activeTypeId}
+              onClose={() => { setIsTypeListOpen(false); restoreEditorFocus(); }}
+              onSelectType={(id) => {
+                setActiveTypeId(id);
+              }}
+              onEditType={(item) => {
+                setIsTypeListOpen(false);
+                setEditingTypeItem(item);
+                setTypeSettingInitialTab('screen');
+                setIsTypeSettingsOpen(true);
+              }}
+              onUpdateList={(newList) => {
+                setTypeSettingsList(newList);
+                try {
+                  localStorage.setItem('sakura_type_settings', JSON.stringify(newList));
+                } catch {}
+              }}
+            />
+          )}
 
-      <TypeSettingDialog
-        isOpen={isTypeSettingsOpen}
-        typeItem={editingTypeItem || activeTypeSetting}
-        initialTab={typeSettingInitialTab}
-        onClose={() => { setIsTypeSettingsOpen(false); restoreEditorFocus(); }}
-        onSave={(updated) => {
-          setTypeSettingsList((prev) => {
-            const next = prev.map((t) => (t.id === updated.id ? updated : t));
-            try {
-              localStorage.setItem('sakura_type_settings', JSON.stringify(next));
-            } catch {}
-            return next;
-          });
-          const doc = tabs.find((t) => t.id === activeTabId) || tabs[0];
-          if (doc) {
-            setActiveTypeId(doc.typeSettingId || detectTypeFromFilename(doc.title, doc.buffer.getText()));
-          }
-        }}
-      />
+          {isTypeSettingsOpen && (
+            <TypeSettingDialog
+              isOpen={isTypeSettingsOpen}
+              typeItem={editingTypeItem || activeTypeSetting}
+              initialTab={typeSettingInitialTab}
+              onClose={() => {
+                setIsTypeSettingsOpen(false);
+                setEditingTypeItem(null);
+                restoreEditorFocus();
+              }}
+              onSave={(updated) => {
+                const exists = typeSettingsList.some((t) => t.id === updated.id);
+                const next = exists
+                  ? typeSettingsList.map((t) => (t.id === updated.id ? updated : t))
+                  : [...typeSettingsList, updated];
+                setTypeSettingsList(next);
+                try {
+                  localStorage.setItem('sakura_type_settings', JSON.stringify(next));
+                } catch {}
+                const doc = tabs.find((t) => t.id === activeTabId) || tabs[0];
+                if (doc && !doc.typeSettingId) {
+                  const ext = doc.title.split('.').pop()?.toLowerCase() || '';
+                  if (ext && ext !== doc.title.toLowerCase()) {
+                    const matched = next.find((item) =>
+                      item.extensions.split(',').map((e) => e.trim().toLowerCase()).includes(ext)
+                    );
+                    if (matched) {
+                      setActiveTypeId(matched.id);
+                    }
+                  }
+                }
+              }}
+            />
+          )}
 
-      <CommonSettingDialog
-        isOpen={isCommonSettingsOpen}
-        settings={commonSettings}
-        initialTab={commonSettingInitialTab}
-        onClose={() => { setIsCommonSettingsOpen(false); restoreEditorFocus(); }}
-        onSave={(updated) => {
-          setCommonSettings(updated);
-          try {
-            localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
-          } catch {}
-        }}
-      />
+          {isCommonSettingsOpen && (
+            <CommonSettingDialog
+              isOpen={isCommonSettingsOpen}
+              settings={commonSettings}
+              initialTab={commonSettingInitialTab}
+              onClose={() => { setIsCommonSettingsOpen(false); restoreEditorFocus(); }}
+              onSave={(updated) => {
+                setCommonSettings(updated);
+                try {
+                  localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+                } catch {}
+              }}
+            />
+          )}
 
-      <HistoryManagementDialog
-        isOpen={isHistoryOpen}
-        onClose={() => { setIsHistoryOpen(false); restoreEditorFocus(); }}
-        recentFiles={tabs.map((t) => t.title)}
-        onOpenFile={(path) => {
-          const found = tabs.find((t) => t.title === path);
-          if (found) {
-            setActiveTabId(found.id);
-          } else {
-            handleNew();
-            updateCurrentDoc((d) => ({ ...d, title: path }));
-          }
-        }}
-      />
+          {isHistoryOpen && (
+            <HistoryManagementDialog
+              isOpen={isHistoryOpen}
+              onClose={() => { setIsHistoryOpen(false); restoreEditorFocus(); }}
+              recentFiles={tabs.map((t) => t.title)}
+              onOpenFile={(path) => {
+                const found = tabs.find((t) => t.title === path);
+                if (found) {
+                  setActiveTabId(found.id);
+                } else {
+                  handleNew();
+                  updateCurrentDoc((d) => ({ ...d, title: path }));
+                }
+              }}
+            />
+          )}
 
-      <OutlineDialog
-        isOpen={isOutlineOpen}
-        buffer={currentDoc.buffer}
-        syntaxName={activeTypeSetting.syntaxName}
-        outlineRule={activeTypeSetting.outlineRule}
-        onClose={() => { setIsOutlineOpen(false); restoreEditorFocus(); }}
-        onJumpToLine={(line) => {
-          updateCurrentDoc((d) => ({
-            ...d,
-            cursor: { line: line - 1, column: 0 },
-            selection: null,
-          }));
-        }}
-      />
+          {isOutlineOpen && (
+            <OutlineDialog
+              isOpen={isOutlineOpen}
+              buffer={currentDoc.buffer}
+              syntaxName={activeTypeSetting.syntaxName}
+              outlineRule={activeTypeSetting.outlineRule}
+              onClose={() => { setIsOutlineOpen(false); restoreEditorFocus(); }}
+              onJumpToLine={(line) => {
+                updateCurrentDoc((d) => ({
+                  ...d,
+                  cursor: { line: line - 1, column: 0 },
+                  selection: null,
+                }));
+              }}
+            />
+          )}
 
-      <FilePropertyDialog
-        isOpen={isPropertyOpen}
-        title={currentDoc.title}
-        encoding={currentDoc.encoding}
-        lineEnding={currentDoc.lineEnding}
-        buffer={currentDoc.buffer}
-        onClose={() => { setIsPropertyOpen(false); restoreEditorFocus(); }}
-      />
+          {isPropertyOpen && (
+            <FilePropertyDialog
+              isOpen={isPropertyOpen}
+              title={currentDoc.title}
+              encoding={currentDoc.encoding}
+              lineEnding={currentDoc.lineEnding}
+              buffer={currentDoc.buffer}
+              onClose={() => { setIsPropertyOpen(false); restoreEditorFocus(); }}
+            />
+          )}
 
-      <PageSetupDialog
-        isOpen={isPageSetupOpen}
-        settings={pageSetup}
-        onClose={() => { setIsPageSetupOpen(false); restoreEditorFocus(); }}
-        onApply={(newSettings) => setPageSetup(newSettings)}
-      />
+          {isPageSetupOpen && (
+            <PageSetupDialog
+              isOpen={isPageSetupOpen}
+              settings={pageSetup}
+              onClose={() => { setIsPageSetupOpen(false); restoreEditorFocus(); }}
+              onApply={(newSettings) => setPageSetup(newSettings)}
+            />
+          )}
 
-      <ExternalToolDialog
-        isOpen={isExternalToolOpen}
-        onClose={() => { setIsExternalToolOpen(false); restoreEditorFocus(); }}
-        onExecute={handleExecuteExternalTool}
-      />
+          {isExternalToolOpen && (
+            <ExternalToolDialog
+              isOpen={isExternalToolOpen}
+              onClose={() => { setIsExternalToolOpen(false); restoreEditorFocus(); }}
+              onExecute={handleExecuteExternalTool}
+            />
+          )}
 
-      <GrepDialog
-        isOpen={isGrepOpen}
-        isReplaceMode={isGrepReplaceMode}
-        currentFileName={currentDoc.title}
-        maxBackupGenerations={commonSettings.backup.maxGenerations}
-        onClose={() => { setIsGrepOpen(false); restoreEditorFocus(); }}
-        onExecuteGrep={handleExecuteGrep}
-      />
+          {isGrepOpen && (
+            <GrepDialog
+              isOpen={isGrepOpen}
+              isReplaceMode={isGrepReplaceMode}
+              currentFileName={currentDoc.title}
+              maxBackupGenerations={commonSettings.backup.maxGenerations}
+              onClose={() => { setIsGrepOpen(false); restoreEditorFocus(); }}
+              onExecuteGrep={handleExecuteGrep}
+            />
+          )}
 
-      <FontDialog
-        isOpen={isFontOpen}
-        currentFontFamily={activeTypeSetting.fontFamily}
-        currentFontSize={activeTypeSetting.fontSize}
-        onClose={() => { setIsFontOpen(false); restoreEditorFocus(); }}
-        onApply={(fontFamily, fontSize) => {
-          setTypeSettingsList((prev) =>
-            prev.map((t) => (t.id === activeTypeId ? { ...t, fontFamily, fontSize } : t))
-          );
-        }}
-      />
+          {isFontOpen && (
+            <FontDialog
+              isOpen={isFontOpen}
+              currentFontFamily={activeTypeSetting.fontFamily}
+              currentFontSize={activeTypeSetting.fontSize}
+              onClose={() => { setIsFontOpen(false); restoreEditorFocus(); }}
+              onApply={(fontFamily, fontSize) => {
+                setTypeSettingsList((prev) => {
+                  const next = prev.map((t) => (t.id === activeTypeId ? { ...t, fontFamily, fontSize } : t));
+                  try {
+                    localStorage.setItem('sakura_type_settings', JSON.stringify(next));
+                  } catch {}
+                  return next;
+                });
+              }}
+            />
+          )}
 
-      <EncodingDialog
-        key={`enc-dlg-${currentDoc.id}-${isEncodingOpen}`}
-        isOpen={isEncodingOpen}
-        currentEncoding={currentDoc.encoding}
-        currentLineEnding={currentDoc.lineEnding}
-        onClose={() => { setIsEncodingOpen(false); restoreEditorFocus(); }}
-        onApply={(newEnc, newEnding) => {
-          pushUndoState();
-          currentDoc.buffer.convertAllLineEndings(newEnding);
-          updateCurrentDoc((d) => ({
-            ...d,
-            encoding: newEnc,
-            lineEnding: newEnding,
-            isModified: true,
-          }));
-        }}
-      />
+          {isEncodingOpen && (
+            <EncodingDialog
+              key={`enc-dlg-${currentDoc.id}-${isEncodingOpen}`}
+              isOpen={isEncodingOpen}
+              currentEncoding={currentDoc.encoding}
+              currentLineEnding={currentDoc.lineEnding}
+              onClose={() => { setIsEncodingOpen(false); restoreEditorFocus(); }}
+              onApply={(newEnc, newEnding) => {
+                pushUndoState();
+                currentDoc.buffer.convertAllLineEndings(newEnding);
+                updateCurrentDoc((d) => ({
+                  ...d,
+                  encoding: newEnc,
+                  lineEnding: newEnding,
+                  isModified: true,
+                }));
+              }}
+            />
+          )}
 
-      <DiffDialog
-        isOpen={isDiffOpen}
-        currentTitle={currentDoc.title}
-        currentText={currentDoc.buffer.getText()}
-        otherTabs={tabs
-          .filter((t) => t.id !== activeTabId)
-          .map((t) => ({ id: t.id, title: t.title, text: t.buffer.getText() }))}
-        onClose={() => { setIsDiffOpen(false); restoreEditorFocus(); }}
-        onJumpToLine={(line) => {
-          updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 }, selection: null }));
-        }}
-        onApplyDiffMarks={(marks) => {
-          updateCurrentDoc((d) => ({ ...d, diffMarks: marks }));
-        }}
-      />
+          {isDiffOpen && (
+            <DiffDialog
+              isOpen={isDiffOpen}
+              currentTitle={currentDoc.title}
+              currentText={currentDoc.buffer.getText()}
+              otherTabs={tabs
+                .filter((t) => t.id !== activeTabId)
+                .map((t) => ({ id: t.id, title: t.title, text: t.buffer.getText() }))}
+              onClose={() => { setIsDiffOpen(false); restoreEditorFocus(); }}
+              onJumpToLine={(line) => {
+                updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 }, selection: null }));
+              }}
+              onApplyDiffMarks={(marks) => {
+                updateCurrentDoc((d) => ({ ...d, diffMarks: marks }));
+              }}
+            />
+          )}
 
-      <JumpDialog
-        isOpen={isJumpOpen}
-        totalLines={currentDoc.buffer.getLineCount()}
-        currentLine={currentDoc.cursor.line}
-        onClose={() => { setIsJumpOpen(false); restoreEditorFocus(); }}
-        onJump={(line) => {
-          updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 }, selection: null }));
-        }}
-      />
+          {isJumpOpen && (
+            <JumpDialog
+              isOpen={isJumpOpen}
+              totalLines={currentDoc.buffer.getLineCount()}
+              currentLine={currentDoc.cursor.line}
+              onClose={() => { setIsJumpOpen(false); restoreEditorFocus(); }}
+              onJump={(line) => {
+                updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 }, selection: null }));
+              }}
+            />
+          )}
 
-      <NumberingDialog
-        isOpen={isNumberingOpen}
-        selectedLineCount={1}
-        onClose={() => { setIsNumberingOpen(false); restoreEditorFocus(); }}
-        onInsert={(seq) => {
-          pushUndoState();
-          const textToInsert = seq.join('\r\n');
-          currentDoc.buffer.insert(currentDoc.cursor, textToInsert);
-          updateCurrentDoc((d) => ({ ...d, isModified: true }));
-        }}
-      />
+          {isNumberingOpen && (
+            <NumberingDialog
+              isOpen={isNumberingOpen}
+              selectedLineCount={1}
+              onClose={() => { setIsNumberingOpen(false); restoreEditorFocus(); }}
+              onInsert={(seq) => {
+                pushUndoState();
+                const textToInsert = seq.join('\r\n');
+                currentDoc.buffer.insert(currentDoc.cursor, textToInsert);
+                updateCurrentDoc((d) => ({ ...d, isModified: true }));
+              }}
+            />
+          )}
 
-      <MacroDialog
-        isOpen={isMacroOpen}
-        onClose={() => { setIsMacroOpen(false); restoreEditorFocus(); }}
-        lastRecordedScript={lastMacroScript}
-        onExecute={async (script) => {
-          try {
-            pushUndoState();
-            await MacroEngine.executeMacro(script, {
-              buffer: currentDoc.buffer,
-              cursor: currentDoc.cursor,
-              selection: currentDoc.selection,
-              bookmarkManager: currentDoc.bookmarkManager,
-              setCursor: (pos) => updateCurrentDoc((d) => ({ ...d, cursor: pos })),
-              setSelection: (sel) => updateCurrentDoc((d) => ({ ...d, selection: sel })),
-              triggerChange: () => updateCurrentDoc((d) => ({ ...d, isModified: true })),
-            });
-          } catch (err: any) {
-            alert(`マクロエラー: ${err.message}`);
-          }
-        }}
-      />
+          {isMacroOpen && (
+            <MacroDialog
+              isOpen={isMacroOpen}
+              onClose={() => { setIsMacroOpen(false); restoreEditorFocus(); }}
+              lastRecordedScript={lastMacroScript}
+              onExecute={async (script) => {
+                try {
+                  pushUndoState();
+                  await MacroEngine.executeMacro(script, {
+                    buffer: currentDoc.buffer,
+                    cursor: currentDoc.cursor,
+                    selection: currentDoc.selection,
+                    bookmarkManager: currentDoc.bookmarkManager,
+                    setCursor: (pos) => updateCurrentDoc((d) => ({ ...d, cursor: pos })),
+                    setSelection: (sel) => updateCurrentDoc((d) => ({ ...d, selection: sel })),
+                    triggerChange: () => updateCurrentDoc((d) => ({ ...d, isModified: true })),
+                  });
+                } catch (err: any) {
+                  alert(`マクロエラー: ${err.message}`);
+                }
+              }}
+            />
+          )}
 
-      <PrintPreviewDialog
-        isOpen={isPrintPreviewOpen}
-        onClose={() => { setIsPrintPreviewOpen(false); restoreEditorFocus(); }}
-        buffer={currentDoc.buffer}
-        title={currentDoc.title}
-        pageSetup={pageSetup}
-        wrapColumn={activeTypeSetting.wrapConfig.wrapColumn}
-      />
+          {isPrintPreviewOpen && (
+            <PrintPreviewDialog
+              isOpen={isPrintPreviewOpen}
+              onClose={() => { setIsPrintPreviewOpen(false); restoreEditorFocus(); }}
+              buffer={currentDoc.buffer}
+              title={currentDoc.title}
+              pageSetup={pageSetup}
+              wrapColumn={activeTypeSetting.wrapConfig.wrapColumn}
+            />
+          )}
+
+          {isCommandListOpen && (
+            <CommandListDialog
+              isOpen={isCommandListOpen}
+              onClose={() => { setIsCommandListOpen(false); restoreEditorFocus(); }}
+              onExecuteCommand={handleExecuteCommand}
+            />
+          )}
+
+          {isAboutOpen && (
+            <AboutDialog isOpen={isAboutOpen} onClose={() => { setIsAboutOpen(false); restoreEditorFocus(); }} />
+          )}
+
+          {isBrowsePreviewOpen && (
+            <HtmlPreviewDialog
+              isOpen={isBrowsePreviewOpen}
+              docKey={`${currentDoc.id}:${currentDoc.title}`}
+              title={currentDoc.title}
+              content={currentDoc.buffer.getText()}
+              onClose={() => { setIsBrowsePreviewOpen(false); restoreEditorFocus(); }}
+            />
+          )}
+      </DialogErrorBoundary>
 
       <PrintDocument
         buffer={currentDoc.buffer}
@@ -4402,23 +4573,6 @@ export const App: React.FC = () => {
         fontFamily={activeTypeSetting.fontFamily}
         fontSize={activeTypeSetting.fontSize}
       />
-
-      <CommandListDialog
-        isOpen={isCommandListOpen}
-        onClose={() => { setIsCommandListOpen(false); restoreEditorFocus(); }}
-        onExecuteCommand={handleExecuteCommand}
-      />
-
-        <AboutDialog isOpen={isAboutOpen} onClose={() => { setIsAboutOpen(false); restoreEditorFocus(); }} />
-
-        <HtmlPreviewDialog
-          isOpen={isBrowsePreviewOpen}
-          docKey={`${currentDoc.id}:${currentDoc.title}`}
-          title={currentDoc.title}
-          content={currentDoc.buffer.getText()}
-          onClose={() => { setIsBrowsePreviewOpen(false); restoreEditorFocus(); }}
-        />
-      </React.Suspense>
 
       {saveConfirmState && (
         <SaveConfirmDialog

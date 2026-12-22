@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 interface FontDialogProps {
   isOpen: boolean;
@@ -36,6 +36,13 @@ export const FontDialog: React.FC<FontDialogProps> = ({
   const [selectedFont, setSelectedFont] = useState(initialFont);
   const [selectedStyle, setSelectedStyle] = useState('標準');
   const [selectedSize, setSelectedSize] = useState(currentFontSize || 13);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const matched = FONT_FAMILIES.find((f) => f.value === currentFontFamily) || FONT_FAMILIES[0];
+    setSelectedFont(matched);
+    setSelectedSize(currentFontSize || 13);
+  }, [isOpen, currentFontFamily, currentFontSize]);
 
   if (!isOpen) return null;
 

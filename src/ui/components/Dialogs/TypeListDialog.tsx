@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { DEFAULT_TYPE_SETTINGS } from '../../../core/config/TypeSettingsModel';
 import { validateTypeSettingItem } from '../../../core/config/SettingsValidator';
@@ -24,24 +24,31 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
   onUpdateList,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(activeTypeId);
-  const [openOnDoubleClick, setOpenOnDoubleClick] = useState(false);
+  const [openOnDoubleClick, setOpenOnDoubleClick] = useState(true);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ダイアログが開いた際やアクティブタイプ・リスト更新時に選択状態を同期
+  useEffect(() => {
+    if (!isOpen) return;
+    const exists = typeSettingsList.some((t) => t.id === activeTypeId);
+    setSelectedId(exists ? activeTypeId : (typeSettingsList[0]?.id || 'type-base'));
+    setIsHelpOpen(false);
+  }, [isOpen, activeTypeId, typeSettingsList]);
 
   if (!isOpen) return null;
 
   const selectedItem = typeSettingsList.find((t) => t.id === selectedId) || typeSettingsList[0] || DEFAULT_TYPE_SETTINGS[0];
-  const selectedIndex = typeSettingsList.findIndex((t) => t.id === selectedId);
+  const selectedIndex = typeSettingsList.findIndex((t) => t.id === selectedItem.id);
 
-  // 設定変更
-  const handleEdit = () => {
-    onEditType(selectedItem);
-    onClose();
+  // 設定変更（App側で一覧を閉じてタイプ別設定を開くため onClose は呼ばない）
+  const handleEdit = (target: TypeSettingItem = selectedItem) => {
+    onEditType(target);
   };
 
   // 一時適用
-  const handleApply = () => {
-    onSelectType(selectedId);
+  const handleApply = (targetId: string = selectedItem.id) => {
+    onSelectType(targetId);
     onClose();
   };
 
@@ -88,7 +95,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
         extensions: selectedItem.extensions,
       };
 
-      const newList = typeSettingsList.map((t) => (t.id === selectedId ? restoredItem : t));
+      const newList = typeSettingsList.map((t) => (t.id === selectedItem.id ? restoredItem : t));
       onUpdateList(newList);
       alert(`「${selectedItem.name}」を工場初期設定に戻しました。`);
     }
@@ -122,8 +129,11 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
     }
     const ok = window.confirm(`設定「${selectedItem.name}」を削除しますか？`);
     if (!ok) return;
-    const newList = typeSettingsList.filter((t) => t.id !== selectedId);
+    const newList = typeSettingsList.filter((t) => t.id !== selectedItem.id);
     onUpdateList(newList);
+    if (selectedItem.id === activeTypeId && newList[0]) {
+      onSelectType(newList[0].id);
+    }
     setSelectedId(newList[0].id);
   };
 
@@ -184,10 +194,29 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
       <div
         className="sakura-dialog-window"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            onClose();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (selectedIndex > 0) setSelectedId(typeSettingsList[selectedIndex - 1].id);
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (selectedIndex >= 0 && selectedIndex < typeSettingsList.length - 1) {
+              setSelectedId(typeSettingsList[selectedIndex + 1].id);
+            }
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            handleEdit();
+          }
+        }}
+        tabIndex={-1}
         style={{
-          width: '440px',
+          width: '500px',
           fontFamily: 'var(--sakura-ui-font)',
           fontSize: '12px',
+          outline: 'none',
         }}
       >
         {/* タイトルバー */}
@@ -225,7 +254,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
               }}
             >
               {typeSettingsList.map((item) => {
-                const isSelected = item.id === selectedId;
+                const isSelected = item.id === selectedItem.id;
                 const displayText = item.extensions
                   ? `${item.name} ( ${item.extensions} )`
                   : item.name;
@@ -235,10 +264,11 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
                     key={item.id}
                     onClick={() => setSelectedId(item.id)}
                     onDoubleClick={() => {
+                      setSelectedId(item.id);
                       if (openOnDoubleClick) {
-                        handleApply();
+                        handleEdit(item);
                       } else {
-                        handleEdit();
+                        handleApply(item.id);
                       }
                     }}
                     style={{
@@ -261,7 +291,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
             {/* 右側: 縦並びボタン群 (サクラエディタ実機完全準拠) */}
             <div
               style={{
-                width: '105px',
+                width: '155px',
                 flexShrink: 0,
                 display: 'flex',
                 flexDirection: 'column',
@@ -272,11 +302,11 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
               <button
                 className="sakura-dialog-btn primary"
                 style={{ width: '100%' }}
-                onClick={handleEdit}
+                onClick={() => handleEdit()}
               >
                 設定変更(S)...
               </button>
-              <button className="sakura-dialog-btn" style={{ width: '100%' }} onClick={handleApply}>
+              <button className="sakura-dialog-btn" style={{ width: '100%' }} onClick={() => handleApply()}>
                 一時適用(R)
               </button>
               <button className="sakura-dialog-btn" style={{ width: '100%' }} onClick={onClose}>

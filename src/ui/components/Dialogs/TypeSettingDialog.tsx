@@ -396,7 +396,13 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
           <div className="sakura-dialog-titlebar" style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>タイプ別設定</span>
             <div style={{ display: 'flex', gap: '2px' }}>
-              <span style={{ cursor: 'pointer', padding: '0 4px', fontSize: '11px' }} title="ヘルプ">?</span>
+              <span
+                style={{ cursor: 'pointer', padding: '0 4px', fontSize: '11px' }}
+                title="ヘルプ"
+                onClick={() => setIsHelpOpen((prev) => !prev)}
+              >
+                ?
+              </span>
               <span style={{ cursor: 'pointer', padding: '0 4px', fontSize: '11px' }} onClick={onClose}>✕</span>
             </div>
           </div>

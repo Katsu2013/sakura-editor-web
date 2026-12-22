@@ -19,6 +19,7 @@ import {
   BmNextIcon,
   BmPrevIcon,
   BmClearIcon,
+  TypeListIcon,
   TypeSettingsIcon,
   CommonSettingsIcon,
 } from './Icons/SakuraIcons';
@@ -78,6 +79,7 @@ export const ToolBar: React.FC<ToolBarProps> = ({
   onBookmarkPrev,
   onBookmarkNext,
   onBookmarkClear,
+  onTypeList,
   onTypeSettings,
   onCommonSettings,
   canUndo = true,
@@ -316,12 +318,18 @@ export const ToolBar: React.FC<ToolBarProps> = ({
 
       <div className="sakura-tool-separator" />
 
-      {/* ===== グループ 6: タイプ別設定、共通設定 ===== */}
-      <button className="sakura-tool-btn" title={tt('タイプ別設定...')} onClick={onTypeSettings}>
+      {/* ===== グループ 6: タイプ別設定一覧、タイプ別設定、共通設定 ===== */}
+      {onTypeList && (
+        <button className="sakura-tool-btn" title={tt('タイプ別設定一覧... (Ctrl+4)')} onClick={onTypeList}>
+          <TypeListIcon size={16} />
+        </button>
+      )}
+
+      <button className="sakura-tool-btn" title={tt('タイプ別設定... (Ctrl+5)')} onClick={onTypeSettings}>
         <TypeSettingsIcon size={16} />
       </button>
 
-      <button className="sakura-tool-btn" title={tt('共通設定...')} onClick={onCommonSettings}>
+      <button className="sakura-tool-btn" title={tt('共通設定... (Ctrl+6)')} onClick={onCommonSettings}>
         <CommonSettingsIcon size={16} />
       </button>
     </div>
