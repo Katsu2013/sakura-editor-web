@@ -266,6 +266,11 @@ textarea,
   overflow: hidden;
 }
 
+.sakura-dialog-window.is-dragging {
+  will-change: transform;
+  box-shadow: 5px 5px 14px rgba(0, 0, 0, 0.45);
+}
+
 .sakura-dialog-titlebar {
   background: linear-gradient(to right, #0055ea, #3388ff);
   color: #ffffff;
@@ -276,6 +281,8 @@ textarea,
   align-items: center;
   flex-shrink: 0;
   user-select: none;
+  cursor: move;
+  touch-action: none;
 }
 
 .sakura-dialog-body {

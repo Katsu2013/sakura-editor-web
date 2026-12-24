@@ -22,6 +22,7 @@ import { TextTransform } from './core/transform/TextTransform';
 import { MacroEngine, MacroRecorder, formatSakuraMacroString } from './core/macro/MacroEngine';
 import { SakuraIni } from './core/config/SakuraIni';
 import { SessionStore, type PersistedTabState } from './core/storage/SessionStore';
+import { installDialogDragSupport } from './ui/utils/DialogDragManager';
 import { MenuBar, type MenuGroup } from './ui/components/MenuBar';
 import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
@@ -1383,6 +1384,9 @@ export const App: React.FC = () => {
       window.removeEventListener('drop', handleDrop);
     };
   }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab]);
+
+  // 全ダイアログのタイトルバードラッグ移動サポートを有効化
+  useEffect(() => installDialogDragSupport(), []);
 
   // 自動保存・IndexedDB セッション永続化用参照
   const tabsRef = useRef<TabDoc[]>(tabs);
