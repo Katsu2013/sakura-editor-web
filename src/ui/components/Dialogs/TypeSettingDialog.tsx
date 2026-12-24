@@ -7,8 +7,14 @@ import {
   type RegexKeywordEntry,
 } from '../../../core/config/TypeSettingsModel';
 import { KeywordDialog } from './KeywordDialog';
+import { FontDialog } from './FontDialog';
 import { SakuraIni } from '../../../core/config/SakuraIni';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
+import {
+  SAKURA_OUTLINE_TYPES,
+  SAKURA_STANDARD_OUTLINE_OPTIONS,
+  outlineIdToKey,
+} from '../../../core/outline/OutlineAnalyzer';
 
 interface TypeSettingDialogProps {
   isOpen: boolean;
@@ -31,6 +37,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const [data, setData] = useState<TypeSettingItem>(typeItem);
   const [selectedColorKey, setSelectedColorKey] = useState<string>('text');
   const [isKeywordDialogDocOpen, setIsKeywordDialogDocOpen] = useState<boolean>(false);
+  const [isTypeFontDialogOpen, setIsTypeFontDialogOpen] = useState<boolean>(false);
 
   // 支援タブの状態 (media_1791380216635.png準拠)
   const [supportWordFile, setSupportWordFile] = useState('');
@@ -79,7 +86,13 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const fileInputColorImportRef = React.useRef<HTMLInputElement>(null);
   const fileInputBgImageRef = React.useRef<HTMLInputElement>(null);
 
-  const [outlineRuleFile, setOutlineRuleFile] = useState('');
+  const [outlineRuleFile, setOutlineRuleFile] = useState(typeItem.outlineRuleFilename || '');
+  const [outlineRuleContent, setOutlineRuleContent] = useState(typeItem.outlineRuleContent || '');
+  const [lastStandardOutlineId, setLastStandardOutlineId] = useState<number>(
+    typeItem.defaultOutline !== undefined && typeItem.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE
+      ? typeItem.defaultOutline
+      : SAKURA_OUTLINE_TYPES.TEXT
+  );
   const [keywordSet1, setKeywordSet1] = useState(typeItem.keywordSet1 ?? '');
   const [keywordSets2to10, setKeywordSets2to10] = useState<string[]>(typeItem.keywordSets2to10 || Array(9).fill(''));
   const [commentStyle, setCommentStyle] = useState<CommentStyleSetting>(typeItem.commentStyle || {});
@@ -99,6 +112,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     setKeywordSet1(typeItem.keywordSet1 ?? '');
     setKeywordSets2to10(typeItem.keywordSets2to10 || Array(9).fill(''));
     setCommentStyle(typeItem.commentStyle || {});
+    setOutlineRuleFile(typeItem.outlineRuleFilename || '');
+    setOutlineRuleContent(typeItem.outlineRuleContent || '');
+    if (typeItem.defaultOutline !== undefined && typeItem.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE) {
+      setLastStandardOutlineId(typeItem.defaultOutline);
+    }
     setUseRegexKeywords(!!typeItem.useRegexKeywords);
     const syncedRegex = typeItem.regexKeywords || [];
     setRegexList(syncedRegex);
@@ -212,7 +230,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeName = data.name.replace(/[\\/:*?"<>|]/g, '_');
+    const safeName = SakuraIni.sanitizeConfigFileName(data.name);
     a.download = `${safeName}.rkw`;
     a.click();
     URL.revokeObjectURL(url);
@@ -335,7 +353,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeName = data.name.replace(/[\\/:*?"<>|]/g, '_');
+    const safeName = SakuraIni.sanitizeConfigFileName(data.name);
     a.download = `${safeName}.col`;
     a.click();
     URL.revokeObjectURL(url);
@@ -374,12 +392,51 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     }
   };
 
-  // アウトラインルールファイル選択
-  const handleOutlineFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // アウトラインルールファイル選択 (.rule / .rul / Shift_JIS・UTF-8 自動判別)
+  const handleOutlineFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setOutlineRuleFile(`(選択済み) ${file.name}`);
+    if (!file) return;
+    if (!checkConfigFileSize(file)) {
+      if (fileInputOutlineRef.current) fileInputOutlineRef.current.value = '';
+      return;
     }
+    try {
+      const content = await SakuraIni.readConfigFileText(file);
+      setOutlineRuleFile(file.name);
+      setOutlineRuleContent(content);
+      setData((prev) => ({
+        ...prev,
+        defaultOutline: SAKURA_OUTLINE_TYPES.FILE,
+        outlineRule: 'file',
+        outlineRuleFilename: file.name,
+        outlineRuleContent: content,
+      }));
+    } catch {
+      alert('ルールファイルの読み込みに失敗しました。');
+    } finally {
+      if (fileInputOutlineRef.current) fileInputOutlineRef.current.value = '';
+    }
+  };
+
+  // アウトラインルールファイルエクスポート (.rule / UTF-8 BOM + CRLF)
+  const handleExportOutlineRule = () => {
+    const exported = SakuraIni.exportOutlineRuleFile({
+      ...data,
+      defaultOutline: SAKURA_OUTLINE_TYPES.FILE,
+      outlineRuleFilename: outlineRuleFile,
+      outlineRuleContent,
+    });
+    if (!exported) {
+      alert('エクスポート可能なルールファイル本文が設定されていません。');
+      return;
+    }
+    const blob = SakuraIni.createConfigBlob(exported.content);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = exported.fileName;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   // 背景画像ファイル選択
@@ -393,6 +450,8 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const handleOk = () => {
     const updatedItem: TypeSettingItem = {
       ...data,
+      outlineRuleFilename: outlineRuleFile,
+      outlineRuleContent,
       keywordSet1,
       keywordSets2to10,
       commentStyle,
@@ -637,51 +696,102 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
 
                       {/* 右列: アウトライン解析 & フォント & 禁則処理 */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {/* アウトライン解析方法 */}
+                        {/* アウトライン解析方法 (本家 Ver. 2.4.3.7173 EOutlineType + ルールファイル完全準拠) */}
                         <fieldset className="win32-groupbox" style={{ padding: '6px 8px' }}>
                           <legend>アウトライン解析方法</legend>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <input type="radio" name="outlineType" defaultChecked />
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
+                              <input
+                                type="radio"
+                                name="outlineType"
+                                checked={data.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE}
+                                onChange={() => {
+                                  setData({
+                                    ...data,
+                                    defaultOutline: lastStandardOutlineId,
+                                    outlineRule: outlineIdToKey(lastStandardOutlineId),
+                                  });
+                                }}
+                              />
                               標準ルール(B):
                             </label>
                             <select
-                              value={data.outlineRule}
-                              onChange={(e) => setData({ ...data, outlineRule: e.target.value })}
+                              value={
+                                data.defaultOutline !== undefined && data.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE
+                                  ? data.defaultOutline
+                                  : lastStandardOutlineId
+                              }
+                              disabled={data.defaultOutline === SAKURA_OUTLINE_TYPES.FILE}
+                              onChange={(e) => {
+                                const nextId = parseInt(e.target.value, 10);
+                                setLastStandardOutlineId(nextId);
+                                setData({
+                                  ...data,
+                                  defaultOutline: nextId,
+                                  outlineRule: outlineIdToKey(nextId),
+                                });
+                              }}
                               style={{ marginLeft: '16px', padding: '1px' }}
                             >
-                              <option value="text">テキスト</option>
-                              <option value="cpp">C/C++</option>
-                              <option value="java">Java</option>
-                              <option value="html">HTML</option>
-                              <option value="python">Python</option>
-                              <option value="markdown">Markdown</option>
+                              {SAKURA_STANDARD_OUTLINE_OPTIONS.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
                             </select>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
-                              <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <input type="radio" name="outlineType" /> ルールファイル(D)
+                              <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                                <input
+                                  type="radio"
+                                  name="outlineType"
+                                  checked={data.defaultOutline === SAKURA_OUTLINE_TYPES.FILE}
+                                  onChange={() => {
+                                    setData({
+                                      ...data,
+                                      defaultOutline: SAKURA_OUTLINE_TYPES.FILE,
+                                      outlineRule: 'file',
+                                    });
+                                  }}
+                                />
+                                ルールファイル(D)
                               </label>
                               <input
                                 type="text"
                                 value={outlineRuleFile}
-                                onChange={(e) => setOutlineRuleFile(e.target.value)}
-                                placeholder="C:\Sakura\rules\custom.rule"
-                                style={{ flex: 1, padding: '1px' }}
+                                disabled={data.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE}
+                                onChange={(e) => {
+                                  setOutlineRuleFile(e.target.value);
+                                  setData({ ...data, outlineRuleFilename: e.target.value });
+                                }}
+                                placeholder="例: Markdown.rule"
+                                style={{ flex: 1, minWidth: 0, padding: '1px' }}
                               />
                               <input
                                 ref={fileInputOutlineRef}
                                 type="file"
-                                accept=".rule,.txt"
+                                accept=".rule,.rul,.txt"
                                 style={{ display: 'none' }}
                                 onChange={handleOutlineFileChange}
                               />
                               <button
                                 className="sakura-dialog-btn"
+                                disabled={data.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE}
                                 style={{ padding: '0 4px' }}
+                                title="本家サクラエディタ互換ルールファイル (.rule / .rul) を読み込み"
                                 onClick={() => fileInputOutlineRef.current?.click()}
                               >
                                 (1)...
                               </button>
+                              {data.defaultOutline === SAKURA_OUTLINE_TYPES.FILE && outlineRuleContent.trim() && (
+                                <button
+                                  className="sakura-dialog-btn"
+                                  style={{ padding: '0 4px', fontSize: '10px' }}
+                                  title="現在のルールファイルを .rule 形式で保存"
+                                  onClick={handleExportOutlineRule}
+                                >
+                                  出力
+                                </button>
+                              )}
                             </div>
                           </div>
                         </fieldset>
@@ -689,24 +799,37 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                         {/* タイプ別フォント */}
                         <fieldset className="win32-groupbox" style={{ padding: '6px 8px' }}>
                           <legend>タイプ別フォント</legend>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <input type="checkbox" defaultChecked /> 使用する(G)
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '3px', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={!!data.useTypeFont}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setData({
+                                    ...data,
+                                    useTypeFont: checked,
+                                    typeFontFaceName: checked
+                                      ? (data.typeFontFaceName || data.fontFamily || 'ＭＳ ゴシック')
+                                      : '',
+                                  });
+                                }}
+                              />
+                              使用する(G)
                             </label>
                             <button
                               className="sakura-dialog-btn"
-                              onClick={() => {
-                                const newFamily = window.prompt('フォント名を入力してください:', data.fontFamily || 'MS Gothic');
-                                if (newFamily) {
-                                  const newSize = window.prompt('フォントサイズ (pt):', String(data.fontSize || 13));
-                                  const sz = parseInt(newSize || '13', 10);
-                                  setData({ ...data, fontFamily: newFamily, fontSize: isNaN(sz) ? 13 : sz });
-                                }
-                              }}
+                              disabled={!data.useTypeFont}
+                              onClick={() => setIsTypeFontDialogOpen(true)}
                             >
                               フォント(F)...
                             </button>
                           </div>
+                          {data.useTypeFont && (
+                            <div style={{ fontSize: '10px', color: '#444444', marginTop: '4px' }}>
+                              {data.typeFontFaceName || data.fontFamily || 'ＭＳ ゴシック'} / {data.fontSize}pt
+                            </div>
+                          )}
                         </fieldset>
 
                         {/* 禁則処理 */}
@@ -2249,6 +2372,23 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
         isOpen={isKeywordDialogDocOpen}
         onClose={() => setIsKeywordDialogDocOpen(false)}
         onApply={(kwSet) => setKeywordSet1(kwSet)}
+      />
+
+      {/* タイプ別フォント選択 子ダイアログ (単一フォント名1種類のみ設定) */}
+      <FontDialog
+        isOpen={isTypeFontDialogOpen}
+        currentFontFamily={data.typeFontFaceName || data.fontFamily || 'ＭＳ ゴシック'}
+        currentFontSize={data.fontSize || 14}
+        onClose={() => setIsTypeFontDialogOpen(false)}
+        onApply={(fontFaceName, fontSize) => {
+          setData({
+            ...data,
+            useTypeFont: true,
+            typeFontFaceName: fontFaceName,
+            fontFamily: fontFaceName,
+            fontSize,
+          });
+        }}
       />
     </>
   );

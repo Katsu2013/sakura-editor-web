@@ -8,12 +8,26 @@ export interface FontMetricsInfo {
 }
 
 export class FontMetrics {
-  public static getMetrics(fontFamily: string = "'MS Gothic', 'BIZ UDGothic', monospace", fontSize: number = 14): FontMetricsInfo {
+  /**
+   * 単一フォント名 (例: 'ＭＳ ゴシック', 'BIZ UDGothic', 'Consolas') を
+   * Canvas 描画用の安全な CSS font-family へ変換する
+   */
+  public static toCssFontFamily(fontFamily: string = 'ＭＳ ゴシック'): string {
+    const trimmed = (fontFamily || '').trim();
+    if (!trimmed) return '"ＭＳ ゴシック", monospace';
+    if (trimmed.includes(',')) return trimmed;
+    const unquoted = trimmed.replace(/^["']|["']$/g, '');
+    if (/^(monospace|sans-serif|serif)$/i.test(unquoted)) return unquoted;
+    return `"${unquoted.replace(/"/g, '')}", monospace`;
+  }
+
+  public static getMetrics(fontFamily: string = 'ＭＳ ゴシック', fontSize: number = 14): FontMetricsInfo {
+    const cssFontFamily = FontMetrics.toCssFontFamily(fontFamily);
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       return {
-        fontFamily,
+        fontFamily: cssFontFamily,
         fontSize,
         charWidth: fontSize * 0.6,
         fullCharWidth: fontSize * 1.2,
@@ -22,7 +36,7 @@ export class FontMetrics {
       };
     }
 
-    ctx.font = `${fontSize}px ${fontFamily}`;
+    ctx.font = `${fontSize}px ${cssFontFamily}`;
     // 半角 'M' の幅を基準に測定
     const halfMeasure = ctx.measureText('M');
     // 全角 'あ' の幅を基準に測定
@@ -35,7 +49,7 @@ export class FontMetrics {
     const baseline = Math.round(fontSize * 1.1);
 
     const metrics: FontMetricsInfo = {
-      fontFamily,
+      fontFamily: cssFontFamily,
       fontSize,
       charWidth,
       fullCharWidth,

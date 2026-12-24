@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { DEFAULT_TYPE_SETTINGS } from '../../../core/config/TypeSettingsModel';
+import { DEFAULT_COMMON_SETTINGS } from '../../../core/config/CommonSettingsModel';
 import { SakuraIni } from '../../../core/config/SakuraIni';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
@@ -8,6 +9,7 @@ interface TypeListDialogProps {
   isOpen: boolean;
   typeSettingsList: TypeSettingItem[];
   activeTypeId: string;
+  keywordSets?: ReadonlyArray<{ name: string; caseSensitive: boolean; keywords: string[] }>;
   onClose: () => void;
   onSelectType: (id: string) => void;
   onEditType: (typeItem: TypeSettingItem) => void;
@@ -18,6 +20,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
   isOpen,
   typeSettingsList,
   activeTypeId,
+  keywordSets,
   onClose,
   onSelectType,
   onEditType,
@@ -137,20 +140,86 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
     setSelectedId(newList[0].id);
   };
 
-  // エクスポート (本家サクラエディタ Ver. 2.4.3 準拠 .ini / UTF-8 BOM + CRLF)
+  // エクスポート (本家サクラエディタ Ver. 2.4.3.7173 準拠 .ini + 関連 .kwd / UTF-8 BOM + CRLF)
   const handleExport = () => {
     try {
-      const exportData = SakuraIni.exportTypeSettingToIni(selectedItem);
+      const effectiveKeywordSets = keywordSets && keywordSets.length > 0
+        ? keywordSets
+        : DEFAULT_COMMON_SETTINGS.keyword.sets;
+
+      // localStorage にユーザー編集済みキーワードセットがあればマージ
+      const mergedKeywordSets = effectiveKeywordSets.map((s) => ({ ...s }));
+      try {
+        const savedKwd = localStorage.getItem('sakura_keyword_sets_data');
+        if (savedKwd) {
+          const parsed = JSON.parse(savedKwd) as Record<string, { matchCase?: boolean; keywords?: string[] }>;
+          for (const [k, v] of Object.entries(parsed)) {
+            const idx = mergedKeywordSets.findIndex((s) => s.name.trim().toLowerCase() === k.trim().toLowerCase());
+            if (idx >= 0) {
+              mergedKeywordSets[idx] = {
+                ...mergedKeywordSets[idx],
+                caseSensitive: v.matchCase ?? mergedKeywordSets[idx].caseSensitive,
+                keywords: Array.isArray(v.keywords) ? v.keywords : mergedKeywordSets[idx].keywords,
+              };
+            } else if (Array.isArray(v.keywords)) {
+              mergedKeywordSets.push({
+                name: k,
+                caseSensitive: v.matchCase ?? true,
+                keywords: v.keywords,
+              });
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      const exportData = SakuraIni.exportTypeSettingToIni(selectedItem, {
+        typeIndex: selectedIndex >= 0 ? selectedIndex : undefined,
+        keywordSets: mergedKeywordSets,
+      });
       const blob = SakuraIni.createConfigBlob(exportData);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const safeName = selectedItem.name.replace(/[\\/:*?"<>|]/g, '_');
+      const safeName = SakuraIni.sanitizeConfigFileName(selectedItem.name);
       a.download = `${safeName}.ini`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+
+      // 本家サクラエディタ同様、紐付いている強調キーワードセットの .kwd も自動出力
+      const linkedKwds = SakuraIni.exportLinkedKeywordFiles(selectedItem, mergedKeywordSets);
+      linkedKwds.forEach((kwdFile, offset) => {
+        window.setTimeout(() => {
+          const kwdBlob = SakuraIni.createConfigBlob(kwdFile.content);
+          const kwdUrl = URL.createObjectURL(kwdBlob);
+          const link = document.createElement('a');
+          link.href = kwdUrl;
+          link.download = kwdFile.fileName;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(kwdUrl);
+        }, (offset + 1) * 150);
+      });
+
+      // ルールファイル (OUTLINE_FILE=12) が設定されている場合は .rule ファイルも同時出力
+      const ruleFile = SakuraIni.exportOutlineRuleFile(selectedItem);
+      if (ruleFile) {
+        window.setTimeout(() => {
+          const ruleBlob = SakuraIni.createConfigBlob(ruleFile.content);
+          const ruleUrl = URL.createObjectURL(ruleBlob);
+          const link = document.createElement('a');
+          link.href = ruleUrl;
+          link.download = ruleFile.fileName;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(ruleUrl);
+        }, (linkedKwds.length + 1) * 150);
+      }
     } catch (e: any) {
       alert('エクスポートに失敗しました: ' + e.message);
     }

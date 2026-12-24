@@ -32,7 +32,7 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(ini).toContain('szBlockCommentFrom=<!--');
     expect(ini).toContain('szBlockCommentTo=-->');
     expect(ini).toContain('bUseRegexKeyword=1');
-    expect(ini).toContain('nInts=0,80,0,2,-1,-1,0,1,1,0,0,0');
+    expect(ini).toContain('nInts=23,10240,0,2,-1,-1,0,1,1,0,0,0');
     // 本家 Ver. 2.4.3.7173 正式識別子 (CMT / LNO / MRK / NUM / BRC / EOL / SQT / WQT)
     expect(ini).toContain('C[CMT]=');
     expect(ini).toContain('C[LNO]=');
@@ -42,8 +42,8 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(ini).toContain('C[EOL]=');
     expect(ini).toContain('C[SQT]=');
     expect(ini).toContain('C[WQT]=');
-    // 青 #0000cc -> BBGGRR cc0000, クリーム #ffffef -> efffff
-    expect(ini).toContain('C[RK1]=1,1,cc0000,efffff,0');
+    // 青 #0000cc -> BBGGRR cc0000, 本家標準背景 #fffbf0 -> f0fbff
+    expect(ini).toContain('C[RK1]=1,1,cc0000,f0fbff,0');
     expect(ini).toContain('RxKey[001]=RK1,/^#{1,6}\\s+.*$/k');
 
     const restored = SakuraIni.parseTypeSettingFromIni(ini);
@@ -123,27 +123,27 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(col).toContain('C[MRK]=');
     expect(col).toContain('C[KWA]=');
     expect(col).toContain('C[RKA]=');
-    // URL #0000ee -> BBGGRR ee0000, クリーム #ffffef -> efffff
-    expect(col).toContain('C[URL]=1,0,ee0000,efffff,1');
-    expect(col).toContain('C[RK1]=1,1,cc0000,efffff,0');
+    // URL #0000ff -> BBGGRR ff0000, 本家標準背景 #fffbf0 -> f0fbff
+    expect(col).toContain('C[URL]=1,0,ff0000,f0fbff,1');
+    expect(col).toContain('C[RK1]=1,1,cc0000,f0fbff,0');
 
     const parsed = SakuraIni.parseColorsFromCol(col);
     expect(parsed).not.toBeNull();
     expect(parsed!.url.underline).toBe(true);
-    expect(parsed!.url.fg).toBe('#0000ee');
+    expect(parsed!.url.fg).toBe('#0000ff');
     expect(parsed!.regex1.fg).toBe('#0000cc');
     expect(parsed!.regex1.bold).toBe(true);
     expect(parsed!.halfSpace.show).toBe(false);
   });
 
-  it('exports .rkw with Japanese color names and parses Japanese names, RK codes, and numeric indices', () => {
+  it('exports .rkw with authentic Sakura color codes (RK1/URL) and parses codes, Japanese names, and numeric indices', () => {
     const entries = [
       { id: '1', pattern: '/^#{1,6}\\s+.*$/k', colorName: '正規表現キーワード1' },
       { id: '2', pattern: '/https?:\\/\\/\\S+/k', colorName: 'URL' },
     ];
     const rkw = SakuraIni.exportRegexKeywordsToRkw(entries, 'Markdown');
     expect(rkw).toContain('// 正規表現キーワード Ver1');
-    expect(rkw).toContain('RxKey[000]=正規表現キーワード1,/^#{1,6}\\s+.*$/k');
+    expect(rkw).toContain('RxKey[000]=RK1,/^#{1,6}\\s+.*$/k');
     expect(rkw).toContain('RxKey[001]=URL,/https?:\\/\\/\\S+/k');
 
     const parsed = SakuraIni.parseRegexKeywordsFromRkw(rkw);
@@ -156,6 +156,7 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
       'RxKey[000]=29,/^# .*/k',
       'RxKey[001]=12,/https?:\\/\\/.+/k',
       'RxKey[002]=RK3,/TODO/ki',
+      'RxKey[003]=正規表現キーワード2,/^>/k',
     ].join('\r\n');
     expect(
       SakuraIni.parseRegexKeywordsFromRkw(mixedInput).map(({ pattern, colorName }) => ({ pattern, colorName }))
@@ -163,6 +164,26 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
       { pattern: '/^# .*/k', colorName: '正規表現キーワード1' },
       { pattern: '/https?:\\/\\/.+/k', colorName: 'URL' },
       { pattern: '/TODO/ki', colorName: '正規表現キーワード3' },
+      { pattern: '/^>/k', colorName: '正規表現キーワード2' },
+    ]);
+  });
+
+  it('exports and parses .khp keyword help files in authentic " /// " format with comma aliases and \\n escapes', () => {
+    const khp = SakuraIni.exportKeyHelpToKhp(
+      [
+        { keyword: 'PC,パソコン', description: '個人用計算機\nPersonal Computer' },
+        { keyword: 'Sakura', description: 'サクラエディタ' },
+      ],
+      'サンプル'
+    );
+    expect(khp).toContain('; サンプル キーワードヘルプ辞書ファイル');
+    expect(khp).toContain('PC,パソコン /// 個人用計算機\\nPersonal Computer');
+
+    const parsed = SakuraIni.parseKeyHelpFromKhp(khp);
+    expect(parsed).toEqual([
+      { keyword: 'PC', description: '個人用計算機\nPersonal Computer' },
+      { keyword: 'パソコン', description: '個人用計算機\nPersonal Computer' },
+      { keyword: 'Sakura', description: 'サクラエディタ' },
     ]);
   });
 
@@ -265,12 +286,15 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     });
   });
 
-  it('exports and round-trips .key (KeyBind) and .mnu (MainMenu / CustMenu) files', () => {
-    const keyStr = SakuraIni.exportKeyBindingsToKey({ save: 'Ctrl+S', 'save-as': 'Shift+Ctrl+S' });
+  it('exports and round-trips authentic Ver. 2.4.3.7173 .key (Ver2 KeyBind) and .mnu (MM / CustMenu nCMIF) files', () => {
+    const keyStr = SakuraIni.exportKeyBindingsToKey({ save: 'Ctrl+S', 'save-as': 'Shift+Ctrl+S', new: 'Ctrl+N' });
+    expect(keyStr).toContain('// テキストエディタキー設定 Ver2 Count=2');
     expect(keyStr).toContain('[KeyBind]');
-    expect(keyStr).toContain('save=Ctrl+S');
+    expect(keyStr).toContain('KeyBind[000]=004E,0,0,FileNew,0,0,0,0,0,N');
+    expect(keyStr).toContain('KeyBind[001]=0053,0,0,FileSave,FileSaveAsDialog,0,0,0,0,S');
+    expect(keyStr).toContain('vStructureVersion=182');
     const parsedKey = SakuraIni.parseKeyBindingsFromKey(keyStr);
-    expect(parsedKey).toEqual({ save: 'Ctrl+S', 'save-as': 'Shift+Ctrl+S' });
+    expect(parsedKey).toEqual({ new: 'Ctrl+N', save: 'Ctrl+S', 'save-as': 'Shift+Ctrl+S' });
 
     const mnuTree = [
       {
@@ -284,26 +308,36 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
       },
     ];
     const mnuStr = SakuraIni.exportMainMenuToMnu(mnuTree);
-    expect(mnuStr).toContain('[MainMenu]');
-    expect(mnuStr).toContain('Item[00_001]=SEP,---');
+    expect(mnuStr.startsWith('; メインメニュー設定 Ver1\r\n\r\n[MainMenu]\r\n')).toBe(true);
+    expect(mnuStr).toContain('MM[000]=0,0,0,F,ファイル(F)');
+    expect(mnuStr).toContain('MM[001]=1,1,30101,N,新規作成(N)');
+    expect(mnuStr).toContain('MM[002]=1,2,0,,');
+    expect(mnuStr).toContain('MM[003]=1,1,30103,S,上書き保存(S)');
     const parsedMnu = SakuraIni.parseMainMenuFromMnu(mnuStr);
     expect(parsedMnu).not.toBeNull();
-    expect(parsedMnu![0].id).toBe('file');
+    expect(parsedMnu![0].label).toBe('ファイル(F)');
+    expect(parsedMnu![0].children?.[0].id).toBe('new');
     expect(parsedMnu![0].children?.[1].isSeparator).toBe(true);
     expect(parsedMnu![0].children?.[2].id).toBe('save');
 
     const custItems = [
-      { id: 'undo', name: '元に戻す' },
+      { id: 'undo', name: '元に戻す(U)' },
       { id: 'sep-0', name: '---', isSeparator: true },
-      { id: 'copy', name: 'コピー' },
+      { id: 'copy', name: 'コピー(C)' },
     ];
     const custStr = SakuraIni.exportCustMenuToMnu(custItems, 1);
-    expect(custStr).toContain('[CustMenu_1]');
+    expect(custStr.startsWith('; カスタムメニュー設定 Ver1\r\n\r\n[CustMenu]\r\n')).toBe(true);
+    expect(custStr).toContain('szCMName[01]=カスタムメニュー1');
+    expect(custStr).toContain('nCMIF[01][00]=30201');
+    expect(custStr).toContain('cCMIK[01][00]=U');
+    expect(custStr).toContain('nCMIF[01][01]=0');
+    expect(custStr).toContain('nCMIF[01][02]=30212');
     const parsedCust = SakuraIni.parseCustMenuFromMnu(custStr);
     expect(parsedCust).not.toBeNull();
     expect(parsedCust!.length).toBe(3);
+    expect(parsedCust![0].id).toBe('undo');
     expect(parsedCust![1].isSeparator).toBe(true);
-    expect(parsedCust![2]).toEqual({ id: 'copy', name: 'コピー' });
+    expect(parsedCust![2]).toEqual({ id: 'copy', name: 'コピー(C)' });
   });
 
   it('parses real Sakura Editor 2.4.3.7173 exported C/C++.ini with nInts, [TypeEx], and [Info] vStructureVersion=182', () => {
@@ -370,5 +404,110 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(ini).toContain('RxKey[000]=RK1,/^TODO:.*$/k');
     expect(ini).toContain('RxKey[001]=URL,/https?:\\/\\/.+/k');
     expect(ini.indexOf('RxKey[000]=')).toBeLessThan(ini.indexOf('bAutoIndent='));
+  });
+
+  it('matches authentic Sakura Editor 32-bit Ver. 2.4.3.7173 exports for テキスト, C/C++, and HTML', () => {
+    expect(SakuraIni.sanitizeConfigFileName('C/C++')).toBe('C／C++');
+
+    const textType = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const cppType = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-cpp')!;
+    const htmlType = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-html')!;
+
+    const textIni = SakuraIni.exportTypeSettingToIni(textType, { typeIndex: 1 });
+    expect(textIni).toContain('id=1\r\n');
+    expect(textIni).toContain('nInts=1,120,0,4,-1,-1,0,1,1,0,0,0\r\n');
+    expect(textIni).toContain('nDefaultOutline=3\r\n');
+    expect(textIni).toContain('bUseRegexKeyword=1\r\n');
+    expect(textIni).toContain('RxKey[000]=URL,/(?<=")(\\b[a-zA-Z]:|\\B\\\\\\\\)[^"\\r\\n]*/k\r\n');
+    expect(textIni).toContain('RxKey[001]=URL,/(\\b[a-zA-Z]:\\\\|\\B\\\\\\\\)[\\w\\-_.\\\\\\/$%~]*/k\r\n');
+    expect(textIni).toContain('C[BRC]=0,1,000080,f0fbff,0\r\n');
+    expect(textIni).toContain('C[SQT]=0,0,808040,f0fbff,0\r\n');
+    expect(textIni).toContain('C[WQT]=0,0,400080,f0fbff,0\r\n');
+    expect(textIni).toContain('C[RK1]=0,0,ff0000,f0fbff,0\r\n');
+    expect(textIni).toContain('lfFaceName=\r\n');
+    expect(textIni).toContain('szTabViewString=^       \r\n');
+    expect(textIni).toContain('szTypeExts=txt,log,1st,err,ps\r\n');
+    expect(textIni).not.toContain('[TypeEx]');
+
+    const cppIni = SakuraIni.exportTypeSettingToIni(cppType, { typeIndex: 2 });
+    expect(cppIni).toContain('id=2\r\n');
+    expect(cppIni).toContain('nInts=2,10240,0,4,0,-1,0,1,1,0,0,0\r\n');
+    expect(cppIni).toContain('nDefaultOutline=1\r\n');
+    expect(cppIni).toContain('nSmartIndent=1\r\n');
+    expect(cppIni).toContain('bStringLineOnly=1\r\n');
+    expect(cppIni).toContain('C[BRC]=1,1,000080,f0fbff,0\r\n');
+    expect(cppIni).toContain('C[NUM]=1,0,0000eb,f0fbff,0\r\n');
+    expect(cppIni).toContain('C[SQT]=1,0,808040,f0fbff,0\r\n');
+    expect(cppIni).toContain('C[WQT]=1,0,400080,f0fbff,0\r\n');
+    expect(cppIni).toContain('szBlockCommentFrom2=#if 0\r\n');
+    expect(cppIni).toContain('szBlockCommentTo2=#endif\r\n');
+    expect(cppIni).toContain('[TypeEx]\r\nszKeywordCase[1]=1\r\nszKeywordFile[1]=C／C++.kwd\r\nszKeyword[1]=C/C++\r\n');
+
+    const htmlIni = SakuraIni.exportTypeSettingToIni(htmlType, { typeIndex: 3 });
+    expect(htmlIni).toContain('id=3\r\n');
+    expect(htmlIni).toContain('nInts=3,10240,0,4,1,-1,2,1,1,0,0,0\r\n');
+    expect(htmlIni).toContain('nDefaultOutline=10\r\n');
+    expect(htmlIni).toContain('bStringLineOnly=1\r\n');
+    expect(htmlIni).toContain('C[BRC]=0,1,000080,f0fbff,0\r\n');
+    expect(htmlIni).toContain('C[NUM]=0,0,0000eb,f0fbff,0\r\n');
+    expect(htmlIni).toContain('C[SQT]=1,0,808040,f0fbff,0\r\n');
+    expect(htmlIni).toContain('C[WQT]=1,0,400080,f0fbff,0\r\n');
+    expect(htmlIni).toContain('szTypeExts=html,htm,shtml,plg\r\n');
+    expect(htmlIni).toContain('[TypeEx]\r\nszKeywordCase[1]=0\r\nszKeywordFile[1]=HTML.kwd\r\nszKeyword[1]=HTML\r\n');
+    expect(textIni.endsWith('vStructureVersion=182\r\n\r\n')).toBe(true);
+    expect(cppIni.endsWith('vStructureVersion=182\r\n\r\n')).toBe(true);
+    expect(htmlIni.endsWith('vStructureVersion=182\r\n\r\n')).toBe(true);
+
+    const cppKw = DEFAULT_COMMON_SETTINGS.keyword.sets.find((s) => s.name === 'C/C++')!;
+    const htmlKw = DEFAULT_COMMON_SETTINGS.keyword.sets.find((s) => s.name === 'HTML')!;
+    const cppKwd = SakuraIni.exportKeywordsToKwd(cppKw.name, cppKw.keywords, cppKw.caseSensitive);
+    const htmlKwd = SakuraIni.exportKeywordsToKwd(htmlKw.name, htmlKw.keywords, htmlKw.caseSensitive);
+    expect(cppKwd.startsWith('// C/C++ キーワード定義ファイル\r\n// CASE=True\r\n\r\n#define\r\n')).toBe(true);
+    expect(htmlKwd.startsWith('// HTML キーワード定義ファイル\r\n// CASE=False\r\n\r\n_blank\r\n')).toBe(true);
+    expect(cppKw.keywords.length).toBe(149);
+    expect(htmlKw.keywords.length).toBe(252);
+
+    // 紐付き .kwd 自動出力の検証
+    expect(SakuraIni.exportLinkedKeywordFiles(textType)).toHaveLength(0);
+    const cppLinked = SakuraIni.exportLinkedKeywordFiles(cppType);
+    expect(cppLinked).toHaveLength(1);
+    expect(cppLinked[0].fileName).toBe('C／C++.kwd');
+    expect(cppLinked[0].content).toBe(cppKwd);
+    const htmlLinked = SakuraIni.exportLinkedKeywordFiles(htmlType);
+    expect(htmlLinked).toHaveLength(1);
+    expect(htmlLinked[0].fileName).toBe('HTML.kwd');
+    expect(htmlLinked[0].content).toBe(htmlKwd);
+
+    // タイプ別フォント ON 時は単一フォント名1種類のみ lfFaceName に出力し、OFF 時は空文字
+    const customFontIni = SakuraIni.exportTypeSettingToIni({
+      ...cppType,
+      useTypeFont: true,
+      typeFontFaceName: "'ＭＳ ゴシック', 'BIZ UDGothic', monospace",
+      fontSize: 12,
+    });
+    expect(customFontIni).toContain('bUseTypeFont=1\r\n');
+    expect(customFontIni).toContain('lfFaceName=ＭＳ ゴシック\r\n');
+    expect(customFontIni).toContain('nPointSize=120\r\n');
+
+    // アウトラインルールファイル (OUTLINE_FILE=12) の INI & .rule 出力・復元
+    const mdType = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-md')!;
+    const mdIni = SakuraIni.exportTypeSettingToIni(mdType);
+    expect(mdIni).toContain('nDefaultOutline=12\r\n');
+    expect(mdIni).toContain('szOutlineRuleFilename=Markdown.rule\r\n');
+    const mdRuleFile = SakuraIni.exportOutlineRuleFile(mdType);
+    expect(mdRuleFile).not.toBeNull();
+    expect(mdRuleFile!.fileName).toBe('Markdown.rule');
+    expect(mdRuleFile!.content).toContain(';Mode=Regex\r\n');
+    expect(mdRuleFile!.content).toContain('^#\\s+(.*)$ /// $1,Lv=1\r\n');
+
+    const mdRestored = SakuraIni.parseTypeSettingFromIni(mdIni);
+    expect(mdRestored!.defaultOutline).toBe(12);
+    expect(mdRestored!.outlineRule).toBe('file');
+    expect(mdRestored!.outlineRuleFilename).toBe('Markdown.rule');
+
+    // テキスト・C/C++・HTML は標準ルール (ルールファイル出力なし)
+    expect(SakuraIni.exportOutlineRuleFile(textType)).toBeNull();
+    expect(SakuraIni.exportOutlineRuleFile(cppType)).toBeNull();
+    expect(SakuraIni.exportOutlineRuleFile(htmlType)).toBeNull();
   });
 });

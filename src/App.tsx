@@ -21,6 +21,7 @@ import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManag
 import { TextTransform } from './core/transform/TextTransform';
 import { MacroEngine, MacroRecorder, formatSakuraMacroString } from './core/macro/MacroEngine';
 import { SakuraIni } from './core/config/SakuraIni';
+import { SessionStore, type PersistedTabState } from './core/storage/SessionStore';
 import { MenuBar, type MenuGroup } from './ui/components/MenuBar';
 import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
@@ -369,10 +370,23 @@ export const App: React.FC = () => {
   // タイプ別設定リスト & 現在適用中のタイプID
   const [typeSettingsList, setTypeSettingsList] = useState<TypeSettingItem[]>(() => {
     try {
+      const SCHEMA_VER = '2.4.3.7173-r3';
       const saved = localStorage.getItem('sakura_type_settings');
+      const savedVer = localStorage.getItem('sakura_type_settings_schema_ver');
       if (saved) {
-        return sanitizeTypeSettingsList(JSON.parse(saved));
+        const parsedList = sanitizeTypeSettingsList(JSON.parse(saved));
+        if (savedVer === SCHEMA_VER) {
+          return parsedList;
+        }
+        // Ver. 2.4.3.7173 実機互換の既定値へ1回のみ移行（ユーザー追加タイプは保持）
+        const defaultIds = new Set(DEFAULT_TYPE_SETTINGS.map((d) => d.id));
+        const customUserTypes = parsedList.filter((item) => !defaultIds.has(item.id));
+        const migrated = [...DEFAULT_TYPE_SETTINGS, ...customUserTypes];
+        localStorage.setItem('sakura_type_settings', JSON.stringify(migrated));
+        localStorage.setItem('sakura_type_settings_schema_ver', SCHEMA_VER);
+        return migrated;
       }
+      localStorage.setItem('sakura_type_settings_schema_ver', SCHEMA_VER);
     } catch {}
     return DEFAULT_TYPE_SETTINGS;
   });
@@ -1370,11 +1384,141 @@ export const App: React.FC = () => {
     };
   }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab]);
 
-  // 自動保存タイマー用タブ参照（入力ごとのタイマーリセットを防止）
+  // 自動保存・IndexedDB セッション永続化用参照
   const tabsRef = useRef<TabDoc[]>(tabs);
+  const activeTabIdRef = useRef<string>(activeTabId);
+  const splitModeRef = useRef<'none' | 'vertical' | 'horizontal' | 'quad'>(splitMode);
+  const maxUndoRef = useRef<number>(commonSettings.edit.maxUndoCount);
+  const sessionRestoredRef = useRef<boolean>(false);
+
   useEffect(() => {
     tabsRef.current = tabs;
   }, [tabs]);
+
+  useEffect(() => {
+    activeTabIdRef.current = activeTabId;
+  }, [activeTabId]);
+
+  useEffect(() => {
+    splitModeRef.current = splitMode;
+  }, [splitMode]);
+
+  useEffect(() => {
+    maxUndoRef.current = commonSettings.edit.maxUndoCount;
+  }, [commonSettings.edit.maxUndoCount]);
+
+  // 起動時に IndexedDB から前回終了時の全タブ・編集内容を自動復元
+  useEffect(() => {
+    let cancelled = false;
+    SessionStore.loadSession()
+      .then((session) => {
+        if (cancelled) return;
+        if (session && session.tabs.length > 0) {
+          const restoredTabs: TabDoc[] = session.tabs.map((st) => {
+            const buf = new TextBuffer(st.text, st.lineEnding);
+            const bm = new BookmarkManager();
+            for (const lineIdx of st.bookmarks) {
+              if (lineIdx >= 0 && lineIdx < buf.getLineCount()) {
+                bm.toggle(lineIdx);
+              }
+            }
+            const safeLine = Math.max(0, Math.min(st.cursor.line, Math.max(0, buf.getLineCount() - 1)));
+            const safeCol = Math.max(0, Math.min(st.cursor.column, buf.getLine(safeLine).length));
+            return {
+              id: st.id,
+              title: st.title,
+              buffer: buf,
+              encoding: st.encoding,
+              lineEnding: st.lineEnding,
+              isModified: st.isModified,
+              cursor: { line: safeLine, column: safeCol },
+              selection: null,
+              bookmarkManager: bm,
+              undoManager: new UndoManager(maxUndoRef.current || 100, st.text),
+              isReadOnly: st.isReadOnly,
+              typeSettingId: st.typeSettingId,
+            };
+          });
+
+          setTabs(restoredTabs);
+          setActiveTabId(session.activeTabId);
+          setSplitMode(session.splitMode);
+          // IndexedDB セッションで最新状態が復元されたため重複する自動保存ダイアログを抑止
+          setIsRecoveryOpen(false);
+
+          // 保存済み FileSystemFileHandle があれば非同期で再紐付け（上書き保存再開用）
+          restoredTabs.forEach((rt) => {
+            if (!rt.title.startsWith('(無題)')) {
+              FileHandleStore.getHandle(rt.title).then((handle) => {
+                if (!handle || cancelled) return;
+                setTabs((prev) =>
+                  prev.map((t) => (t.id === rt.id && !t.fileHandle ? { ...t, fileHandle: handle } : t))
+                );
+              }).catch(() => {});
+            }
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          sessionRestoredRef.current = true;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const buildSessionSnapshot = useCallback((): {
+    activeTabId: string;
+    splitMode: 'none' | 'vertical' | 'horizontal' | 'quad';
+    tabs: PersistedTabState[];
+  } => ({
+    activeTabId: activeTabIdRef.current,
+    splitMode: splitModeRef.current,
+    tabs: tabsRef.current.map((t) => ({
+      id: t.id,
+      title: t.title,
+      text: t.buffer.getText(),
+      encoding: t.encoding,
+      lineEnding: t.lineEnding,
+      isModified: t.isModified,
+      cursor: t.cursor,
+      bookmarks: t.bookmarkManager.getBookmarkedLines(),
+      isReadOnly: t.isReadOnly,
+      typeSettingId: t.typeSettingId,
+    })),
+  }), []);
+
+  // 編集・タブ切替・分割変更のたびにデバウンスして IndexedDB へ自動永続化
+  useEffect(() => {
+    if (!sessionRestoredRef.current) return;
+    const timer = window.setTimeout(() => {
+      SessionStore.saveSession(buildSessionSnapshot());
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [tabs, activeTabId, splitMode, buildSessionSnapshot]);
+
+  // ブラウザ終了・タブ非表示・リロード直前に即時フラッシュ保存
+  useEffect(() => {
+    const flushNow = () => {
+      if (!sessionRestoredRef.current) return;
+      void SessionStore.saveSession(buildSessionSnapshot());
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [buildSessionSnapshot]);
 
   // 自動保存タイマー (共通設定連動・TTL/上限付き)
   useEffect(() => {
@@ -2637,18 +2781,77 @@ export const App: React.FC = () => {
     await runMacroScript(script);
   }, [runMacroScript]);
 
-  // sakura.ini エクスポート (現在タイプの完全な INI エクスポート / UTF-8 BOM + CRLF)
+  // sakura.ini エクスポート (現在タイプの完全な INI + 関連 .kwd エクスポート / UTF-8 BOM + CRLF)
   const handleExportIni = useCallback(() => {
-    const iniContent = SakuraIni.exportTypeSettingToIni(activeTypeSetting);
+    const typeIndex = typeSettingsList.findIndex((t) => t.id === activeTypeSetting.id);
+    const mergedKeywordSets = commonSettings.keyword.sets.map((s) => ({ ...s }));
+    try {
+      const savedKwd = localStorage.getItem('sakura_keyword_sets_data');
+      if (savedKwd) {
+        const parsed = JSON.parse(savedKwd) as Record<string, { matchCase?: boolean; keywords?: string[] }>;
+        for (const [k, v] of Object.entries(parsed)) {
+          const idx = mergedKeywordSets.findIndex((s) => s.name.trim().toLowerCase() === k.trim().toLowerCase());
+          if (idx >= 0) {
+            mergedKeywordSets[idx] = {
+              ...mergedKeywordSets[idx],
+              caseSensitive: v.matchCase ?? mergedKeywordSets[idx].caseSensitive,
+              keywords: Array.isArray(v.keywords) ? v.keywords : mergedKeywordSets[idx].keywords,
+            };
+          } else if (Array.isArray(v.keywords)) {
+            mergedKeywordSets.push({
+              id: mergedKeywordSets.length + 1,
+              name: k,
+              caseSensitive: v.matchCase ?? true,
+              keywords: v.keywords,
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    const iniContent = SakuraIni.exportTypeSettingToIni(activeTypeSetting, {
+      typeIndex: typeIndex >= 0 ? typeIndex : undefined,
+      keywordSets: mergedKeywordSets,
+    });
     const blob = SakuraIni.createConfigBlob(iniContent);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeName = activeTypeSetting.name.replace(/[\\/:*?"<>|]/g, '_');
+    const safeName = SakuraIni.sanitizeConfigFileName(activeTypeSetting.name);
     a.download = `${safeName}.ini`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [activeTypeSetting]);
+
+    // 本家サクラエディタ同様、紐付いている強調キーワードセットの .kwd も自動出力
+    const linkedKwds = SakuraIni.exportLinkedKeywordFiles(activeTypeSetting, mergedKeywordSets);
+    linkedKwds.forEach((kwdFile, offset) => {
+      window.setTimeout(() => {
+        const kwdBlob = SakuraIni.createConfigBlob(kwdFile.content);
+        const kwdUrl = URL.createObjectURL(kwdBlob);
+        const link = document.createElement('a');
+        link.href = kwdUrl;
+        link.download = kwdFile.fileName;
+        link.click();
+        URL.revokeObjectURL(kwdUrl);
+      }, (offset + 1) * 150);
+    });
+
+    // ルールファイル (OUTLINE_FILE=12) が設定されている場合は .rule ファイルも同時出力
+    const ruleFile = SakuraIni.exportOutlineRuleFile(activeTypeSetting);
+    if (ruleFile) {
+      window.setTimeout(() => {
+        const ruleBlob = SakuraIni.createConfigBlob(ruleFile.content);
+        const ruleUrl = URL.createObjectURL(ruleBlob);
+        const link = document.createElement('a');
+        link.href = ruleUrl;
+        link.download = ruleFile.fileName;
+        link.click();
+        URL.revokeObjectURL(ruleUrl);
+      }, (linkedKwds.length + 1) * 150);
+    }
+  }, [activeTypeSetting, typeSettingsList, commonSettings.keyword.sets]);
 
   // sakura.ini インポート (Shift_JIS/UTF-8 自動判別 + 全設定復元 & localStorage 永続化)
   const handleImportIni = useCallback(() => {
@@ -4428,6 +4631,7 @@ export const App: React.FC = () => {
               isOpen={isTypeListOpen}
               typeSettingsList={typeSettingsList}
               activeTypeId={activeTypeId}
+              keywordSets={commonSettings.keyword.sets}
               onClose={() => { setIsTypeListOpen(false); restoreEditorFocus(); }}
               onSelectType={(id) => {
                 setActiveTypeId(id);
@@ -4527,6 +4731,9 @@ export const App: React.FC = () => {
               buffer={currentDoc.buffer}
               syntaxName={activeTypeSetting.syntaxName}
               outlineRule={activeTypeSetting.outlineRule}
+              defaultOutline={activeTypeSetting.defaultOutline}
+              outlineRuleFilename={activeTypeSetting.outlineRuleFilename}
+              outlineRuleContent={activeTypeSetting.outlineRuleContent}
               onClose={() => { setIsOutlineOpen(false); restoreEditorFocus(); }}
               onJumpToLine={(line) => {
                 updateCurrentDoc((d) => ({
@@ -4584,8 +4791,13 @@ export const App: React.FC = () => {
               currentFontSize={activeTypeSetting.fontSize}
               onClose={() => { setIsFontOpen(false); restoreEditorFocus(); }}
               onApply={(fontFamily, fontSize) => {
+                // 本家サクラエディタ準拠: 共通フォントは「タイプ別フォントを使用しない」全タイプへ単一フォントとして反映
                 setTypeSettingsList((prev) => {
-                  const next = prev.map((t) => (t.id === activeTypeId ? { ...t, fontFamily, fontSize } : t));
+                  const next = prev.map((t) =>
+                    !t.useTypeFont || t.id === activeTypeId
+                      ? { ...t, fontFamily, fontSize }
+                      : t
+                  );
                   try {
                     localStorage.setItem('sakura_type_settings', JSON.stringify(next));
                   } catch {}

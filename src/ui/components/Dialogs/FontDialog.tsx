@@ -9,17 +9,32 @@ interface FontDialogProps {
 }
 
 const FONT_FAMILIES = [
-  { name: 'ＭＳ ゴシック', value: '"MS Gothic", "ＭＳ ゴシック", monospace' },
-  { name: 'ＭＳ 明朝', value: '"MS Mincho", "ＭＳ 明朝", serif' },
+  { name: 'ＭＳ ゴシック', value: '"ＭＳ ゴシック", monospace' },
+  { name: 'BIZ UDGothic', value: '"BIZ UDGothic", monospace' },
+  { name: 'ＭＳ 明朝', value: '"ＭＳ 明朝", serif' },
   { name: 'MS UI Gothic', value: '"MS UI Gothic", sans-serif' },
-  { name: 'メイリオ', value: '"Meiryo", "メイリオ", sans-serif' },
+  { name: 'メイリオ', value: '"メイリオ", sans-serif' },
   { name: 'Meiryo UI', value: '"Meiryo UI", sans-serif' },
-  { name: '游ゴシック', value: '"Yu Gothic", "游ゴシック", sans-serif' },
-  { name: '游明朝', value: '"Yu Mincho", "游明朝", serif' },
+  { name: '游ゴシック', value: '"游ゴシック", sans-serif' },
+  { name: '游明朝', value: '"游明朝", serif' },
   { name: 'Consolas', value: 'Consolas, monospace' },
   { name: 'Courier New', value: '"Courier New", monospace' },
   { name: 'Cascadia Code', value: '"Cascadia Code", monospace' },
 ];
+
+function matchFontEntry(rawFontFamily: string) {
+  const trimmed = (rawFontFamily || '').trim();
+  const primary = trimmed.split(',')[0].trim().replace(/^["']|["']$/g, '').trim();
+  return (
+    FONT_FAMILIES.find(
+      (f) =>
+        f.name === trimmed ||
+        f.name === primary ||
+        f.value === trimmed ||
+        (primary.toLowerCase() === 'ms gothic' && f.name === 'ＭＳ ゴシック')
+    ) || FONT_FAMILIES[0]
+  );
+}
 
 const FONT_STYLES = ['標準', '太字', '斜体', '太字 斜体'];
 
@@ -32,22 +47,23 @@ export const FontDialog: React.FC<FontDialogProps> = ({
   onClose,
   onApply,
 }) => {
-  const initialFont = FONT_FAMILIES.find((f) => f.value === currentFontFamily) || FONT_FAMILIES[0];
+  const initialFont = matchFontEntry(currentFontFamily);
   const [selectedFont, setSelectedFont] = useState(initialFont);
   const [selectedStyle, setSelectedStyle] = useState('標準');
-  const [selectedSize, setSelectedSize] = useState(currentFontSize || 13);
+  const [selectedSize, setSelectedSize] = useState(currentFontSize || 14);
 
   useEffect(() => {
     if (!isOpen) return;
-    const matched = FONT_FAMILIES.find((f) => f.value === currentFontFamily) || FONT_FAMILIES[0];
+    const matched = matchFontEntry(currentFontFamily);
     setSelectedFont(matched);
-    setSelectedSize(currentFontSize || 13);
+    setSelectedSize(currentFontSize || 14);
   }, [isOpen, currentFontFamily, currentFontSize]);
 
   if (!isOpen) return null;
 
   const handleOk = () => {
-    onApply(selectedFont.value, selectedSize);
+    // 本家サクラエディタ同様、設定値には単一フォント名1種類のみを保存する
+    onApply(selectedFont.name, selectedSize);
     onClose();
   };
 

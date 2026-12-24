@@ -14,6 +14,14 @@ import { sanitizeCommonSettings } from './SettingsValidator';
 import { classicSakuraTheme } from '../../renderer/CanvasRenderer';
 import { CharEncoding } from '../encoding/CharEncoding';
 import type { CharacterEncoding } from '../buffer/types';
+import { SAKURA_OUTLINE_TYPES, outlineIdToKey } from '../outline/OutlineAnalyzer';
+import {
+  extractMenuAccessKey,
+  parseShortcutToSakuraVk,
+  sakuraTokenToWebEntry,
+  sakuraVkToShortcutString,
+  webIdToSakuraEntry,
+} from './SakuraFunctionCodes';
 
 /**
  * サクラエディタ内部カラーキー <-> 本家 Ver. 2.4.3 .col / .ini の C[XXX] 識別子マッピング
@@ -37,6 +45,7 @@ export const SAKURA_COLOR_CODE_MAP: ReadonlyArray<{ internalKey: string; sakuraC
   { internalKey: 'bracket', sakuraCode: 'BRC' },
   { internalKey: 'comment', sakuraCode: 'CMT' },
   { internalKey: 'string', sakuraCode: 'SQT' },
+  { internalKey: 'doubleString', sakuraCode: 'WQT' },
   { internalKey: 'number', sakuraCode: 'NUM' },
   { internalKey: 'url', sakuraCode: 'URL' },
   { internalKey: 'keyword', sakuraCode: 'KW1' },
@@ -66,7 +75,6 @@ const SAKURA_CODE_TO_INTERNAL: Record<string, string> = Object.fromEntries(
 );
 // 本家サクラエディタの各種別名・旧識別子
 SAKURA_CODE_TO_INTERNAL['COM'] = 'comment';
-SAKURA_CODE_TO_INTERNAL['WQT'] = 'string';
 SAKURA_CODE_TO_INTERNAL['GYO'] = 'lineNumber';
 SAKURA_CODE_TO_INTERNAL['EBK'] = 'lineNumber';
 SAKURA_CODE_TO_INTERNAL['UND'] = 'currentLine';
@@ -290,7 +298,7 @@ function parseIniText(iniText: string): ParsedIniSections {
 }
 
 function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): string[] {
-  const textBg = cssHexToSakuraBgr(colorSettings.text?.bg, '#ffffef');
+  const textBg = cssHexToSakuraBgr(colorSettings.text?.bg, '#fffbf0');
   const map: Record<string, string> = {
     CTL: `1,0,00ffff,${textBg},0`,
     CVL: `0,0,ff8080,${textBg},0`,
@@ -306,6 +314,7 @@ function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): s
     IME: `1,0,0000ff,${textBg},0`,
     NOT: `0,0,ffc0c0,${textBg},0`,
     PGV: `1,0,${textBg},ffe6be,0`,
+    UND: `1,0,ff0000,${textBg},0`,
     VER: `0,0,c0c0c0,${textBg},0`,
   };
 
@@ -316,16 +325,9 @@ function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): s
     const show = item.show === false ? 0 : 1;
     const bold = item.bold ? 1 : 0;
     const fg = cssHexToSakuraBgr(item.fg, base?.fg || '#000000');
-    const bg = cssHexToSakuraBgr(item.bg, base?.bg || '#ffffef');
+    const bg = cssHexToSakuraBgr(item.bg, base?.bg || '#fffbf0');
     const underline = item.underline ? 1 : 0;
     map[sakuraCode] = `${show},${bold},${fg},${bg},${underline}`;
-    // 本家サクラエディタはシングルクォート (SQT) とダブルクォート (WQT) を別管理するため WQT も併記
-    if (sakuraCode === 'SQT') {
-      map['WQT'] = `${show},${bold},${fg},${bg},${underline}`;
-    }
-    if (sakuraCode === 'CBK') {
-      map['UND'] = `1,0,ff0000,${textBg},0`;
-    }
   }
 
   return Object.keys(map)
@@ -379,7 +381,38 @@ function formatSakuraRegexPattern(pattern: string): string {
   return `/${escaped}/k`;
 }
 
-function serializeTypeSectionBody(settings: TypeSettingItem, typeIndex: number = 0): string[] {
+export interface TypeIniExportOptions {
+  typeIndex?: number;
+  keywordSets?: ReadonlyArray<{ name: string; caseSensitive: boolean; keywords?: string[] }>;
+}
+
+function resolveKeywordSetMeta(
+  kwName: string | undefined,
+  keywordSets: ReadonlyArray<{ name: string; caseSensitive: boolean }>
+): { index: number; caseSensitive: boolean } {
+  const trimmed = (kwName || '').trim();
+  if (!trimmed) return { index: -1, caseSensitive: true };
+  const lower = trimmed.toLowerCase();
+  const idx = keywordSets.findIndex((s) => s.name.trim().toLowerCase() === lower);
+  if (idx >= 0) {
+    return { index: idx, caseSensitive: keywordSets[idx].caseSensitive };
+  }
+  return { index: -1, caseSensitive: true };
+}
+
+function normalizeSingleFontFaceName(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const first = trimmed.split(',')[0].trim().replace(/^["']|["']$/g, '').trim();
+  if (!first || /^(monospace|sans-serif|serif)$/i.test(first)) return '';
+  return first.slice(0, 31);
+}
+
+function serializeTypeSectionBody(
+  settings: TypeSettingItem,
+  typeIndex: number = 0,
+  keywordSets: ReadonlyArray<{ name: string; caseSensitive: boolean }> = DEFAULT_COMMON_SETTINGS.keyword.sets
+): string[] {
   // 本家 nTextWrapMethod: 0=折り返さない, 1=指定桁で折り返す, 2=右端で折り返す
   const wrapMethodNum =
     settings.wrapConfig.wrapMode === 'none'
@@ -397,6 +430,9 @@ function serializeTypeSectionBody(settings: TypeSettingItem, typeIndex: number =
       : 0;
   const lineNumIsCRLF = settings.lineNumberType === 'visual' ? 0 : 1;
 
+  const allKwNames = [settings.keywordSet1 || '', ...(settings.keywordSets2to10 || Array(9).fill(''))];
+  const kwIndices = allKwNames.map((name) => resolveKeywordSetMeta(name, keywordSets).index);
+
   // 本家 Ver. 2.4.3.7173 nInts 12要素パック:
   // [0]=nIdx, [1]=nMaxLineKetas, [2]=nColmSpace, [3]=nTabSpace, [4]=nKeyWordSetIdx[0],
   // [5]=nKeyWordSetIdx[1], [6]=nStringType, [7]=bLineNumIsCRLF, [8]=nLineTermType,
@@ -406,8 +442,8 @@ function serializeTypeSectionBody(settings: TypeSettingItem, typeIndex: number =
     settings.wrapConfig.wrapColumn,
     settings.charSpacing || 0,
     settings.wrapConfig.tabSize,
-    -1,
-    -1,
+    kwIndices[0],
+    kwIndices[1],
     strType,
     lineNumIsCRLF,
     1,
@@ -416,8 +452,16 @@ function serializeTypeSectionBody(settings: TypeSettingItem, typeIndex: number =
     0,
   ].join(',');
 
+  // 本家 Ver. 2.4.3.7173 の CImpExpType::Export 出力と厳密同一のキー集合・ASCII 昇順
   const lines: string[] = [
     ...serializeColorLines(settings.colorSettings),
+    'FileTree(0).bIgnoreHidden=1',
+    'FileTree(0).bIgnoreReadOny=0',
+    'FileTree(0).bIgnoreSystem=0',
+    'FileTree(0).eItemType=0',
+    'FileTree(0).nDepth=0',
+    'FileTree(0).szTargetFile=*.*',
+    'FileTree(0).szTargetPath=.',
     ...(settings.regexKeywords || []).map((rk, idx) => {
       const num = String(idx).padStart(3, '0');
       const code = regexColorNameToSakuraCode(rk.colorName);
@@ -428,53 +472,116 @@ function serializeTypeSectionBody(settings: TypeSettingItem, typeIndex: number =
     'bChkEnterAtEnd=1',
     'bDefaultBom=0',
     'bDetectIndentationStyleOnFileLoad=1',
+    'bFileTreeProject=1',
+    'bHokanLoHiCase=0',
+    'bIndentCppCommentIgnore=1',
+    'bIndentCppStringIgnore=1',
+    'bIndentCppUndoSep=0',
     `bInsSpace=${settings.insertSpacesForTab ? 1 : 0}`,
+    'bKinsokuHead=0',
+    'bKinsokuHide=0',
+    'bKinsokuKuto=0',
+    'bKinsokuRet=0',
+    'bKinsokuTail=0',
+    'bOutlineDockDisp=0',
+    'bOutlineSortDesc=0',
+    'bPriorCesu8=0',
+    'bRTrimPrevLine=0',
+    'bStringEndLine=0',
+    `bStringLineOnly=${settings.stringLineOnly ? 1 : 0}`,
+    'bTabArrow=0',
+    'bTypeHtmlHelpIsSingle=1',
+    'bUseDocumentIcon=0',
+    'bUseHokanByFile=1',
+    'bUseHokanByKeyword=0',
+    'bUseKeyHelpAllSearch=0',
+    'bUseKeyHelpKeyDisp=0',
+    'bUseKeyHelpPrefix=0',
+    'bUseKeyWordHelp=0',
     `bUseRegexKeyword=${settings.useRegexKeywords ? 1 : 0}`,
-    'bUseTypeFont=0',
+    `bUseTypeFont=${settings.useTypeFont ? 1 : 0}`,
+    'bgImgOpacity=255',
+    'bgImgPath=',
+    'bgImgPos=0',
+    'bgImgPosOffsetX=0',
+    'bgImgPosOffsetY=0',
+    'bgImgRepeartX=1',
+    'bgImgRepeartY=1',
+    'bgImgScrollX=1',
+    'bgImgScrollY=1',
+    'cLineTermChar=:',
     'eDefaultCodetype=4',
     'eDefaultEoltype=1',
+    'eOutlineDockSide=0',
     `id=${typeIndex}`,
     'lf=0,0,0,0,0,0,0,0,0,0,0,0,0',
-    `lfFaceName=${settings.fontFamily || ''}`,
+    `lfFaceName=${settings.useTypeFont ? normalizeSingleFontFaceName(settings.typeFontFaceName || settings.fontFamily) : ''}`,
+    `nDefaultOutline=${settings.defaultOutline ?? 0}`,
+    'nDockOutline=0',
+    'nFileTreeItemCount=1',
+    'nHokanType=0',
+    'nImeState=256',
+    'nIndentLayout=0',
     `nInts=${nInts}`,
-    'nKeywordSelect3=-1',
-    'nKeywordSelect4=-1',
-    'nKeywordSelect5=-1',
-    'nKeywordSelect6=-1',
-    'nKeywordSelect7=-1',
-    'nKeywordSelect8=-1',
-    'nKeywordSelect9=-1',
-    'nKeywordSelect10=-1',
+    'nKeyHelpRMenuShowType=1',
+    `nKeywordSelect10=${kwIndices[9]}`,
+    `nKeywordSelect3=${kwIndices[2]}`,
+    `nKeywordSelect4=${kwIndices[3]}`,
+    `nKeywordSelect5=${kwIndices[4]}`,
+    `nKeywordSelect6=${kwIndices[5]}`,
+    `nKeywordSelect7=${kwIndices[6]}`,
+    `nKeywordSelect8=${kwIndices[7]}`,
+    `nKeywordSelect9=${kwIndices[8]}`,
     'nLineCommentColumn=-1',
     'nLineCommentColumn2=-1',
     'nLineCommentColumn3=-1',
     'nLineNumWidth=2',
     `nLineSpace=${settings.lineSpacing ?? 1}`,
-    'nPointSize=0',
+    'nNoteLineOffset=0',
+    'nOutlineSortCol=0',
+    'nOutlineSortType=0',
+    `nPointSize=${settings.useTypeFont ? Math.max(0, Math.round((settings.fontSize || 0) * 10)) : 0}`,
+    `nSmartIndent=${settings.smartIndent ?? 0}`,
     `nTextWrapMethod=${wrapMethodNum}`,
+    'nVertLineIdx1=0',
     `szBlockCommentFrom=${cs.block1?.start || ''}`,
     `szBlockCommentFrom2=${cs.block2?.start || ''}`,
     `szBlockCommentTo=${cs.block1?.end || ''}`,
     `szBlockCommentTo2=${cs.block2?.end || ''}`,
+    'szExtHelp=',
+    'szExtHtmlHelp=',
+    'szFileTreeProjectIni=',
+    'szHokanFile=',
+    'szIndentChars=',
+    `szKinsokuHead=${settings.kinsokuHead ?? ''}`,
+    `szKinsokuKuto=${settings.kinsokuKuto ?? '、。，．､｡,.'}`,
+    `szKinsokuTail=${settings.kinsokuTail ?? ''}`,
     `szLineComment=${cs.line1 || ''}`,
     `szLineComment2=${cs.line2 || ''}`,
     `szLineComment3=${cs.line3 || ''}`,
+    `szOutlineRuleFilename=${settings.outlineRuleFilename ?? ''}`,
+    `szTabViewString=${settings.tabViewString ?? '^       '}`,
     `szTypeExts=${settings.extensions}`,
     `szTypeName=${settings.name}`,
+    'xyOutlineDock=0,0,0,0',
   ];
 
   return lines;
 }
 
-function serializeTypeExSection(settings: TypeSettingItem): string[] {
+function serializeTypeExSection(
+  settings: TypeSettingItem,
+  keywordSets: ReadonlyArray<{ name: string; caseSensitive: boolean }> = DEFAULT_COMMON_SETTINGS.keyword.sets
+): string[] {
   const allKwNames = [settings.keywordSet1 || '', ...(settings.keywordSets2to10 || Array(9).fill(''))];
   const lines: string[] = [];
   allKwNames.forEach((kwName, i) => {
     const trimmed = (kwName || '').trim();
     if (!trimmed) return;
     const slot = i + 1;
-    const safeFile = trimmed.replace(/\//g, '／').replace(/[\\:*?"<>|]/g, '_');
-    lines.push(`szKeywordCase[${slot}]=1`);
+    const meta = resolveKeywordSetMeta(trimmed, keywordSets);
+    const safeFile = SakuraIni.sanitizeConfigFileName(trimmed);
+    lines.push(`szKeywordCase[${slot}]=${meta.caseSensitive ? 1 : 0}`);
     lines.push(`szKeywordFile[${slot}]=${safeFile}.kwd`);
     lines.push(`szKeyword[${slot}]=${trimmed}`);
   });
@@ -508,6 +615,68 @@ function parseDefaultEol(raw: string | undefined, fallback: CommonSettingsModel[
 
 export class SakuraIni {
   /**
+   * 本家サクラエディタ Ver. 2.4.3.7173 の設定ファイル名変換ルール (例: "C/C++" -> "C／C++")
+   * Windows ファイル名禁止文字を本家同様の全角文字へ変換する
+   */
+  public static sanitizeConfigFileName(name: string): string {
+    return (name || 'settings')
+      .replace(/\//g, '／')
+      .replace(/\\/g, '￥')
+      .replace(/:/g, '：')
+      .replace(/\*/g, '＊')
+      .replace(/\?/g, '？')
+      .replace(/"/g, '”')
+      .replace(/</g, '＜')
+      .replace(/>/g, '＞')
+      .replace(/\|/g, '｜');
+  }
+
+  /**
+   * タイプ別設定に紐付いている強調キーワードセットの .kwd ファイル群を生成する
+   * （本家サクラエディタ Ver. 2.4.3.7173 のタイプ別設定エクスポート仕様に準拠）
+   */
+  public static exportLinkedKeywordFiles(
+    settings: TypeSettingItem,
+    keywordSets: ReadonlyArray<{ name: string; caseSensitive: boolean; keywords: string[] }> = DEFAULT_COMMON_SETTINGS.keyword.sets
+  ): Array<{ fileName: string; content: string; setName: string }> {
+    const linkedNames = Array.from(
+      new Set(
+        [settings.keywordSet1 || '', ...(settings.keywordSets2to10 || [])]
+          .map((n) => n.trim())
+          .filter(Boolean)
+      )
+    );
+    const out: Array<{ fileName: string; content: string; setName: string }> = [];
+    for (const kwName of linkedNames) {
+      const kwSet = keywordSets.find((s) => s.name.trim().toLowerCase() === kwName.toLowerCase());
+      if (!kwSet) continue;
+      out.push({
+        setName: kwSet.name,
+        fileName: `${SakuraIni.sanitizeConfigFileName(kwSet.name)}.kwd`,
+        content: SakuraIni.exportKeywordsToKwd(kwSet.name, kwSet.keywords, kwSet.caseSensitive),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * タイプ別設定にアウトラインルールファイル (OUTLINE_FILE=12) が設定されている場合、
+   * 本家サクラエディタ互換 .rule ファイル (CRLF 終端) を生成する
+   */
+  public static exportOutlineRuleFile(
+    settings: TypeSettingItem
+  ): { fileName: string; content: string } | null {
+    if (settings.defaultOutline !== SAKURA_OUTLINE_TYPES.FILE) return null;
+    const rawContent = (settings.outlineRuleContent || '').replace(/^\uFEFF/, '');
+    if (!rawContent.trim()) return null;
+    const rawFile = (settings.outlineRuleFilename || '').trim();
+    const baseName = rawFile ? rawFile.split(/[\\/]/).pop() || `${SakuraIni.sanitizeConfigFileName(settings.name)}.rule` : `${SakuraIni.sanitizeConfigFileName(settings.name)}.rule`;
+    const normalizedCrlf = rawContent.replace(/\r\n|\r|\n/g, '\r\n');
+    const content = normalizedCrlf.endsWith('\r\n') ? normalizedCrlf : `${normalizedCrlf}\r\n`;
+    return { fileName: baseName, content };
+  }
+
+  /**
    * 指定文字コード（既定: UTF-8 BOM 付）で設定ファイル Blob を生成する
    * 本家 Windows 版サクラエディタ Ver. 2.4.3 は UTF-8 (BOM 付) / Shift_JIS 双方で文字化けなく読込可能
    */
@@ -540,6 +709,7 @@ export class SakuraIni {
       '',
       '[SakuraColor]',
       ...serializeColorLines(colorSettings),
+      '',
     ];
     return lines.join('\r\n') + '\r\n';
   }
@@ -567,18 +737,17 @@ export class SakuraIni {
 
   public static exportRegexKeywordsToRkw(
     regexKeywords: RegexKeywordEntry[],
-    typeName?: string
+    _typeName?: string
   ): string {
+    // 本家 CImpExpRegex::Export 準拠: 1行目 "// 正規表現キーワード Ver1" + RxKey[NNN]=<色識別子>,/<パターン>/k
     const lines: string[] = [
       '// 正規表現キーワード Ver1',
-      ...(typeName ? [`// タイプ名: ${typeName}`] : []),
       '',
     ];
     regexKeywords.forEach((entry, idx) => {
       const num = String(idx).padStart(3, '0');
-      // 本家 .rkw 単体ファイルは「正規表現キーワード1,/パターン/k」の日本語色名形式
-      const label = sakuraCodeToRegexColorName(entry.colorName);
-      lines.push(`RxKey[${num}]=${label},${formatSakuraRegexPattern(entry.pattern)}`);
+      const code = regexColorNameToSakuraCode(entry.colorName);
+      lines.push(`RxKey[${num}]=${code},${formatSakuraRegexPattern(entry.pattern)}`);
     });
     return lines.join('\r\n') + '\r\n';
   }
@@ -668,18 +837,74 @@ export class SakuraIni {
   }
 
   // =========================================================================
+  // 3.5. キーワードヘルプファイル (*.khp) — 本家サクラエディタ Ver. 2.4.3 " /// " 形式
+  // =========================================================================
+
+  public static exportKeyHelpToKhp(
+    entries: Array<{ keyword: string; description: string }>,
+    title?: string
+  ): string {
+    const lines: string[] = [
+      `; ${title ? `${title} ` : ''}キーワードヘルプ辞書ファイル`,
+      '',
+      ...entries
+        .filter((e) => e.keyword.trim().length > 0)
+        .map((e) => {
+          const kw = e.keyword.trim();
+          const desc = (e.description || '').replace(/\r\n|\r|\n/g, '\\n').trim();
+          return `${kw} /// ${desc}`;
+        }),
+    ];
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseKeyHelpFromKhp(
+    text: string
+  ): Array<{ keyword: string; description: string }> {
+    const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    const out: Array<{ keyword: string; description: string }> = [];
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith(';')) continue;
+      const sepIdx = rawLine.indexOf('///');
+      if (sepIdx === -1) continue;
+      const left = rawLine.slice(0, sepIdx).trim();
+      const right = rawLine.slice(sepIdx + 3).trim().replace(/\\n/g, '\n');
+      if (!left) continue;
+      // 本家仕様: カンマ区切りで複数キーワードに同一説明を割り当て可能
+      const keywords = left.split(',').map((k) => k.trim()).filter(Boolean);
+      for (const kw of keywords) {
+        out.push({ keyword: kw, description: right });
+      }
+    }
+    return out;
+  }
+
+  // =========================================================================
   // 4. タイプ別設定ファイル (*.ini) — 本家サクラエディタ Ver. 2.4.3 [Types] 直下形式
   // =========================================================================
 
-  public static exportTypeSettingToIni(settings: TypeSettingItem): string {
+  public static exportTypeSettingToIni(
+    settings: TypeSettingItem,
+    options?: TypeIniExportOptions
+  ): string {
     // 本家サクラエディタ 32bit Ver. 2.4.3.7173 の CImpExpType::Export 実機出力に厳密準拠:
     // 1行目: "; タイプ別設定 Ver1" + 空行 + [Types] + ([TypeEx]) + [Info] (szVersion / vStructureVersion=182)
-    const typeExLines = serializeTypeExSection(settings);
+    const keywordSets = options?.keywordSets || DEFAULT_COMMON_SETTINGS.keyword.sets;
+    const resolvedTypeIndex =
+      options?.typeIndex !== undefined && options.typeIndex >= 0
+        ? options.typeIndex
+        : Math.max(
+            0,
+            DEFAULT_TYPE_SETTINGS.findIndex((t) => t.id === settings.id || t.name === settings.name)
+          );
+
+    const typeExLines = serializeTypeExSection(settings, keywordSets);
     const lines: string[] = [
       '; タイプ別設定 Ver1',
       '',
       '[Types]',
-      ...serializeTypeSectionBody(settings, 0),
+      ...serializeTypeSectionBody(settings, resolvedTypeIndex, keywordSets),
     ];
 
     if (typeExLines.length > 0) {
@@ -690,7 +915,8 @@ export class SakuraIni {
       '',
       '[Info]',
       'szVersion=2.4.3.7173',
-      'vStructureVersion=182'
+      'vStructureVersion=182',
+      ''
     );
 
     return lines.join('\r\n') + '\r\n';
@@ -794,13 +1020,12 @@ export class SakuraIni {
     );
     const lineSpacing = parseBoundedInt(tSec['nLineSpace'] ?? flat['nLineSpace'], base.lineSpacing, 0, 40);
     const charSpacing = parseBoundedInt(tSec['nColmSpace'] ?? nIntsRaw[2], base.charSpacing, 0, 20);
-    const fontSize = parseBoundedInt(tSec['nFontSize'] ?? flat['nFontSize'], base.fontSize, 6, 72);
-    const fontFamily = (
-      (tSec['lfFaceName'] && tSec['lfFaceName'].trim()) ||
-      tSec['szFontName'] ||
-      flat['szFontName'] ||
-      base.fontFamily
-    ).slice(0, 300);
+    const rawPointSize = parseBoundedInt(tSec['nPointSize'], 0, 0, 720);
+    const fontSize = rawPointSize > 0
+      ? Math.max(6, Math.min(72, Math.round(rawPointSize / 10)))
+      : parseBoundedInt(tSec['nFontSize'] ?? flat['nFontSize'], base.fontSize, 6, 72);
+    const parsedFaceName = normalizeSingleFontFaceName(tSec['lfFaceName'] || tSec['szFontName'] || flat['szFontName']);
+    const fontFamily = parsedFaceName || base.fontFamily;
 
     const lineNumberType: 'logical' | 'visual' =
       tSec['bLineNumIsCRLF'] !== undefined
@@ -926,6 +1151,33 @@ export class SakuraIni {
     const syntaxName = (tSec['szSyntaxName'] || tSec['szTypeName'] || base.syntaxName || 'Text').slice(0, 100);
     const hasRegexInfo = 'bUseRegexKeyword' in tSec || regexPairs.length > 0 || 'RegexKeyword' in sections;
 
+    // nInts[6] (nStringType: 0=C/C++言語風 \, 1=PL/SQL言語風 "", 2=なし) の復元
+    const parsedStringEscape =
+      tSec['szStringEscape'] !== undefined
+        ? tSec['szStringEscape']
+        : nIntsRaw[6] === '2'
+        ? 'なし'
+        : nIntsRaw[6] === '1'
+        ? 'PL/SQL言語風 ""'
+        : nIntsRaw[6] === '0'
+        ? 'C/C++言語風 \\'
+        : base.stringEscape ?? 'C/C++言語風 \\';
+
+    const useTypeFont = parseBoolFlag(tSec['bUseTypeFont'], base.useTypeFont ?? false);
+    const typeFontFaceName = (tSec['lfFaceName'] ?? base.typeFontFaceName ?? '').slice(0, 100);
+    const rawTabView = tSec['szTabViewString'];
+    const tabViewString =
+      rawTabView !== undefined
+        ? (rawTabView === '^' ? '^       ' : rawTabView.slice(0, 32))
+        : (base.tabViewString ?? '^       ');
+
+    const parsedDefaultOutline = parseBoundedInt(tSec['nDefaultOutline'], base.defaultOutline ?? 0, 0, 50);
+    const parsedOutlineRuleFilename = (tSec['szOutlineRuleFilename'] ?? base.outlineRuleFilename ?? '').slice(0, 500);
+    const parsedOutlineRule =
+      tSec['nDefaultOutline'] !== undefined
+        ? outlineIdToKey(parsedDefaultOutline)
+        : (tSec['szOutlineRule'] || base.outlineRule || 'text').slice(0, 100);
+
     return {
       ...base,
       id: base.id,
@@ -942,14 +1194,25 @@ export class SakuraIni {
       fontSize,
       fontFamily,
       syntaxName,
-      outlineRule: (tSec['szOutlineRule'] || base.outlineRule || 'text').slice(0, 100),
+      outlineRule: parsedOutlineRule,
       showSymbols,
       colorSettings: mergedColors,
       theme,
       keywordSet1: kw1Resolved.slice(0, 100),
       keywordSets2to10,
       commentStyle: hasExplicitCommentKeys ? commentStyle : (base.commentStyle || {}),
-      stringEscape: (tSec['szStringEscape'] ?? base.stringEscape ?? 'C/C++言語風 \\').slice(0, 100),
+      stringEscape: parsedStringEscape.slice(0, 100),
+      stringLineOnly: parseBoolFlag(tSec['bStringLineOnly'], base.stringLineOnly ?? false),
+      smartIndent: parseBoundedInt(tSec['nSmartIndent'], base.smartIndent ?? 0, 0, 10),
+      defaultOutline: parsedDefaultOutline,
+      outlineRuleFilename: parsedOutlineRuleFilename,
+      outlineRuleContent: base.outlineRuleContent ?? '',
+      kinsokuHead: (tSec['szKinsokuHead'] ?? base.kinsokuHead ?? '').slice(0, 500),
+      kinsokuTail: (tSec['szKinsokuTail'] ?? base.kinsokuTail ?? '').slice(0, 500),
+      kinsokuKuto: (tSec['szKinsokuKuto'] ?? base.kinsokuKuto ?? '、。，．､｡,.').slice(0, 200),
+      tabViewString,
+      useTypeFont,
+      typeFontFaceName,
       useRegexKeywords: parseBoolFlag(tSec['bUseRegexKeyword'], regexKeywords.length > 0 ? true : (base.useRegexKeywords ?? false)),
       regexKeywords: hasRegexInfo ? regexKeywords : (base.regexKeywords ? [...base.regexKeywords] : []),
     };
@@ -964,10 +1227,12 @@ export class SakuraIni {
     typeSettingsList?: TypeSettingItem[]
   ): string {
     const b = (v: boolean | undefined) => (v ? 1 : 0);
+    const keyBindLines = SakuraIni.serializeKeyBindLines(settings.keyBindings);
+    const mainMenuLines = SakuraIni.serializeMainMenuLines(settings.mainMenu.tree);
+    const custMenuLines = SakuraIni.serializeCustMenuSectionLines(settings.custMenu.menus);
+
     const lines: string[] = [
-      '; サクラエディタ 設定ファイル (sakura.ini Ver. 2.4.3 互換)',
-      '[Info]',
-      'AppVersion=2.4.3.7173',
+      '; サクラエディタ 設定ファイル Ver. 2.4.3.7173',
       '',
       '[Common]',
       `bFreeCursor=${b(settings.general.freeCursor)}`,
@@ -1073,7 +1338,13 @@ export class SakuraIni {
       `bWarnExternalModified=${b(settings.edit.warnExternalModified)}`,
       '',
       '[KeyBind]',
-      ...Object.entries(settings.keyBindings).map(([cmdId, key]) => `${cmdId}=${key}`),
+      ...keyBindLines,
+      '',
+      '[MainMenu]',
+      ...mainMenuLines,
+      '',
+      '[CustMenu]',
+      ...custMenuLines,
       '',
       '[KeyWord]',
       `nKeyWordSetCount=${settings.keyword.sets.length}`,
@@ -1089,9 +1360,17 @@ export class SakuraIni {
 
     if (typeSettingsList && typeSettingsList.length > 0) {
       typeSettingsList.forEach((t, idx) => {
-        lines.push('', `[Types(${idx})]`, ...serializeTypeSectionBody(t, idx));
+        lines.push('', `[Types(${idx})]`, ...serializeTypeSectionBody(t, idx, settings.keyword.sets));
       });
     }
+
+    lines.push(
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182',
+      ''
+    );
 
     return lines.join('\r\n') + '\r\n';
   }
@@ -1159,6 +1438,25 @@ export class SakuraIni {
     }
 
     const strippedMacroCount = Object.keys(mac).filter((k) => /^Name\[|^File\[/i.test(k)).length;
+
+    const parsedKeyBindings =
+      Object.keys(kb).length > 0
+        ? SakuraIni.parseKeyBindingsFromKey(
+            `[KeyBind]\r\n${(sectionLines['KeyBind'] || []).map((p) => `${p.key}=${p.value}`).join('\r\n')}\r\n`
+          ) || def.keyBindings
+        : def.keyBindings;
+    const parsedMainMenu =
+      sectionLines['MainMenu'] && sectionLines['MainMenu'].length > 0
+        ? SakuraIni.parseMainMenuFromMnu(
+            `[MainMenu]\r\n${sectionLines['MainMenu'].map((p) => `${p.key}=${p.value}`).join('\r\n')}\r\n`
+          ) || def.mainMenu.tree
+        : def.mainMenu.tree;
+    const parsedCustMenus =
+      sectionLines['CustMenu'] && sectionLines['CustMenu'].length > 0
+        ? SakuraIni.parseAllCustMenusFromMnu(
+            `[CustMenu]\r\n${sectionLines['CustMenu'].map((p) => `${p.key}=${p.value}`).join('\r\n')}\r\n`
+          ) || def.custMenu.menus
+        : def.custMenu.menus;
 
     const rawCandidate: Record<string, unknown> = {
       general: {
@@ -1267,7 +1565,15 @@ export class SakuraIni {
         showFunctionKey: parseBoolFlag(w['bDispFUNCKEYWND'], def.functionKey?.showFunctionKey ?? true),
         position: w['szFuncKeyPosition'] || def.functionKey?.position || 'bottom',
       },
-      keyBindings: Object.keys(kb).length > 0 ? kb : def.keyBindings,
+      mainMenu: {
+        ...def.mainMenu,
+        tree: parsedMainMenu,
+      },
+      custMenu: {
+        ...def.custMenu,
+        menus: parsedCustMenus,
+      },
+      keyBindings: parsedKeyBindings,
       keyword: {
         currentSetId: def.keyword.currentSetId,
         sets: keywordSets,
@@ -1307,59 +1613,198 @@ export class SakuraIni {
   }
 
   // =========================================================================
-  // 6. キー割り当てファイル (*.key) — 本家サクラエディタ Ver. 2.4.3 形式
+  // 6. キー割り当てファイル (*.key) — 本家サクラエディタ Ver. 2.4.3.7173 Ver2 形式
   // =========================================================================
 
+  private static serializeKeyBindLines(keyBindings: Record<string, string>): string[] {
+    // 仮想キーコード単位にグループ化し、8 修飾スロット [none, Shift, Ctrl, Shift+Ctrl, Alt, Shift+Alt, Ctrl+Alt, Shift+Ctrl+Alt] へ配置
+    const byVk = new Map<number, { label: string; slots: string[] }>();
+    const unmappedEntries: Array<[string, string]> = [];
+
+    for (const [cmdId, shortcut] of Object.entries(keyBindings)) {
+      const parsed = parseShortcutToSakuraVk(shortcut);
+      const fnEntry = webIdToSakuraEntry(cmdId);
+      if (!parsed) {
+        unmappedEntries.push([cmdId, shortcut]);
+        continue;
+      }
+      if (!byVk.has(parsed.vkCode)) {
+        byVk.set(parsed.vkCode, { label: parsed.keyLabel, slots: Array(8).fill('0') });
+      }
+      const row = byVk.get(parsed.vkCode)!;
+      row.slots[parsed.modIndex] = fnEntry ? fnEntry.macroName : cmdId;
+    }
+
+    const sortedVks = Array.from(byVk.entries()).sort((a, b) => a[0] - b[0]);
+    const lines = sortedVks.map(([vk, row], idx) => {
+      const num = String(idx).padStart(3, '0');
+      const hexVk = vk.toString(16).toUpperCase().padStart(4, '0');
+      return `KeyBind[${num}]=${hexVk},${row.slots.join(',')},${row.label}`;
+    });
+
+    for (const [cmdId, shortcut] of unmappedEntries) {
+      lines.push(`${cmdId}=${shortcut}`);
+    }
+    return lines;
+  }
+
   public static exportKeyBindingsToKey(keyBindings: Record<string, string>): string {
+    const keyBindLines = SakuraIni.serializeKeyBindLines(keyBindings);
     const lines: string[] = [
-      '// サクラエディタ キー割り当てファイル Ver1',
+      `// テキストエディタキー設定 Ver2 Count=${keyBindLines.length}`,
+      '',
       '[KeyBind]',
-      ...Object.entries(keyBindings).map(([cmdId, key]) => `${cmdId}=${key}`),
+      ...keyBindLines,
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182',
+      '',
     ];
     return lines.join('\r\n') + '\r\n';
   }
 
   public static parseKeyBindingsFromKey(text: string): Record<string, string> | null {
-    const { sections, flat } = parseIniText(text);
-    const kb = sections['KeyBind'] || flat;
+    const { sections, sectionLines, flat } = parseIniText(text);
+    const kbPairs = sectionLines['KeyBind'] || Object.entries(sections['KeyBind'] || flat).map(([key, value]) => ({ key, value }));
     const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(kb)) {
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-      if (k.length <= 100 && v.length <= 100) {
-        out[k] = v;
+
+    for (const { key, value } of kbPairs) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+
+      // 本家 Ver2 形式: KeyBind[000]=004E,0,0,FileNew,0,0,0,0,0,N
+      if (/^KeyBind\[\d+\]$/i.test(key)) {
+        const cols = value.split(',').map((c) => c.trim());
+        if (cols.length >= 9) {
+          const vkCode = parseInt(cols[0], 16);
+          const keyLabel = cols[9] || '';
+          if (Number.isFinite(vkCode) && vkCode > 0 && vkCode < 0x100) {
+            for (let modIdx = 0; modIdx < 8; modIdx++) {
+              const fnToken = cols[modIdx + 1];
+              if (!fnToken || fnToken === '0') continue;
+              const entry = sakuraTokenToWebEntry(fnToken);
+              const cmdId = entry ? entry.webId : fnToken;
+              const shortcut = sakuraVkToShortcutString(vkCode, modIdx, keyLabel);
+              if (shortcut && cmdId.length <= 100) {
+                out[cmdId] = shortcut;
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      // 旧・簡易形式 (cmdId=Ctrl+S) の後方互換
+      if (key.length <= 100 && value.length <= 100 && !/^szVersion$|^vStructureVersion$/i.test(key)) {
+        out[key] = value;
       }
     }
     return Object.keys(out).length > 0 ? out : null;
   }
 
   // =========================================================================
-  // 7. メニュー定義ファイル (*.mnu) — 本家サクラエディタ Ver. 2.4.3 形式
+  // 7. メニュー定義ファイル (*.mnu) — 本家サクラエディタ Ver. 2.4.3.7173 完全互換形式
   // =========================================================================
+
+  private static serializeMainMenuLines(tree: MenuItemNode[]): string[] {
+    // 本家 [MainMenu] 形式: MM[NNN]=<level>,<type:0=Popup,1=Command,2=Sep>,<EFunctionCode>,<AccessKey>,<Label>
+    const lines: string[] = [];
+    let idx = 0;
+    const emitNode = (node: MenuItemNode, level: number) => {
+      const num = String(idx++).padStart(3, '0');
+      if (node.isSeparator) {
+        lines.push(`MM[${num}]=${level},2,0,,`);
+        return;
+      }
+      const hasChildren = Array.isArray(node.children) && node.children.length > 0;
+      const accessKey = extractMenuAccessKey(node.label);
+      if (level === 0 || hasChildren) {
+        lines.push(`MM[${num}]=${level},0,0,${accessKey},${node.label}`);
+        for (const ch of node.children || []) {
+          emitNode(ch, level + 1);
+        }
+      } else {
+        const entry = webIdToSakuraEntry(node.id);
+        const codeToken = entry ? String(entry.code) : node.id;
+        lines.push(`MM[${num}]=${level},1,${codeToken},${accessKey},${node.label}`);
+      }
+    };
+    for (const root of tree) {
+      emitNode(root, 0);
+    }
+    return lines;
+  }
 
   public static exportMainMenuToMnu(tree: MenuItemNode[]): string {
     const lines: string[] = [
-      '// サクラエディタ メインメニュー定義ファイル Ver1',
+      '; メインメニュー設定 Ver1',
+      '',
       '[MainMenu]',
-      `nTopCount=${tree.length}`,
+      ...SakuraIni.serializeMainMenuLines(tree),
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182',
+      '',
     ];
-    tree.forEach((cat, ci) => {
-      const cNum = String(ci).padStart(2, '0');
-      lines.push(`Top[${cNum}]=${cat.id},${cat.label}`);
-      const children = cat.children || [];
-      lines.push(`SubCount[${cNum}]=${children.length}`);
-      children.forEach((ch, si) => {
-        const sNum = String(si).padStart(3, '0');
-        lines.push(`Item[${cNum}_${sNum}]=${ch.isSeparator ? 'SEP' : ch.id},${ch.label}`);
-      });
-    });
     return lines.join('\r\n') + '\r\n';
   }
 
   public static parseMainMenuFromMnu(text: string): MenuItemNode[] | null {
-    const { sections } = parseIniText(text);
+    const { sections, sectionLines } = parseIniText(text);
     const sec = sections['MainMenu'];
-    if (!sec) return null;
+    const pairs = sectionLines['MainMenu'] || [];
+    if (!sec || pairs.length === 0) return null;
 
+    // 1. 本家 MM[NNN]=level,type,funcCode,accessKey,label 形式
+    const mmPairs = pairs.filter((p) => /^MM\[\d+\]$/i.test(p.key));
+    if (mmPairs.length > 0) {
+      const roots: MenuItemNode[] = [];
+      const stack: Array<{ level: number; node: MenuItemNode }> = [];
+      let sepCounter = 0;
+
+      for (const { value } of mmPairs) {
+        const first4 = value.split(',');
+        if (first4.length < 4) continue;
+        const level = parseBoundedInt(first4[0].trim(), 0, 0, 5);
+        const type = parseBoundedInt(first4[1].trim(), 1, 0, 2);
+        const funcToken = first4[2].trim();
+        const accessKey = first4[3].trim();
+        const rawLabel = first4.slice(4).join(',').trim();
+
+        let node: MenuItemNode;
+        if (type === 2 || funcToken === 'SEP') {
+          node = { id: `sep-${sepCounter++}`, label: '---', isSeparator: true };
+        } else if (type === 0) {
+          const label = rawLabel || (accessKey ? `メニュー(${accessKey})` : `メニュー${roots.length + 1}`);
+          node = { id: `menu-${roots.length}-${sepCounter++}`, label, children: [] };
+        } else {
+          const entry = sakuraTokenToWebEntry(funcToken);
+          const id = entry ? entry.webId : (funcToken || `cmd-${sepCounter++}`);
+          const label = rawLabel || entry?.defaultLabel || id;
+          node = { id, label };
+        }
+
+        while (stack.length > 0 && stack[stack.length - 1].level >= level) {
+          stack.pop();
+        }
+        if (stack.length === 0 || level === 0) {
+          if (!node.children && type === 0) node.children = [];
+          roots.push(node);
+          stack.push({ level, node });
+        } else {
+          const parent = stack[stack.length - 1].node;
+          if (!parent.children) parent.children = [];
+          parent.children.push(node);
+          if (type === 0) {
+            stack.push({ level, node });
+          }
+        }
+      }
+      if (roots.length > 0) return roots;
+    }
+
+    // 2. 旧形式 (nTopCount / Top[NN] / SubCount[NN] / Item[NN_NNN]) の後方互換
     const topCount = parseBoundedInt(sec['nTopCount'], 0, 0, 50);
     if (topCount <= 0) return null;
 
@@ -1392,25 +1837,133 @@ export class SakuraIni {
     return result.length > 0 ? result : null;
   }
 
+  private static serializeSingleCustMenuEntries(
+    items: Array<{ id: string; name: string; isSeparator?: boolean }>,
+    menuIdx: number,
+    menuName?: string
+  ): string[] {
+    const mPad = String(menuIdx).padStart(2, '0');
+    const lines: string[] = [
+      `szCMName[${mPad}]=${menuName || (menuIdx === 0 ? '右クリックメニュー' : `カスタムメニュー${menuIdx}`)}`,
+      `nCMCount[${mPad}]=${items.length}`,
+    ];
+    items.forEach((it, idx) => {
+      const iPad = String(idx).padStart(2, '0');
+      if (it.isSeparator) {
+        lines.push(`nCMIF[${mPad}][${iPad}]=0`);
+        lines.push(`cCMIK[${mPad}][${iPad}]=`);
+      } else {
+        const entry = webIdToSakuraEntry(it.id);
+        const codeToken = entry ? String(entry.code) : it.id;
+        const accessKey = extractMenuAccessKey(it.name);
+        lines.push(`nCMIF[${mPad}][${iPad}]=${codeToken}`);
+        lines.push(`cCMIK[${mPad}][${iPad}]=${accessKey}`);
+      }
+    });
+    return lines;
+  }
+
+  private static serializeCustMenuSectionLines(
+    menus: Record<number, Array<{ id: string; name: string; isSeparator?: boolean }>>
+  ): string[] {
+    const lines: string[] = [];
+    const sortedIds = Object.keys(menus)
+      .map((k) => parseInt(k, 10))
+      .filter((n) => Number.isFinite(n) && n >= 0)
+      .sort((a, b) => a - b);
+    for (const id of sortedIds) {
+      lines.push(...SakuraIni.serializeSingleCustMenuEntries(menus[id] || [], id));
+    }
+    return lines;
+  }
+
   public static exportCustMenuToMnu(
     items: Array<{ id: string; name: string; isSeparator?: boolean }>,
-    menuId: number
+    menuId: number,
+    menuName?: string
   ): string {
+    // 本家 [CustMenu] 形式 (szCMName / nCMCount / nCMIF[mm][ii] / cCMIK[mm][ii])
     const lines: string[] = [
-      '// サクラエディタ カスタムメニュー定義ファイル Ver1',
-      `[CustMenu_${menuId}]`,
-      `nItemCount=${items.length}`,
-      ...items.map((it, idx) => {
-        const num = String(idx).padStart(3, '0');
-        return `Item[${num}]=${it.isSeparator ? 'SEP' : it.id},${it.name}`;
-      }),
+      '; カスタムメニュー設定 Ver1',
+      '',
+      '[CustMenu]',
+      ...SakuraIni.serializeSingleCustMenuEntries(items, menuId, menuName),
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182',
+      '',
     ];
     return lines.join('\r\n') + '\r\n';
+  }
+
+  public static parseAllCustMenusFromMnu(
+    text: string
+  ): Record<number, Array<{ id: string; name: string; isSeparator?: boolean }>> | null {
+    const { sections, sectionLines } = parseIniText(text);
+    const cmPairs = sectionLines['CustMenu'] || [];
+    const cmSec = sections['CustMenu'];
+    if (!cmSec || cmPairs.length === 0) return null;
+
+    const menuItemsByMenu = new Map<number, Map<number, { funcToken: string; accessKey: string }>>();
+    for (const { key, value } of cmPairs) {
+      const mFunc = key.match(/^nCMIF\[(\d+)\]\[(\d+)\]$/i);
+      if (mFunc) {
+        const mIdx = parseInt(mFunc[1], 10);
+        const iIdx = parseInt(mFunc[2], 10);
+        if (!menuItemsByMenu.has(mIdx)) menuItemsByMenu.set(mIdx, new Map());
+        const existing = menuItemsByMenu.get(mIdx)!.get(iIdx) || { funcToken: '', accessKey: '' };
+        existing.funcToken = value.trim();
+        menuItemsByMenu.get(mIdx)!.set(iIdx, existing);
+        continue;
+      }
+      const mKey = key.match(/^cCMIK\[(\d+)\]\[(\d+)\]$/i);
+      if (mKey) {
+        const mIdx = parseInt(mKey[1], 10);
+        const iIdx = parseInt(mKey[2], 10);
+        if (!menuItemsByMenu.has(mIdx)) menuItemsByMenu.set(mIdx, new Map());
+        const existing = menuItemsByMenu.get(mIdx)!.get(iIdx) || { funcToken: '', accessKey: '' };
+        existing.accessKey = value.trim();
+        menuItemsByMenu.get(mIdx)!.set(iIdx, existing);
+      }
+    }
+
+    if (menuItemsByMenu.size === 0) return null;
+    const result: Record<number, Array<{ id: string; name: string; isSeparator?: boolean }>> = {};
+    for (const [mIdx, itemMap] of menuItemsByMenu.entries()) {
+      const sortedIndices = Array.from(itemMap.keys()).sort((a, b) => a - b);
+      result[mIdx] = sortedIndices.map((iIdx) => {
+        const raw = itemMap.get(iIdx)!;
+        if (!raw.funcToken || raw.funcToken === '0' || raw.funcToken === 'SEP') {
+          return { id: `sep-${mIdx}-${iIdx}`, name: '---', isSeparator: true };
+        }
+        const entry = sakuraTokenToWebEntry(raw.funcToken);
+        const id = entry ? entry.webId : raw.funcToken;
+        const baseName = entry ? entry.defaultLabel : id;
+        const name = raw.accessKey && !baseName.includes(`(${raw.accessKey})`)
+          ? `${baseName.replace(/\([A-Za-z0-9]\)$/, '')}(${raw.accessKey})`
+          : baseName;
+        return { id, name };
+      });
+    }
+    return Object.keys(result).length > 0 ? result : null;
   }
 
   public static parseCustMenuFromMnu(
     text: string
   ): Array<{ id: string; name: string; isSeparator?: boolean }> | null {
+    // 1. 本家 [CustMenu] (nCMIF[mm][ii] / cCMIK[mm][ii]) 形式
+    const allNative = SakuraIni.parseAllCustMenusFromMnu(text);
+    if (allNative) {
+      const firstKey = Object.keys(allNative)
+        .map((k) => parseInt(k, 10))
+        .sort((a, b) => a - b)[0];
+      if (firstKey !== undefined && allNative[firstKey].length > 0) {
+        return allNative[firstKey];
+      }
+    }
+
+    // 2. 旧形式 ([CustMenu_N] / nItemCount / Item[NNN]) の後方互換
     const { sections, sectionOrder } = parseIniText(text);
     const secName = sectionOrder.find((s) => /^CustMenu/i.test(s));
     if (!secName) return null;

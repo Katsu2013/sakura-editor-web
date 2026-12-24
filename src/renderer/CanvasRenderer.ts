@@ -35,22 +35,22 @@ export interface EditorTheme {
 }
 
 export const classicSakuraTheme: EditorTheme = {
-  background: '#ffffef',        // サクラエディタ標準の優しいアイボリー色
+  background: '#fffbf0',        // 本家サクラエディタ Ver. 2.4.3.7173 標準背景色 (f0fbff)
   textColor: '#000000',
-  gutterBackground: '#ffffef',  // サクラエディタ標準：行番号背景は本文と同一色
-  gutterTextColor: '#606060',
-  gutterModifiedColor: '#32cd32', // ライムグリーン（変更行マーク）
-  selectionColor: '#3390ff',     // サクラエディタ標準ブルー
+  gutterBackground: '#efefef',  // 本家標準: 行番号背景色 (efefef)
+  gutterTextColor: '#0000ff',   // 本家標準: 行番号文字色 (ff0000 -> #0000ff)
+  gutterModifiedColor: '#0000ff', // 本家標準: 変更行番号 (ff0000 + bold)
+  selectionColor: '#316ac5',    // 本家標準: 選択範囲 (c56a31 -> #316ac5)
   cursorColor: '#000000',
-  currentLineColor: '#f7faff',   // 現在行の薄いハイライト
-  rulerBackground: '#ffffef',   // サクラエディタ標準：ルーラー背景は本文と同一色
-  rulerTextColor: '#303030',
-  rulerMarkerColor: '#cc0000',   // 折り返し位置の赤三角マーカー
-  keywordColor: '#0000ff',       // 青
-  commentColor: '#008000',       // 緑
-  stringColor: '#a52a2a',        // 茶
-  numberColor: '#800080',        // 紫
-  urlColor: '#0000ee',           // URLリンク青
+  currentLineColor: '#ffff80',  // 本家標準: カーソル行背景 (80ffff -> #ffff80)
+  rulerBackground: '#efefef',   // 本家標準: ルーラー背景 (efefef)
+  rulerTextColor: '#000000',
+  rulerMarkerColor: '#ff00ff',  // 本家標準: 折り返し記号 (ff00ff)
+  keywordColor: '#0000ff',      // 青
+  commentColor: '#008000',      // 緑
+  stringColor: '#408080',       // 本家標準: シングルクォート文字列 (808040 -> #408080)
+  numberColor: '#eb0000',       // 本家標準: 半角数値 (0000eb -> #eb0000)
+  urlColor: '#0000ff',          // 本家標準: URL (ff0000 -> #0000ff)
 };
 
 export class CanvasRenderer {
@@ -171,12 +171,22 @@ export class CanvasRenderer {
     const textAreaWidth = width - gutterWidth;
     const textAreaHeight = height - rulerHeight;
 
-    // 2. 現在行ハイライト
+    // 2. 現在行ハイライト（本家 CBK=カーソル行背景色 / UND=カーソル行アンダーライン）
     const cursorVisual = lineMap.logicalToVisual(cursor);
     if (cursorVisual.visualLine >= firstVisualRow && cursorVisual.visualLine <= lastVisualRow) {
       const curY = textAreaY + (cursorVisual.visualLine * lineHeight - scrollTop);
-      ctx.fillStyle = theme.currentLineColor;
-      ctx.fillRect(textAreaX, curY, textAreaWidth, lineHeight);
+      if (colorSettings?.currentLine?.show) {
+        ctx.fillStyle = colorSettings.currentLine.bg || theme.currentLineColor;
+        ctx.fillRect(textAreaX, curY, textAreaWidth, lineHeight);
+      } else {
+        // 本家デフォルト: CBK は OFF、UND（カーソル行アンダーライン #0000ff）を描画
+        ctx.strokeStyle = '#0000ff';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(textAreaX, curY + lineHeight - 0.5);
+        ctx.lineTo(textAreaX + textAreaWidth, curY + lineHeight - 0.5);
+        ctx.stroke();
+      }
     }
 
     // 3. 選択範囲ハイライト描画
@@ -323,8 +333,9 @@ export class CanvasRenderer {
             case 'keyword': tokenColor = theme.keywordColor; break;
             case 'comment': tokenColor = theme.commentColor; break;
             case 'string': tokenColor = theme.stringColor; break;
+            case 'doubleString': tokenColor = '#800040'; break;
             case 'number': tokenColor = theme.numberColor; break;
-            case 'url': tokenColor = theme.urlColor || '#0000ee'; isUnderline = true; break;
+            case 'url': tokenColor = theme.urlColor || '#0000ff'; isUnderline = true; break;
             default:
               if (token.type.startsWith('keyword') || token.type.startsWith('regex')) {
                 tokenColor = theme.keywordColor;
@@ -334,7 +345,12 @@ export class CanvasRenderer {
         }
 
         // トークン専用背景色 (設定されている場合)
-        if (tokenBg && tokenBg.toLowerCase() !== theme.background.toLowerCase() && tokenBg.toLowerCase() !== '#ffffef') {
+        if (
+          tokenBg &&
+          tokenBg.toLowerCase() !== theme.background.toLowerCase() &&
+          tokenBg.toLowerCase() !== '#ffffef' &&
+          tokenBg.toLowerCase() !== '#fffbf0'
+        ) {
           const startLocal = overlapStart - span.startCharIndex;
           const endLocal = overlapEnd - span.startCharIndex;
           const tStartVCol = span.visualColumns[startLocal] || 0;

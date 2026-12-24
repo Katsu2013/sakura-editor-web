@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { SakuraIni } from '../../../core/config/SakuraIni';
+import { DEFAULT_COMMON_SETTINGS } from '../../../core/config/CommonSettingsModel';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
 interface KeywordDialogProps {
@@ -61,33 +62,11 @@ const DEFAULT_KEYWORD_SETS: Record<string, KeywordSetData> = {
   },
   'C/C++': {
     matchCase: true,
-    keywords: [
-      'alignas', 'alignof', 'and', 'and_eq', 'asm', 'auto', 'bitand', 'bitor', 'bool', 'break',
-      'case', 'catch', 'char', 'char8_t', 'char16_t', 'char32_t', 'class', 'compl', 'concept', 'const',
-      'consteval', 'constexpr', 'constinit', 'const_cast', 'continue', 'co_await', 'co_return', 'co_yield',
-      'decltype', 'default', 'delete', 'do', 'double', 'dynamic_cast', 'else', 'enum', 'explicit', 'export',
-      'extern', 'false', 'float', 'for', 'friend', 'goto', 'if', 'inline', 'int', 'long', 'mutable',
-      'namespace', 'new', 'noexcept', 'not', 'not_eq', 'nullptr', 'operator', 'or', 'or_eq', 'private',
-      'protected', 'public', 'reflexpr', 'register', 'reinterpret_cast', 'requires', 'return', 'short',
-      'signed', 'sizeof', 'static', 'static_assert', 'static_cast', 'struct', 'switch', 'template',
-      'this', 'thread_local', 'throw', 'true', 'try', 'typedef', 'typeid', 'typename', 'union', 'unsigned',
-      'using', 'virtual', 'void', 'volatile', 'wchar_t', 'while', 'xor', 'xor_eq'
-    ],
+    keywords: [...(DEFAULT_COMMON_SETTINGS.keyword.sets.find((s) => s.name === 'C/C++')?.keywords || [])],
   },
   HTML: {
     matchCase: false,
-    keywords: [
-      'DOCTYPE', 'a', 'abbr', 'address', 'area', 'article', 'aside', 'audio', 'b', 'base', 'bdi', 'bdo',
-      'blockquote', 'body', 'br', 'button', 'canvas', 'caption', 'cite', 'code', 'col', 'colgroup', 'data',
-      'datalist', 'dd', 'del', 'details', 'dfn', 'dialog', 'div', 'dl', 'dt', 'em', 'embed', 'fieldset',
-      'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header',
-      'hr', 'html', 'i', 'iframe', 'img', 'input', 'ins', 'kbd', 'label', 'legend', 'li', 'link', 'main',
-      'map', 'mark', 'meta', 'meter', 'nav', 'noscript', 'object', 'ol', 'optgroup', 'option', 'output',
-      'p', 'param', 'picture', 'pre', 'progress', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'script', 'section',
-      'select', 'small', 'source', 'span', 'strong', 'style', 'sub', 'summary', 'sup', 'svg', 'table',
-      'tbody', 'td', 'template', 'textarea', 'tfoot', 'th', 'thead', 'time', 'title', 'tr', 'track', 'u',
-      'ul', 'var', 'video', 'wbr'
-    ],
+    keywords: [...(DEFAULT_COMMON_SETTINGS.keyword.sets.find((s) => s.name === 'HTML')?.keywords || [])],
   },
   Python: {
     matchCase: true,
@@ -529,7 +508,7 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeName = selectedSet.replace(/[\\/:*?"<>|]/g, '_');
+    const safeName = SakuraIni.sanitizeConfigFileName(selectedSet);
     a.download = `${safeName}.kwd`;
     a.click();
     URL.revokeObjectURL(url);

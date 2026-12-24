@@ -25,6 +25,7 @@ export type TokenType =
   | 'regex10'
   | 'comment'
   | 'string'
+  | 'doubleString'
   | 'number'
   | 'operator'
   | 'url';
@@ -635,12 +636,21 @@ export class SyntaxHighlighter {
       typeItem.syntaxName === 'Markdown';
 
     // 文字列リテラル・数値の自動強調は、プログラミング言語タイプかつカラー表示 ON の場合のみ有効化
-    const stringShow = typeItem.colorSettings?.string?.show !== false;
+    const singleStringShow = typeItem.colorSettings?.string?.show !== false;
+    const doubleStringShow = typeItem.colorSettings?.doubleString
+      ? typeItem.colorSettings.doubleString.show !== false
+      : singleStringShow;
     const numberShow = typeItem.colorSettings?.number?.show !== false;
     const stringDelimiters =
-      !isPlainDocumentType && stringShow && base?.stringDelimiters ? [...base.stringDelimiters] : [];
+      !isPlainDocumentType && base?.stringDelimiters
+        ? base.stringDelimiters.filter((d) =>
+            d === "'" ? singleStringShow : d === '"' ? doubleStringShow : singleStringShow || doubleStringShow
+          )
+        : [];
     const multilineStrings =
-      !isPlainDocumentType && stringShow && base?.multilineStrings ? [...base.multilineStrings] : [];
+      !isPlainDocumentType && (singleStringShow || doubleStringShow) && base?.multilineStrings
+        ? [...base.multilineStrings]
+        : [];
     const highlightNumbers = !isPlainDocumentType && numberShow;
 
     if (
@@ -948,7 +958,7 @@ export class SyntaxHighlighter {
           }
         }
         if (i < len) i++; // 閉じクォート
-        tokens.push({ type: 'string', start, end: i });
+        tokens.push({ type: quote === '"' ? 'doubleString' : 'string', start, end: i });
         continue;
       }
 

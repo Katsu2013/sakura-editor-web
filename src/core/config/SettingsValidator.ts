@@ -545,8 +545,8 @@ export function validateTypeSettingItem(
     extensions: asString(raw.extensions, base.extensions, 500),
     wrapConfig: {
       wrapMode: asEnum(wc.wrapMode, ['none', 'column', 'window'] as const, base.wrapConfig.wrapMode),
-      wrapColumn: asNumber(wc.wrapColumn, base.wrapConfig.wrapColumn, 10, 10000),
-      tabSize: asNumber(wc.tabSize, base.wrapConfig.tabSize, 1, 32),
+      wrapColumn: asNumber(wc.wrapColumn, base.wrapConfig.wrapColumn, 10, 10240),
+      tabSize: asNumber(wc.tabSize, base.wrapConfig.tabSize, 1, 64),
     },
     insertSpacesForTab: asBool(raw.insertSpacesForTab, base.insertSpacesForTab ?? false),
     lineSpacing: asNumber(raw.lineSpacing, base.lineSpacing, 0, 40),
@@ -578,6 +578,17 @@ export function validateTypeSettingItem(
       : base.keywordSets2to10 || Array(9).fill(''),
     commentStyle: sanitizeCommentStyle(raw.commentStyle ?? base.commentStyle),
     stringEscape: asString(raw.stringEscape, base.stringEscape || 'C/C++言語風 \\', 100),
+    stringLineOnly: asBool(raw.stringLineOnly, base.stringLineOnly ?? false),
+    smartIndent: asNumber(raw.smartIndent, base.smartIndent ?? 0, 0, 10),
+    defaultOutline: asNumber(raw.defaultOutline, base.defaultOutline ?? 0, 0, 50),
+    outlineRuleFilename: asString(raw.outlineRuleFilename, base.outlineRuleFilename ?? '', 500),
+    outlineRuleContent: asString(raw.outlineRuleContent, base.outlineRuleContent ?? '', 100000),
+    kinsokuHead: asString(raw.kinsokuHead, base.kinsokuHead ?? '', 500),
+    kinsokuTail: asString(raw.kinsokuTail, base.kinsokuTail ?? '', 500),
+    kinsokuKuto: asString(raw.kinsokuKuto, base.kinsokuKuto ?? '、。，．､｡,.', 200),
+    tabViewString: asString(raw.tabViewString, base.tabViewString ?? '^       ', 32),
+    useTypeFont: asBool(raw.useTypeFont, base.useTypeFont ?? false),
+    typeFontFaceName: asString(raw.typeFontFaceName, base.typeFontFaceName ?? '', 100),
     useRegexKeywords: asBool(raw.useRegexKeywords, base.useRegexKeywords ?? false),
     regexKeywords: Array.isArray(raw.regexKeywords)
       ? sanitizeRegexKeywords(raw.regexKeywords)

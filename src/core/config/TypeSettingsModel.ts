@@ -1,6 +1,11 @@
 import type { WrapConfig } from '../layout/LayoutEngine';
 import type { EditorTheme } from '../../renderer/CanvasRenderer';
 import { classicSakuraTheme } from '../../renderer/CanvasRenderer';
+import {
+  DEFAULT_MARKDOWN_OUTLINE_RULE,
+  SAKURA_OUTLINE_TYPES,
+  outlineIdToKey,
+} from '../outline/OutlineAnalyzer';
 
 export interface CommentStyleSetting {
   block1?: { start: string; end: string };
@@ -55,58 +60,101 @@ export interface TypeSettingItem {
   keywordSets2to10?: string[];
   commentStyle?: CommentStyleSetting;
   stringEscape?: string;
+  stringLineOnly?: boolean; // 本家 bStringLineOnly (文字列は行内のみ)
+  smartIndent?: number;     // 本家 nSmartIndent (0=なし, 1=C/C++)
+  defaultOutline?: number;  // 本家 nDefaultOutline (EOutlineType: 0=C, 1=C++, 3=テキスト, 10=HTML, 12=ルールファイル 等)
+  outlineRuleFilename?: string; // 本家 szOutlineRuleFilename (ルールファイル名)
+  outlineRuleContent?: string;  // 読み込んだルールファイル (.rule / .rul) の本文
+  kinsokuHead?: string;     // 本家 szKinsokuHead (行頭禁則文字)
+  kinsokuTail?: string;     // 本家 szKinsokuTail (行末禁則文字)
+  kinsokuKuto?: string;     // 本家 szKinsokuKuto (句読点ぶら下げ文字)
+  tabViewString?: string;   // 本家 szTabViewString (既定: '^       ')
+  useTypeFont?: boolean;    // 本家 bUseTypeFont (タイプ別フォント使用)
+  typeFontFaceName?: string;// 本家 lfFaceName (タイプ別フォント名、未使用時は空文字)
   useRegexKeywords?: boolean;
   regexKeywords?: RegexKeywordEntry[];
 }
 
+// 本家サクラエディタ 32bit Ver. 2.4.3.7173 標準カラー設定 (テキスト.ini / C／C++.ini / HTML.ini 実機値準拠)
 export const INITIAL_COLOR_SETTINGS: Record<string, ColorItemSetting> = {
-  text: { name: 'テキスト', key: 'text', fg: '#000000', bg: '#ffffef', bold: false, underline: false, show: true },
-  selection: { name: '選択範囲', key: 'selection', fg: '#ffffff', bg: '#3390ff', show: true },
-  currentLine: { name: '現在行', key: 'currentLine', bg: '#f7faff', underline: false, show: true },
-  lineNumber: { name: '行番号', key: 'lineNumber', fg: '#606060', bg: '#ffffef', show: true },
-  ruler: { name: 'ルーラー', key: 'ruler', fg: '#404040', bg: '#ffffef', show: true },
-  fullSpace: { name: '全角空白', key: 'fullSpace', fg: '#2e8b57', show: true },
-  halfSpace: { name: '半角空白', key: 'halfSpace', fg: '#a0a0a0', show: false },
-  tab: { name: 'TAB', key: 'tab', fg: '#4169e1', show: true },
-  lineEnd: { name: '改行', key: 'lineEnd', fg: '#008b8b', show: true },
-  eof: { name: 'EOF', key: 'eof', fg: '#00008b', show: true },
-  bookmark: { name: 'ブックマーク', key: 'bookmark', fg: '#0066cc', show: true },
-  keyword: { name: 'キーワード (予約語)', key: 'keyword', fg: '#0000ff', bold: true, show: true },
-  keyword2: { name: '強調キーワード2', key: 'keyword2', fg: '#008080', bold: false, underline: false, show: true },
-  keyword3: { name: '強調キーワード3', key: 'keyword3', fg: '#b8860b', bold: false, underline: false, show: true },
-  keyword4: { name: '強調キーワード4', key: 'keyword4', fg: '#8b0000', bold: false, underline: false, show: true },
-  keyword5: { name: '強調キーワード5', key: 'keyword5', fg: '#4b0082', bold: false, underline: false, show: true },
-  keyword6: { name: '強調キーワード6', key: 'keyword6', fg: '#2f4f4f', bold: false, underline: false, show: true },
-  keyword7: { name: '強調キーワード7', key: 'keyword7', fg: '#800000', bold: false, underline: false, show: true },
-  keyword8: { name: '強調キーワード8', key: 'keyword8', fg: '#006400', bold: false, underline: false, show: true },
-  keyword9: { name: '強調キーワード9', key: 'keyword9', fg: '#1e90ff', bold: false, underline: false, show: true },
-  keyword10: { name: '強調キーワード10', key: 'keyword10', fg: '#ff1493', bold: false, underline: false, show: true },
-  regex1: { name: '正規表現キーワード1', key: 'regex1', fg: '#0000cc', bold: true, underline: false, show: true },
-  regex2: { name: '正規表現キーワード2', key: 'regex2', fg: '#008080', bold: false, underline: false, show: true },
-  regex3: { name: '正規表現キーワード3', key: 'regex3', fg: '#b8860b', bold: false, underline: false, show: true },
-  regex4: { name: '正規表現キーワード4', key: 'regex4', fg: '#8b0000', bold: false, underline: false, show: true },
-  regex5: { name: '正規表現キーワード5', key: 'regex5', fg: '#4b0082', bold: false, underline: false, show: true },
-  regex6: { name: '正規表現キーワード6', key: 'regex6', fg: '#2f4f4f', bold: false, underline: false, show: true },
-  regex7: { name: '正規表現キーワード7', key: 'regex7', fg: '#800000', bold: false, underline: false, show: true },
-  regex8: { name: '正規表現キーワード8', key: 'regex8', fg: '#006400', bold: false, underline: false, show: true },
-  regex9: { name: '正規表現キーワード9', key: 'regex9', fg: '#1e90ff', bold: false, underline: false, show: true },
-  regex10: { name: '正規表現キーワード10', key: 'regex10', fg: '#ff1493', bold: false, underline: false, show: true },
-  comment: { name: 'コメント', key: 'comment', fg: '#008000', show: true },
-  string: { name: '文字列', key: 'string', fg: '#a52a2a', show: true },
-  number: { name: '数値', key: 'number', fg: '#800080', show: true },
-  url: { name: 'URL', key: 'url', fg: '#0000ee', underline: true, show: true },
-  bracket: { name: '対括弧の強調', key: 'bracket', fg: '#ff0000', bold: true, show: true },
-  searchMark: { name: '検索マーク', key: 'searchMark', fg: '#000000', bg: '#ffff55', show: true },
-  modifiedLine: { name: '変更行マーク', key: 'modifiedLine', fg: '#32cd32', show: true },
-  wrapMarker: { name: '折り返し記号', key: 'wrapMarker', fg: '#cc0000', show: true },
-  caret: { name: 'キャレット (カーソル)', key: 'caret', fg: '#000000', show: true },
+  text: { name: 'テキスト', key: 'text', fg: '#000000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  ruler: { name: 'ルーラー', key: 'ruler', fg: '#000000', bg: '#efefef', bold: false, underline: false, show: true },
+  caret: { name: 'カーソル', key: 'caret', fg: '#000000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  currentLine: { name: 'カーソル行背景色', key: 'currentLine', fg: '#000000', bg: '#ffff80', bold: false, underline: false, show: false },
+  lineNumber: { name: '行番号', key: 'lineNumber', fg: '#0000ff', bg: '#efefef', bold: false, underline: false, show: true },
+  modifiedLine: { name: '行番号(変更行)', key: 'modifiedLine', fg: '#0000ff', bg: '#efefef', bold: true, underline: false, show: true },
+  selection: { name: '選択範囲', key: 'selection', fg: '#316ac5', bg: '#316ac5', bold: false, underline: false, show: true },
+  tab: { name: 'タブ記号', key: 'tab', fg: '#808080', bg: '#fffbf0', bold: false, underline: false, show: true },
+  halfSpace: { name: '半角空白', key: 'halfSpace', fg: '#c0c0c0', bg: '#fffbf0', bold: false, underline: false, show: false },
+  fullSpace: { name: '全角空白', key: 'fullSpace', fg: '#c0c0c0', bg: '#fffbf0', bold: false, underline: false, show: true },
+  lineEnd: { name: '改行記号', key: 'lineEnd', fg: '#0080ff', bg: '#fffbf0', bold: false, underline: false, show: true },
+  wrapMarker: { name: '折り返し記号', key: 'wrapMarker', fg: '#ff00ff', bg: '#fffbf0', bold: false, underline: false, show: true },
+  eof: { name: 'EOF記号', key: 'eof', fg: '#00ffff', bg: '#000000', bold: false, underline: false, show: true },
+  bookmark: { name: 'ブックマーク', key: 'bookmark', fg: '#fffbf0', bg: '#0080c0', bold: false, underline: false, show: true },
+  searchMark: { name: '検索文字列', key: 'searchMark', fg: '#000000', bg: '#ffff00', bold: false, underline: false, show: true },
+  bracket: { name: '対括弧の強調', key: 'bracket', fg: '#800000', bg: '#fffbf0', bold: true, underline: false, show: false },
+  comment: { name: 'コメント', key: 'comment', fg: '#008000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  string: { name: 'シングルクォーテーション文字列', key: 'string', fg: '#408080', bg: '#fffbf0', bold: false, underline: false, show: false },
+  doubleString: { name: 'ダブルクォーテーション文字列', key: 'doubleString', fg: '#800040', bg: '#fffbf0', bold: false, underline: false, show: false },
+  number: { name: '半角数値', key: 'number', fg: '#eb0000', bg: '#fffbf0', bold: false, underline: false, show: false },
+  url: { name: 'URL', key: 'url', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: true, show: true },
+  keyword: { name: '強調キーワード1', key: 'keyword', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword2: { name: '強調キーワード2', key: 'keyword2', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword3: { name: '強調キーワード3', key: 'keyword3', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword4: { name: '強調キーワード4', key: 'keyword4', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword5: { name: '強調キーワード5', key: 'keyword5', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword6: { name: '強調キーワード6', key: 'keyword6', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword7: { name: '強調キーワード7', key: 'keyword7', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword8: { name: '強調キーワード8', key: 'keyword8', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword9: { name: '強調キーワード9', key: 'keyword9', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  keyword10: { name: '強調キーワード10', key: 'keyword10', fg: '#ff8000', bg: '#fffbf0', bold: false, underline: false, show: true },
+  regex1: { name: '正規表現キーワード1', key: 'regex1', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex2: { name: '正規表現キーワード2', key: 'regex2', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex3: { name: '正規表現キーワード3', key: 'regex3', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex4: { name: '正規表現キーワード4', key: 'regex4', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex5: { name: '正規表現キーワード5', key: 'regex5', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex6: { name: '正規表現キーワード6', key: 'regex6', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex7: { name: '正規表現キーワード7', key: 'regex7', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex8: { name: '正規表現キーワード8', key: 'regex8', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex9: { name: '正規表現キーワード9', key: 'regex9', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
+  regex10: { name: '正規表現キーワード10', key: 'regex10', fg: '#0000ff', bg: '#fffbf0', bold: false, underline: false, show: false },
 };
 
 interface TypeItemExtras {
   useRegexKeywords?: boolean;
   regexKeywords?: RegexKeywordEntry[];
   colorOverrides?: Record<string, Partial<ColorItemSetting>>;
+  stringEscape?: string;
+  stringLineOnly?: boolean;
+  smartIndent?: number;
+  defaultOutline?: number;
+  outlineRuleFilename?: string;
+  outlineRuleContent?: string;
+  kinsokuHead?: string;
+  kinsokuTail?: string;
+  kinsokuKuto?: string;
 }
+
+const DEFAULT_KINSOKU_KUTO = '、。，．､｡,.';
+const TEXT_KINSOKU_HEAD = '!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕゛゜ゝゞ・ヽヾ！％），．：；？］｝｡｣､･ﾞﾟ￠';
+const TEXT_KINSOKU_TAIL = '$([\\{£¥‘“〈《「『【〔＄（［｛｢￡￥';
+
+const CODE_COLOR_OVERRIDES: Record<string, Partial<ColorItemSetting>> = {
+  bracket: { show: true },
+  number: { show: true },
+  string: { show: true },
+  doubleString: { show: true },
+};
+
+const STRING_ONLY_COLOR_OVERRIDES: Record<string, Partial<ColorItemSetting>> = {
+  string: { show: true },
+  doubleString: { show: true },
+};
+
+export const DEFAULT_TEXT_REGEX_KEYWORDS: RegexKeywordEntry[] = [
+  { id: 'text-winpath-quoted', pattern: '/(?<=")(\\b[a-zA-Z]:|\\B\\\\\\\\)[^"\\r\\n]*/k', colorName: 'URL' },
+  { id: 'text-winpath-bare', pattern: '/(\\b[a-zA-Z]:\\\\|\\B\\\\\\\\)[\\w\\-_.\\\\\\/$%~]*/k', colorName: 'URL' },
+];
 
 const createTypeItem = (
   id: string,
@@ -141,7 +189,7 @@ const createTypeItem = (
     showRuler: true,
     showLineNumbers: true,
     fontSize: 14,
-    fontFamily: "'BIZ UDGothic', 'MS Gothic', monospace",
+    fontFamily: 'ＭＳ ゴシック',
     syntaxName,
     outlineRule,
     showSymbols: { fullSpace: true, halfSpace: false, tab: true, lineEnd: true, eof: true },
@@ -150,7 +198,18 @@ const createTypeItem = (
     keywordSet1: keywordSet1 !== undefined ? keywordSet1 : (syntaxName !== 'Text' ? syntaxName : ''),
     keywordSets2to10: Array(9).fill(''),
     commentStyle: commentStyle || {},
-    stringEscape: 'C/C++言語風 \\',
+    stringEscape: extras?.stringEscape ?? 'C/C++言語風 \\',
+    stringLineOnly: extras?.stringLineOnly ?? false,
+    smartIndent: extras?.smartIndent ?? 0,
+    defaultOutline: extras?.defaultOutline ?? 0,
+    outlineRuleFilename: extras?.outlineRuleFilename ?? '',
+    outlineRuleContent: extras?.outlineRuleContent ?? '',
+    kinsokuHead: extras?.kinsokuHead ?? '',
+    kinsokuTail: extras?.kinsokuTail ?? '',
+    kinsokuKuto: extras?.kinsokuKuto ?? DEFAULT_KINSOKU_KUTO,
+    tabViewString: '^       ',
+    useTypeFont: false,
+    typeFontFaceName: '',
     useRegexKeywords: extras?.useRegexKeywords ?? false,
     regexKeywords: extras?.regexKeywords ? extras.regexKeywords.map((r) => ({ ...r })) : [],
   };
@@ -184,51 +243,95 @@ const MARKDOWN_COLOR_OVERRIDES: Record<string, Partial<ColorItemSetting>> = {
 };
 
 export const DEFAULT_TYPE_SETTINGS: TypeSettingItem[] = [
-  createTypeItem('type-base', '基本', '', 'Text', 'text', 'none', 10240, 4, ''),
-  createTypeItem('type-text', 'テキスト', 'txt,log,lst,err,ps,text', 'Text', 'text', 'column', 80, 4, ''),
-  createTypeItem('type-cpp', 'C/C++', 'c,cpp,cxx,cc,cp,c++,h,hpp,hxx,inl,rc,rc2,rh,dlg,tlh,tli', 'C/C++', 'cpp', 'none', 80, 4, 'C/C++', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-html', 'HTML', 'htm,html,shtml,plg,xml,xhtml,svg,vue', 'HTML', 'html', 'column', 120, 2, 'HTML', { block1: { start: '<!--', end: '-->' } }),
-  createTypeItem('type-plsql', 'PL/SQL', 'sql,plsql,pls,dps', 'SQL', 'text', 'none', 80, 4, 'SQL', { block1: { start: '/*', end: '*/' }, line1: '--' }),
-  createTypeItem('type-cobol', 'COBOL', 'cbl,cpy,pco,cob', 'COBOL', 'text', 'none', 80, 4, 'COBOL', { line1: '*' }),
-  createTypeItem('type-java', 'Java', 'java,jav', 'Java', 'java', 'none', 80, 4, 'Java', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-asm', 'アセンブラ', 'asm,s', 'Assembler', 'text', 'none', 80, 8, 'Assembler', { line1: ';' }),
-  createTypeItem('type-awk', 'AWK', 'awk', 'AWK', 'text', 'none', 80, 4, 'AWK', { line1: '#' }),
-  createTypeItem('type-bat', 'MS-DOSバッチファイル', 'bat,cmd', 'Batch', 'text', 'none', 80, 4, 'MS-DOSバッチファイル', { line1: 'REM', line2: '::' }),
-  createTypeItem('type-pascal', 'Pascal', 'dpr,pas', 'Pascal', 'text', 'none', 80, 4, 'Pascal', { block1: { start: '(*', end: '*)' }, block2: { start: '{', end: '}' }, line1: '//' }),
-  createTypeItem('type-tex', 'TeX', 'tex,ltx,sty,bio,log,blg,aux,bbl,toc,lof,lot,idx,ind,glo,gls', 'TeX', 'text', 'none', 80, 4, 'TeX', { line1: '%' }),
-  createTypeItem('type-perl', 'Perl', 'cgi,pl,pm', 'Perl', 'text', 'none', 80, 4, 'Perl', { line1: '#' }),
-  createTypeItem('type-python', 'Python', 'py,pyw', 'Python', 'python', 'none', 80, 4, 'Python', { line1: '#' }),
-  createTypeItem('type-vb', 'Visual Basic', 'bas,frm,cls,ctl,pag,dob,dsr,vbs', 'Visual Basic', 'text', 'none', 80, 4, 'Visual Basic', { line1: "'" }),
-  createTypeItem('type-rtf', 'リッチテキスト', 'rtf', 'Text', 'text', 'none', 80, 4, ''),
-  createTypeItem('type-cfg', '設定ファイル', 'ini,inf,cnt,kwd,col,conf,cfg', 'INI', 'text', 'none', 80, 4, '設定ファイル', { line1: ';' }),
-  createTypeItem('type-php', 'PHP', 'php,phtml,php3,php4,php5', 'PHP', 'html', 'none', 80, 4, 'PHP', { block1: { start: '/*', end: '*/' }, line1: '//', line2: '#' }),
-  createTypeItem('type-ini', 'INI', 'ini,conf,socket,service,env', 'INI', 'text', 'none', 80, 4, 'INI', { line1: ';' }),
-  createTypeItem('type-css', 'CSS', 'css,scss,sass,less', 'CSS', 'text', 'none', 80, 2, 'CSS', { block1: { start: '/*', end: '*/' } }),
-  createTypeItem('type-js', 'JavaScript', 'js,mjs,cjs', 'JavaScript/TypeScript', 'cpp', 'none', 80, 2, 'JavaScript', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-ts', 'TypeScript', 'ts,tsx,jsx', 'JavaScript/TypeScript', 'cpp', 'none', 80, 2, 'JavaScript', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-json', 'JSON', 'json,jsonc,geojson', 'JSON', 'text', 'none', 80, 2, 'JSON'),
+  createTypeItem('type-base', '基本', '', 'Text', 'text', 'none', 10240, 4, '', undefined, { defaultOutline: 0 }),
+  createTypeItem('type-text', 'テキスト', 'txt,log,1st,err,ps', 'Text', 'text', 'none', 120, 4, '', undefined, {
+    defaultOutline: 3,
+    useRegexKeywords: true,
+    regexKeywords: DEFAULT_TEXT_REGEX_KEYWORDS,
+    kinsokuHead: TEXT_KINSOKU_HEAD,
+    kinsokuTail: TEXT_KINSOKU_TAIL,
+    kinsokuKuto: DEFAULT_KINSOKU_KUTO,
+  }),
+  createTypeItem(
+    'type-cpp',
+    'C/C++',
+    'c,cpp,cxx,cc,cp,c++,h,hpp,hxx,hh,hp,h++,rc,hm',
+    'C/C++',
+    'cpp',
+    'none',
+    10240,
+    4,
+    'C/C++',
+    { block1: { start: '/*', end: '*/' }, block2: { start: '#if 0', end: '#endif' }, line1: '//' },
+    {
+      stringLineOnly: true,
+      smartIndent: 1,
+      defaultOutline: 1,
+      colorOverrides: CODE_COLOR_OVERRIDES,
+    }
+  ),
+  createTypeItem(
+    'type-html',
+    'HTML',
+    'html,htm,shtml,plg',
+    'HTML',
+    'html',
+    'none',
+    10240,
+    4,
+    'HTML',
+    { block1: { start: '<!--', end: '-->' } },
+    {
+      stringEscape: 'なし',
+      stringLineOnly: true,
+      defaultOutline: 10,
+      colorOverrides: STRING_ONLY_COLOR_OVERRIDES,
+    }
+  ),
+  createTypeItem('type-plsql', 'PL/SQL', 'sql,plsql,pls,dps', 'SQL', outlineIdToKey(SAKURA_OUTLINE_TYPES.PLSQL), 'none', 10240, 4, 'SQL', { block1: { start: '/*', end: '*/' }, line1: '--' }, { stringEscape: 'PL/SQL言語風 ""', defaultOutline: SAKURA_OUTLINE_TYPES.PLSQL, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-cobol', 'COBOL', 'cbl,cpy,pco,cob', 'COBOL', outlineIdToKey(SAKURA_OUTLINE_TYPES.COBOL), 'none', 10240, 4, 'COBOL', { line1: '*' }, { defaultOutline: SAKURA_OUTLINE_TYPES.COBOL, colorOverrides: STRING_ONLY_COLOR_OVERRIDES }),
+  createTypeItem('type-java', 'Java', 'java,jav', 'Java', outlineIdToKey(SAKURA_OUTLINE_TYPES.JAVA), 'none', 10240, 4, 'Java', { block1: { start: '/*', end: '*/' }, line1: '//' }, { stringLineOnly: true, smartIndent: 1, defaultOutline: SAKURA_OUTLINE_TYPES.JAVA, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-asm', 'アセンブラ', 'asm,s', 'Assembler', outlineIdToKey(SAKURA_OUTLINE_TYPES.ASM), 'none', 10240, 8, 'Assembler', { line1: ';' }, { defaultOutline: SAKURA_OUTLINE_TYPES.ASM, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-awk', 'AWK', 'awk', 'AWK', outlineIdToKey(SAKURA_OUTLINE_TYPES.TEXT), 'none', 10240, 4, 'AWK', { line1: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-bat', 'MS-DOSバッチファイル', 'bat,cmd', 'Batch', outlineIdToKey(SAKURA_OUTLINE_TYPES.TEXT), 'none', 10240, 4, 'MS-DOSバッチファイル', { line1: 'REM', line2: '::' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT }),
+  createTypeItem('type-pascal', 'Pascal', 'dpr,pas', 'Pascal', outlineIdToKey(SAKURA_OUTLINE_TYPES.TEXT), 'none', 10240, 4, 'Pascal', { block1: { start: '(*', end: '*)' }, block2: { start: '{', end: '}' }, line1: '//' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-tex', 'TeX', 'tex,ltx,sty,bio,log,blg,aux,bbl,toc,lof,lot,idx,ind,glo,gls', 'TeX', outlineIdToKey(SAKURA_OUTLINE_TYPES.TEX), 'none', 10240, 4, 'TeX', { line1: '%' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEX }),
+  createTypeItem('type-perl', 'Perl', 'cgi,pl,pm', 'Perl', outlineIdToKey(SAKURA_OUTLINE_TYPES.PERL), 'none', 10240, 4, 'Perl', { line1: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.PERL, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-python', 'Python', 'py,pyw', 'Python', outlineIdToKey(SAKURA_OUTLINE_TYPES.PYTHON), 'none', 10240, 4, 'Python', { line1: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.PYTHON, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-vb', 'Visual Basic', 'bas,frm,cls,ctl,pag,dob,dsr,vbs', 'Visual Basic', outlineIdToKey(SAKURA_OUTLINE_TYPES.VB), 'none', 10240, 4, 'Visual Basic', { line1: "'" }, { defaultOutline: SAKURA_OUTLINE_TYPES.VB, colorOverrides: STRING_ONLY_COLOR_OVERRIDES }),
+  createTypeItem('type-rtf', 'リッチテキスト', 'rtf', 'Text', 'text', 'none', 10240, 4, '', undefined, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT }),
+  createTypeItem('type-cfg', '設定ファイル', 'ini,inf,cnt,kwd,col,conf,cfg', 'INI', 'text', 'none', 10240, 4, '設定ファイル', { line1: ';' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT }),
+  createTypeItem('type-php', 'PHP', 'php,phtml,php3,php4,php5', 'PHP', 'html', 'none', 10240, 4, 'PHP', { block1: { start: '/*', end: '*/' }, line1: '//', line2: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.HTML, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-ini', 'INI', 'ini,conf,socket,service,env', 'INI', 'text', 'none', 10240, 4, 'INI', { line1: ';' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT }),
+  createTypeItem('type-css', 'CSS', 'css,scss,sass,less', 'CSS', 'text', 'none', 10240, 2, 'CSS', { block1: { start: '/*', end: '*/' } }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-js', 'JavaScript', 'js,mjs,cjs', 'JavaScript/TypeScript', 'cpp', 'none', 10240, 2, 'JavaScript', { block1: { start: '/*', end: '*/' }, line1: '//' }, { stringLineOnly: true, defaultOutline: SAKURA_OUTLINE_TYPES.CPP, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-ts', 'TypeScript', 'ts,tsx,jsx', 'JavaScript/TypeScript', 'cpp', 'none', 10240, 2, 'JavaScript', { block1: { start: '/*', end: '*/' }, line1: '//' }, { stringLineOnly: true, defaultOutline: SAKURA_OUTLINE_TYPES.CPP, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-json', 'JSON', 'json,jsonc,geojson', 'JSON', 'text', 'none', 10240, 2, 'JSON', undefined, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
   createTypeItem(
     'type-md',
     'Markdown',
     'md,markdown,mdown,mkd',
     'Markdown',
-    'markdown',
+    'file',
     'none',
-    80,
+    10240,
     2,
     '',
     { block1: { start: '<!--', end: '-->' } },
     {
+      defaultOutline: SAKURA_OUTLINE_TYPES.FILE,
+      outlineRuleFilename: 'Markdown.rule',
+      outlineRuleContent: DEFAULT_MARKDOWN_OUTLINE_RULE,
       useRegexKeywords: true,
       regexKeywords: DEFAULT_MARKDOWN_REGEX_KEYWORDS,
       colorOverrides: MARKDOWN_COLOR_OVERRIDES,
     }
   ),
-  createTypeItem('type-cs', 'C#', 'cs,csx', 'C#', 'cpp', 'none', 80, 4, 'C#', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-go', 'Go', 'go', 'Go', 'cpp', 'none', 80, 4, 'Go', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-rust', 'Rust', 'rs', 'Rust', 'cpp', 'none', 80, 4, 'Rust', { block1: { start: '/*', end: '*/' }, line1: '//' }),
-  createTypeItem('type-ruby', 'Ruby', 'rb,erb,rake,gemspec', 'Ruby', 'text', 'none', 80, 2, 'Ruby', { line1: '#' }),
-  createTypeItem('type-sh', 'Shell Script', 'sh,bash,zsh,ksh', 'Shell', 'text', 'none', 80, 4, 'Shell Script', { line1: '#' }),
-  createTypeItem('type-ps1', 'PowerShell', 'ps1,psm1,psd1', 'PowerShell', 'text', 'none', 80, 4, 'PowerShell', { block1: { start: '<#', end: '#>' }, line1: '#' }),
+  createTypeItem('type-cs', 'C#', 'cs,csx', 'C#', 'cpp', 'none', 10240, 4, 'C#', { block1: { start: '/*', end: '*/' }, line1: '//' }, { stringLineOnly: true, smartIndent: 1, defaultOutline: SAKURA_OUTLINE_TYPES.CPP, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-go', 'Go', 'go', 'Go', 'cpp', 'none', 10240, 4, 'Go', { block1: { start: '/*', end: '*/' }, line1: '//' }, { stringLineOnly: true, defaultOutline: SAKURA_OUTLINE_TYPES.CPP, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-rust', 'Rust', 'rs', 'Rust', 'cpp', 'none', 10240, 4, 'Rust', { block1: { start: '/*', end: '*/' }, line1: '//' }, { stringLineOnly: true, defaultOutline: SAKURA_OUTLINE_TYPES.CPP, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-ruby', 'Ruby', 'rb,erb,rake,gemspec', 'Ruby', 'text', 'none', 10240, 2, 'Ruby', { line1: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-sh', 'Shell Script', 'sh,bash,zsh,ksh', 'Shell', 'text', 'none', 10240, 4, 'Shell Script', { line1: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
+  createTypeItem('type-ps1', 'PowerShell', 'ps1,psm1,psd1', 'PowerShell', 'text', 'none', 10240, 4, 'PowerShell', { block1: { start: '<#', end: '#>' }, line1: '#' }, { defaultOutline: SAKURA_OUTLINE_TYPES.TEXT, colorOverrides: CODE_COLOR_OVERRIDES }),
 ];
 

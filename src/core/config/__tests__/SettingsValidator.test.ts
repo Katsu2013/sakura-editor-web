@@ -82,8 +82,8 @@ describe('SettingsValidator', () => {
     });
     expect(colors).not.toBeNull();
     expect(colors!.text.fg).toBe('#112233');
-    // 不正な色文字列はデフォルトへフォールバック
-    expect(colors!.text.bg).toBe('#ffffef');
+    // 不正な色文字列はデフォルト（本家標準背景 #fffbf0）へフォールバック
+    expect(colors!.text.bg).toBe('#fffbf0');
   });
 
   it('bounds invalid numeric values in SakuraIni.parseFromIni', () => {

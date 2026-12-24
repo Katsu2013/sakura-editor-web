@@ -10,9 +10,13 @@
   - 一般的な Web エディタや VS Code の挙動・独自フォーマット（JSON 等）で妥協せず、必ず本家サクラエディタ Ver. 2.4.3.7173 の実機仕様・ファイル形式に合わせる。
   - **操作・描画仕様の例**: 未選択時 `Ctrl+C`（F8）で現在行全体（改行含む）をコピー、単一行選択時の `Tab` 挙動、ソフトタブ（SPACE 挿入）、逆インデント（`Shift+Tab`）の空白幅補正、全角括弧ジャンプ、循環検索時のステータスバー通知、印刷ヘッダー/フッター位置マクロ（`&l`, `&c`, `&r`）、強調キーワード／正規表現キーワードのみによる厳密な色分け（ハードコードによる勝手な装飾の禁止）。
   - **設定ファイル形式の完全互換（JSON 廃止）**:
-    - すべての設定インポート／エクスポートは本家形式のみとする（`sakura.ini` / タイプ別設定 `.ini` / 色設定 `.col` / 正規表現キーワード `.rkw` / 強調キーワード `.kwd` / キーワードヘルプ `.khp` / キー割り当て `.key` / メニュー `.mnu`）。
-    - タイプ別設定 `.ini` は本家 2.4.3.7173 実機出力と完全一致させる（1行目 `; タイプ別設定 Ver1` + `[Types]`（`nInts` 12要素パック・`C[LNO]`/`C[MRK]`/`C[NUM]`/`C[BRC]`/`C[EOL]`/`C[KWA]`/`C[RKA]`/`C[CMT]`/`C[SQT]`/`C[WQT]` 等）+ `[TypeEx]` + `[Info]`（`szVersion=2.4.3.7173`・`vStructureVersion=182`））。色設定 `.col` の1行目は厳密に `; テキストエディタ色設定 Ver3` とする。
+    - すべての設定インポート／エクスポートは本家形式のみとする（`sakura.ini` / タイプ別設定 `.ini` / 色設定 `.col` / 正規表現キーワード `.rkw` / 強調キーワード `.kwd` / アウトラインルールファイル `.rule`・`.rul` / キーワードヘルプ `.khp` / キー割り当て `.key` / メニュー `.mnu`）。
+    - タイプ別設定 `.ini` は本家 2.4.3.7173 実機出力と完全一致させる（1行目 `; タイプ別設定 Ver1` + `[Types]`（`nInts` 12要素パック・`C[LNO]`/`C[MRK]`/`C[NUM]`/`C[BRC]`/`C[EOL]`/`C[KWA]`/`C[RKA]`/`C[CMT]`/`C[SQT]`/`C[WQT]` 等、`bUseTypeFont=0` 時は `lfFaceName=` 空文字、ON 時は単一フォント名 1 種類のみ）+ `[TypeEx]` + `[Info]`（`szVersion=2.4.3.7173`・`vStructureVersion=182`＋末尾空行））。
+    - 色設定 `.col`（`; テキストエディタ色設定 Ver3` + `[SakuraColor]`）、正規表現キーワード `.rkw`（`// 正規表現キーワード Ver1` + `RxKey[NNN]=<色コード>,/<パターン>/k`）、強調キーワード `.kwd`（`// <セット名> キーワード定義ファイル` + `// CASE=True|False`）、キーワードヘルプ `.khp`（`単語1,単語2 /// 説明文` + `; コメント`）、キー割り当て `.key`（`// テキストエディタキー設定 Ver2 Count=N` + `[KeyBind]` `KeyBind[NNN]=<4桁VK>,<8修飾スロット機能名>,<キー名>`）、メインメニュー `.mnu`（`; メインメニュー設定 Ver1` + `[MainMenu]` `MM[NNN]=level,type,EFunctionCode,accessKey,label`）、カスタムメニュー `.mnu`（`; カスタムメニュー設定 Ver1` + `[CustMenu]` `szCMName` / `nCMCount` / `nCMIF[mm][ii]` / `cCMIK[mm][ii]`）、共通設定 `sakura.ini` すべて本家 Ver. 2.4.3.7173 形式で双方向互換とする。
+    - アウトライン解析方法の標準ルールは本家 `EOutlineType`（`0..17`）のみとし独自項目（Markdown 等）を混入させない。Markdown 等の見出し解析は本家互換のルールファイル（`nDefaultOutline=12` + `szOutlineRuleFilename` + `;Mode=Regex` / `///` / `,Lv=N` 形式 `.rule`）で実現し、タイプ別設定エクスポート時には関連 `.kwd` / `.rule` も同時出力する。ファイル名の `/` は本家同様の全角 `／` に変換する。
     - 色値は Win32 `COLORREF` 順（`BBGGRR`）、出力は UTF-8 (BOM付) + CRLF、読み込み時は `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-8-BOM / UTF-16LE / UTF-16BE 等を自動判別する。
+  - **編集セッションの IndexedDB 永続化・作業再開**:
+    - 画面上で編集中の全タブ（未保存内容・文字コード・改行コード・カーソル位置・ブックマーク・タイプ別設定ID・アクティブタブ・画面分割状態）は `src/core/storage/SessionStore.ts` 経由で **IndexedDB** へ自動保存し、ブラウザを閉じて開き直しても直前の作業状態からシームレスに再開できるようにする（保存済み `FileSystemFileHandle` も `FileHandleStore` から再紐付け）。
   - **ファイル保存・文字コード互換**:
     - 「名前を付けて保存」は `SaveAsDialog` を経由し、文字コード（`Shift_JIS` / `ISO-2022-JP` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `UTF-8`）、BOM 有無、改行コード（`変換しない` / `CRLF` / `LF` / `CR`）を選択可能とする。
     - 新規作成時は共通設定の `defaultEncoding` / `defaultBom` / `defaultLineEnding` を反映する。
