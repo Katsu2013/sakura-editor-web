@@ -522,9 +522,9 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
     }
   };
 
-  // エクスポート (本家サクラエディタ .kwd 形式: '//' コメント + 1行1キーワード UTF-8 BOM + CRLF)
+  // エクスポート (本家サクラエディタ .kwd 形式: '// <セット名> キーワード定義ファイル' + '// CASE=True|False' UTF-8 BOM + CRLF)
   const handleExportFile = () => {
-    const content = SakuraIni.exportKeywordsToKwd(selectedSet, keywords);
+    const content = SakuraIni.exportKeywordsToKwd(selectedSet, keywords, currentSetData.matchCase);
     const blob = SakuraIni.createConfigBlob(content);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

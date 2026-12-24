@@ -22,22 +22,22 @@ export const SAKURA_COLOR_CODE_MAP: ReadonlyArray<{ internalKey: string; sakuraC
   { internalKey: 'text', sakuraCode: 'TXT' },
   { internalKey: 'ruler', sakuraCode: 'RUL' },
   { internalKey: 'caret', sakuraCode: 'CAR' },
-  { internalKey: 'lineNumber', sakuraCode: 'GYO' },
+  { internalKey: 'lineNumber', sakuraCode: 'LNO' },
   { internalKey: 'modifiedLine', sakuraCode: 'MOD' },
   { internalKey: 'selection', sakuraCode: 'SEL' },
-  { internalKey: 'currentLine', sakuraCode: 'CUR' },
-  { internalKey: 'lineEnd', sakuraCode: 'CRL' },
+  { internalKey: 'currentLine', sakuraCode: 'CBK' },
+  { internalKey: 'lineEnd', sakuraCode: 'EOL' },
   { internalKey: 'eof', sakuraCode: 'EOF' },
   { internalKey: 'wrapMarker', sakuraCode: 'RAP' },
   { internalKey: 'tab', sakuraCode: 'TAB' },
   { internalKey: 'fullSpace', sakuraCode: 'ZEN' },
   { internalKey: 'halfSpace', sakuraCode: 'SPC' },
-  { internalKey: 'bookmark', sakuraCode: 'BMK' },
+  { internalKey: 'bookmark', sakuraCode: 'MRK' },
   { internalKey: 'searchMark', sakuraCode: 'FND' },
-  { internalKey: 'bracket', sakuraCode: 'BRK' },
+  { internalKey: 'bracket', sakuraCode: 'BRC' },
   { internalKey: 'comment', sakuraCode: 'CMT' },
   { internalKey: 'string', sakuraCode: 'SQT' },
-  { internalKey: 'number', sakuraCode: 'DGT' },
+  { internalKey: 'number', sakuraCode: 'NUM' },
   { internalKey: 'url', sakuraCode: 'URL' },
   { internalKey: 'keyword', sakuraCode: 'KW1' },
   { internalKey: 'keyword2', sakuraCode: 'KW2' },
@@ -48,7 +48,7 @@ export const SAKURA_COLOR_CODE_MAP: ReadonlyArray<{ internalKey: string; sakuraC
   { internalKey: 'keyword7', sakuraCode: 'KW7' },
   { internalKey: 'keyword8', sakuraCode: 'KW8' },
   { internalKey: 'keyword9', sakuraCode: 'KW9' },
-  { internalKey: 'keyword10', sakuraCode: 'KW10' },
+  { internalKey: 'keyword10', sakuraCode: 'KWA' },
   { internalKey: 'regex1', sakuraCode: 'RK1' },
   { internalKey: 'regex2', sakuraCode: 'RK2' },
   { internalKey: 'regex3', sakuraCode: 'RK3' },
@@ -58,19 +58,28 @@ export const SAKURA_COLOR_CODE_MAP: ReadonlyArray<{ internalKey: string; sakuraC
   { internalKey: 'regex7', sakuraCode: 'RK7' },
   { internalKey: 'regex8', sakuraCode: 'RK8' },
   { internalKey: 'regex9', sakuraCode: 'RK9' },
-  { internalKey: 'regex10', sakuraCode: 'RK10' },
+  { internalKey: 'regex10', sakuraCode: 'RKA' },
 ];
 
 const SAKURA_CODE_TO_INTERNAL: Record<string, string> = Object.fromEntries(
   SAKURA_COLOR_CODE_MAP.map(({ internalKey, sakuraCode }) => [sakuraCode, internalKey])
 );
-// 本家サクラエディタの各種別名識別子
+// 本家サクラエディタの各種別名・旧識別子
 SAKURA_CODE_TO_INTERNAL['COM'] = 'comment';
 SAKURA_CODE_TO_INTERNAL['WQT'] = 'string';
-SAKURA_CODE_TO_INTERNAL['LNO'] = 'lineNumber';
+SAKURA_CODE_TO_INTERNAL['GYO'] = 'lineNumber';
 SAKURA_CODE_TO_INTERNAL['EBK'] = 'lineNumber';
 SAKURA_CODE_TO_INTERNAL['UND'] = 'currentLine';
+SAKURA_CODE_TO_INTERNAL['CUR'] = 'currentLine';
+SAKURA_CODE_TO_INTERNAL['CRL'] = 'lineEnd';
+SAKURA_CODE_TO_INTERNAL['BRK'] = 'bracket';
+SAKURA_CODE_TO_INTERNAL['BMK'] = 'bookmark';
+SAKURA_CODE_TO_INTERNAL['DGT'] = 'number';
+SAKURA_CODE_TO_INTERNAL['DIG'] = 'number';
 SAKURA_CODE_TO_INTERNAL['FND1'] = 'searchMark';
+SAKURA_CODE_TO_INTERNAL['KW10'] = 'keyword10';
+SAKURA_CODE_TO_INTERNAL['RK10'] = 'regex10';
+SAKURA_CODE_TO_INTERNAL['RXA'] = 'regex10';
 for (let i = 1; i <= 10; i++) {
   SAKURA_CODE_TO_INTERNAL[`RX${i}`] = `regex${i}`;
   if (i < 10) {
@@ -185,14 +194,14 @@ export function sakuraBgrToCssHex(hex: string | undefined): string | undefined {
 export function regexColorNameToSakuraCode(colorName: string): string {
   const trimmed = (colorName || '').trim();
   const m = trimmed.match(/^正規表現キーワード([1-9]|10)$/);
-  if (m) return `RK${m[1]}`;
+  if (m) return m[1] === '10' ? 'RKA' : `RK${m[1]}`;
   if (trimmed.toUpperCase() === 'URL') return 'URL';
   if (trimmed === '強調キーワード1' || trimmed === 'キーワード (予約語)') return 'KW1';
   const km = trimmed.match(/^強調キーワード([2-9]|10)$/);
-  if (km) return `KW${km[1]}`;
-  if (trimmed === 'コメント') return 'COM';
+  if (km) return km[1] === '10' ? 'KWA' : `KW${km[1]}`;
+  if (trimmed === 'コメント') return 'CMT';
   if (trimmed === '文字列') return 'SQT';
-  if (trimmed === '数値') return 'DGT';
+  if (trimmed === '数値') return 'NUM';
   return 'RK1';
 }
 
@@ -215,15 +224,17 @@ export function sakuraCodeToRegexColorName(codeOrLabel: string): string {
     }
   }
   const upper = trimmed.toUpperCase();
+  if (upper === 'RKA' || upper === 'RXA') return '正規表現キーワード10';
   const rk = upper.match(/^R[KX]0?([1-9]|10)$/);
   if (rk) return `正規表現キーワード${rk[1]}`;
   if (upper === 'URL') return 'URL';
   if (upper === 'KW1' || upper === 'KW01') return '強調キーワード1';
+  if (upper === 'KWA') return '強調キーワード10';
   const kw = upper.match(/^KW0?([2-9]|10)$/);
   if (kw) return `強調キーワード${kw[1]}`;
   if (upper === 'COM' || upper === 'CMT') return 'コメント';
   if (upper === 'SQT' || upper === 'WQT') return '文字列';
-  if (upper === 'DGT') return '数値';
+  if (upper === 'DGT' || upper === 'DIG' || upper === 'NUM') return '数値';
   return '正規表現キーワード1';
 }
 
@@ -279,7 +290,25 @@ function parseIniText(iniText: string): ParsedIniSections {
 }
 
 function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): string[] {
-  const lines: string[] = [];
+  const textBg = cssHexToSakuraBgr(colorSettings.text?.bg, '#ffffef');
+  const map: Record<string, string> = {
+    CTL: `1,0,00ffff,${textBg},0`,
+    CVL: `0,0,ff8080,${textBg},0`,
+    DFA: `1,0,d20000,ffd0a2,0`,
+    DFC: `1,0,006f00,c0fdbd,0`,
+    DFD: `1,0,006ad5,ace9ff,0`,
+    EBK: `0,0,000000,f3f3f3,0`,
+    FN2: `1,0,000000,ffffa0,0`,
+    FN3: `1,0,000000,99ff99,0`,
+    FN4: `1,0,000000,9999ff,0`,
+    FN5: `1,0,000000,ff66ff,0`,
+    HDC: `0,0,400080,${textBg},0`,
+    IME: `1,0,0000ff,${textBg},0`,
+    NOT: `0,0,ffc0c0,${textBg},0`,
+    PGV: `1,0,${textBg},ffe6be,0`,
+    VER: `0,0,c0c0c0,${textBg},0`,
+  };
+
   for (const { internalKey, sakuraCode } of SAKURA_COLOR_CODE_MAP) {
     const base = INITIAL_COLOR_SETTINGS[internalKey];
     const item = colorSettings[internalKey] || base;
@@ -289,13 +318,19 @@ function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): s
     const fg = cssHexToSakuraBgr(item.fg, base?.fg || '#000000');
     const bg = cssHexToSakuraBgr(item.bg, base?.bg || '#ffffef');
     const underline = item.underline ? 1 : 0;
-    lines.push(`C[${sakuraCode}]=${show},${bold},${fg},${bg},${underline}`);
+    map[sakuraCode] = `${show},${bold},${fg},${bg},${underline}`;
     // 本家サクラエディタはシングルクォート (SQT) とダブルクォート (WQT) を別管理するため WQT も併記
     if (sakuraCode === 'SQT') {
-      lines.push(`C[WQT]=${show},${bold},${fg},${bg},${underline}`);
+      map['WQT'] = `${show},${bold},${fg},${bg},${underline}`;
+    }
+    if (sakuraCode === 'CBK') {
+      map['UND'] = `1,0,ff0000,${textBg},0`;
     }
   }
-  return lines;
+
+  return Object.keys(map)
+    .sort()
+    .map((code) => `C[${code}]=${map[code]}`);
 }
 
 function parseColorEntriesFromPairs(
@@ -333,7 +368,18 @@ function parseColorEntriesFromPairs(
   return out;
 }
 
-function serializeTypeSectionBody(settings: TypeSettingItem): string[] {
+function formatSakuraRegexPattern(pattern: string): string {
+  const trimmed = (pattern || '').trim();
+  if (!trimmed) return '';
+  // 既に本家 bregonig 形式 (/.../k, /.../ki, m/.../ 等) ならそのまま保持
+  if (/^(m)?\/.+\/[a-zA-Z]*$/.test(trimmed)) {
+    return trimmed;
+  }
+  const escaped = trimmed.replace(/(?<!\\)\//g, '\\/');
+  return `/${escaped}/k`;
+}
+
+function serializeTypeSectionBody(settings: TypeSettingItem, typeIndex: number = 0): string[] {
   // 本家 nTextWrapMethod: 0=折り返さない, 1=指定桁で折り返す, 2=右端で折り返す
   const wrapMethodNum =
     settings.wrapConfig.wrapMode === 'none'
@@ -342,44 +388,97 @@ function serializeTypeSectionBody(settings: TypeSettingItem): string[] {
       ? 1
       : 2;
 
-  const kwSets2to10 = settings.keywordSets2to10 || Array(9).fill('');
   const cs = settings.commentStyle || {};
+  const strType =
+    settings.stringEscape === 'なし'
+      ? 2
+      : settings.stringEscape?.includes('""')
+      ? 1
+      : 0;
+  const lineNumIsCRLF = settings.lineNumberType === 'visual' ? 0 : 1;
 
-  return [
-    `szTypeName=${settings.name}`,
-    `szTypeExts=${settings.extensions}`,
-    `nMaxLineKetas=${settings.wrapConfig.wrapColumn}`,
-    `nColmSpace=${settings.charSpacing || 0}`,
-    `nLineSpace=${settings.lineSpacing ?? 1}`,
-    `nTabSpace=${settings.wrapConfig.tabSize}`,
-    `bInsSpace=${settings.insertSpacesForTab ? 1 : 0}`,
-    `bAutoIndent=${settings.autoIndent ? 1 : 0}`,
-    `nTextWrapMethod=${wrapMethodNum}`,
-    `bLineNumIsCRLF=${settings.lineNumberType === 'visual' ? 0 : 1}`,
-    `bUseRuler=${settings.showRuler ? 1 : 0}`,
-    `bUseLineNum=${settings.showLineNumbers ? 1 : 0}`,
-    `nFontSize=${settings.fontSize}`,
-    `szFontName=${settings.fontFamily}`,
-    `szSyntaxName=${settings.syntaxName}`,
-    `szOutlineRule=${settings.outlineRule}`,
-    `szKeyWordSet=${settings.keywordSet1 ?? ''}`,
-    ...Array.from({ length: 9 }, (_, i) => `szKeyWordSet${i + 2}=${kwSets2to10[i] || ''}`),
-    `szBlockCommentFrom[0]=${cs.block1?.start || ''}`,
-    `szBlockCommentTo[0]=${cs.block1?.end || ''}`,
-    `szBlockCommentFrom[1]=${cs.block2?.start || ''}`,
-    `szBlockCommentTo[1]=${cs.block2?.end || ''}`,
-    `szLineComment[0]=${cs.line1 || ''}`,
-    `szLineComment[1]=${cs.line2 || ''}`,
-    `szLineComment[2]=${cs.line3 || ''}`,
-    `szStringEscape=${settings.stringEscape || 'C/C++言語風 \\'}`,
-    `bUseRegexKeyword=${settings.useRegexKeywords ? 1 : 0}`,
+  // 本家 Ver. 2.4.3.7173 nInts 12要素パック:
+  // [0]=nIdx, [1]=nMaxLineKetas, [2]=nColmSpace, [3]=nTabSpace, [4]=nKeyWordSetIdx[0],
+  // [5]=nKeyWordSetIdx[1], [6]=nStringType, [7]=bLineNumIsCRLF, [8]=nLineTermType,
+  // [9]=bWordWrap, [10]=nCurrentPrintSetting, [11]=reserved
+  const nInts = [
+    typeIndex,
+    settings.wrapConfig.wrapColumn,
+    settings.charSpacing || 0,
+    settings.wrapConfig.tabSize,
+    -1,
+    -1,
+    strType,
+    lineNumIsCRLF,
+    1,
+    0,
+    0,
+    0,
+  ].join(',');
+
+  const lines: string[] = [
     ...serializeColorLines(settings.colorSettings),
     ...(settings.regexKeywords || []).map((rk, idx) => {
       const num = String(idx).padStart(3, '0');
       const code = regexColorNameToSakuraCode(rk.colorName);
-      return `RxKey[${num}]=${code},${rk.pattern}`;
+      return `RxKey[${num}]=${code},${formatSakuraRegexPattern(rk.pattern)}`;
     }),
+    `bAutoIndent=${settings.autoIndent ? 1 : 0}`,
+    'bAutoIndent_ZENSPACE=1',
+    'bChkEnterAtEnd=1',
+    'bDefaultBom=0',
+    'bDetectIndentationStyleOnFileLoad=1',
+    `bInsSpace=${settings.insertSpacesForTab ? 1 : 0}`,
+    `bUseRegexKeyword=${settings.useRegexKeywords ? 1 : 0}`,
+    'bUseTypeFont=0',
+    'eDefaultCodetype=4',
+    'eDefaultEoltype=1',
+    `id=${typeIndex}`,
+    'lf=0,0,0,0,0,0,0,0,0,0,0,0,0',
+    `lfFaceName=${settings.fontFamily || ''}`,
+    `nInts=${nInts}`,
+    'nKeywordSelect3=-1',
+    'nKeywordSelect4=-1',
+    'nKeywordSelect5=-1',
+    'nKeywordSelect6=-1',
+    'nKeywordSelect7=-1',
+    'nKeywordSelect8=-1',
+    'nKeywordSelect9=-1',
+    'nKeywordSelect10=-1',
+    'nLineCommentColumn=-1',
+    'nLineCommentColumn2=-1',
+    'nLineCommentColumn3=-1',
+    'nLineNumWidth=2',
+    `nLineSpace=${settings.lineSpacing ?? 1}`,
+    'nPointSize=0',
+    `nTextWrapMethod=${wrapMethodNum}`,
+    `szBlockCommentFrom=${cs.block1?.start || ''}`,
+    `szBlockCommentFrom2=${cs.block2?.start || ''}`,
+    `szBlockCommentTo=${cs.block1?.end || ''}`,
+    `szBlockCommentTo2=${cs.block2?.end || ''}`,
+    `szLineComment=${cs.line1 || ''}`,
+    `szLineComment2=${cs.line2 || ''}`,
+    `szLineComment3=${cs.line3 || ''}`,
+    `szTypeExts=${settings.extensions}`,
+    `szTypeName=${settings.name}`,
   ];
+
+  return lines;
+}
+
+function serializeTypeExSection(settings: TypeSettingItem): string[] {
+  const allKwNames = [settings.keywordSet1 || '', ...(settings.keywordSets2to10 || Array(9).fill(''))];
+  const lines: string[] = [];
+  allKwNames.forEach((kwName, i) => {
+    const trimmed = (kwName || '').trim();
+    if (!trimmed) return;
+    const slot = i + 1;
+    const safeFile = trimmed.replace(/\//g, '／').replace(/[\\:*?"<>|]/g, '_');
+    lines.push(`szKeywordCase[${slot}]=1`);
+    lines.push(`szKeywordFile[${slot}]=${safeFile}.kwd`);
+    lines.push(`szKeyword[${slot}]=${trimmed}`);
+  });
+  return lines;
 }
 
 function parseDefaultEncoding(raw: string | undefined, fallback: CommonSettingsModel['file']['defaultEncoding']) {
@@ -433,14 +532,12 @@ export class SakuraIni {
 
   public static exportColorsToCol(
     colorSettings: Record<string, ColorItemSetting>,
-    typeName?: string
+    _typeName?: string
   ): string {
-    const header = typeName
-      ? `; テキストエディタ色設定 Ver3 (${typeName})`
-      : '; テキストエディタ色設定 Ver3';
+    // 本家 CImpExpColors::Import は1行目が厳密に "; テキストエディタ色設定 Ver3" (WSTR_COLORDATA_HEAD3) であることを検証する
     const lines: string[] = [
-      header,
-      '; C[識別子]=表示(0/1),太字(0/1),文字色(BBGGRR),背景色(BBGGRR),下線(0/1)',
+      '; テキストエディタ色設定 Ver3',
+      '',
       '[SakuraColor]',
       ...serializeColorLines(colorSettings),
     ];
@@ -481,7 +578,7 @@ export class SakuraIni {
       const num = String(idx).padStart(3, '0');
       // 本家 .rkw 単体ファイルは「正規表現キーワード1,/パターン/k」の日本語色名形式
       const label = sakuraCodeToRegexColorName(entry.colorName);
-      lines.push(`RxKey[${num}]=${label},${entry.pattern}`);
+      lines.push(`RxKey[${num}]=${label},${formatSakuraRegexPattern(entry.pattern)}`);
     });
     return lines.join('\r\n') + '\r\n';
   }
@@ -538,10 +635,16 @@ export class SakuraIni {
   // 3. 強調キーワードファイル (*.kwd) — 本家サクラエディタ Ver1 形式
   // =========================================================================
 
-  public static exportKeywordsToKwd(setName: string, keywords: string[]): string {
+  public static exportKeywordsToKwd(
+    setName: string,
+    keywords: string[],
+    caseSensitive: boolean = true
+  ): string {
+    // 本家サクラエディタ Ver. 2.4.3.7173 の CImpExpKeyWord::Export 実機出力準拠
     const lines: string[] = [
-      '// サクラエディタ 強調キーワードファイル',
-      `// セット名: ${setName} (登録数: ${keywords.length})`,
+      `// ${setName} キーワード定義ファイル`,
+      `// CASE=${caseSensitive ? 'True' : 'False'}`,
+      '',
       ...keywords,
     ];
     return lines.join('\r\n') + '\r\n';
@@ -569,15 +672,26 @@ export class SakuraIni {
   // =========================================================================
 
   public static exportTypeSettingToIni(settings: TypeSettingItem): string {
+    // 本家サクラエディタ 32bit Ver. 2.4.3.7173 の CImpExpType::Export 実機出力に厳密準拠:
+    // 1行目: "; タイプ別設定 Ver1" + 空行 + [Types] + ([TypeEx]) + [Info] (szVersion / vStructureVersion=182)
+    const typeExLines = serializeTypeExSection(settings);
     const lines: string[] = [
-      '; サクラエディタ タイプ別設定ファイル (Ver. 2.4.3 互換)',
-      '[Info]',
-      'TYPECONFIG_VER=1',
-      'AppVersion=2.4.3.7173',
+      '; タイプ別設定 Ver1',
       '',
       '[Types]',
-      ...serializeTypeSectionBody(settings),
+      ...serializeTypeSectionBody(settings, 0),
     ];
+
+    if (typeExLines.length > 0) {
+      lines.push('', '[TypeEx]', ...typeExLines);
+    }
+
+    lines.push(
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182'
+    );
 
     return lines.join('\r\n') + '\r\n';
   }
@@ -660,16 +774,41 @@ export class SakuraIni {
           : 'column';
     }
 
-    const wrapColumn = parseBoundedInt(tSec['nMaxLineKetas'] ?? flat['nMaxLineKetas'], base.wrapConfig.wrapColumn, 10, 10000);
-    const tabSize = parseBoundedInt(tSec['nTabSpace'] ?? tSec['nTabSize'] ?? flat['nTabSize'], base.wrapConfig.tabSize, 1, 32);
+    // 本家 Ver. 2.4.3.7173 の nInts パック配列を分解
+    // [0]=nIdx, [1]=nMaxLineKetas, [2]=nColmSpace, [3]=nTabSpace, [4]=nKeyWordSetIdx[0],
+    // [5]=nKeyWordSetIdx[1], [6]=nStringType, [7]=bLineNumIsCRLF
+    const nIntsRaw = tSec['nInts'] ? tSec['nInts'].split(',').map((v) => v.trim()) : [];
+    const typeExSec = sections['TypeEx'] || {};
+
+    const wrapColumn = parseBoundedInt(
+      tSec['nMaxLineKetas'] ?? nIntsRaw[1] ?? flat['nMaxLineKetas'],
+      base.wrapConfig.wrapColumn,
+      10,
+      10240
+    );
+    const tabSize = parseBoundedInt(
+      tSec['nTabSpace'] ?? tSec['nTabSize'] ?? nIntsRaw[3] ?? flat['nTabSize'],
+      base.wrapConfig.tabSize,
+      1,
+      64
+    );
     const lineSpacing = parseBoundedInt(tSec['nLineSpace'] ?? flat['nLineSpace'], base.lineSpacing, 0, 40);
-    const charSpacing = parseBoundedInt(tSec['nColmSpace'], base.charSpacing, 0, 20);
+    const charSpacing = parseBoundedInt(tSec['nColmSpace'] ?? nIntsRaw[2], base.charSpacing, 0, 20);
     const fontSize = parseBoundedInt(tSec['nFontSize'] ?? flat['nFontSize'], base.fontSize, 6, 72);
-    const fontFamily = (tSec['szFontName'] ?? flat['szFontName'] ?? base.fontFamily).slice(0, 300);
+    const fontFamily = (
+      (tSec['lfFaceName'] && tSec['lfFaceName'].trim()) ||
+      tSec['szFontName'] ||
+      flat['szFontName'] ||
+      base.fontFamily
+    ).slice(0, 300);
 
     const lineNumberType: 'logical' | 'visual' =
       tSec['bLineNumIsCRLF'] !== undefined
         ? tSec['bLineNumIsCRLF'] === '0'
+          ? 'visual'
+          : 'logical'
+        : nIntsRaw[7] !== undefined
+        ? nIntsRaw[7] === '0'
           ? 'visual'
           : 'logical'
         : flat['nLineNumType'] === '1'
@@ -723,11 +862,11 @@ export class SakuraIni {
       }
     }
 
-    // コメントスタイル (本家 szBlockCommentFrom[0] / szBlockCommentFrom / szLineComment[0] および szCommentFrom1 / szLineComment1 双方対応)
+    // コメントスタイル (本家 szBlockCommentFrom / szBlockCommentFrom2 / szLineComment / szLineComment2 / szLineComment3 および [0]/[1]/[2] 双方対応)
     const b1From = tSec['szBlockCommentFrom[0]'] ?? tSec['szBlockCommentFrom'] ?? tSec['szCommentFrom1'];
     const b1To = tSec['szBlockCommentTo[0]'] ?? tSec['szBlockCommentTo'] ?? tSec['szCommentTo1'];
-    const b2From = tSec['szBlockCommentFrom[1]'] ?? tSec['szCommentFrom2'];
-    const b2To = tSec['szBlockCommentTo[1]'] ?? tSec['szCommentTo2'];
+    const b2From = tSec['szBlockCommentFrom[1]'] ?? tSec['szBlockCommentFrom2'] ?? tSec['szCommentFrom2'];
+    const b2To = tSec['szBlockCommentTo[1]'] ?? tSec['szBlockCommentTo2'] ?? tSec['szCommentTo2'];
     const l1 = tSec['szLineComment[0]'] ?? tSec['szLineComment'] ?? tSec['szLineComment1'];
     const l2 = tSec['szLineComment[1]'] ?? tSec['szLineComment2'];
     const l3 = tSec['szLineComment[2]'] ?? tSec['szLineComment3'];
@@ -744,6 +883,7 @@ export class SakuraIni {
       'szBlockCommentFrom' in tSec ||
       'szCommentFrom1' in tSec ||
       'szBlockCommentFrom[1]' in tSec ||
+      'szBlockCommentFrom2' in tSec ||
       'szCommentFrom2' in tSec ||
       'szLineComment[0]' in tSec ||
       'szLineComment' in tSec ||
@@ -754,14 +894,21 @@ export class SakuraIni {
       'szLineComment3' in tSec;
 
     const kw1Resolved =
-      tSec['szKeyWordSet'] !== undefined
+      typeExSec['szKeyword[1]'] !== undefined
+        ? typeExSec['szKeyword[1]']
+        : tSec['szKeyWordSet'] !== undefined
         ? tSec['szKeyWordSet']
-        : resolveKwNameByIdx(tSec['nKeyWordSetIdx[0]']) ?? (base.keywordSet1 ?? '');
+        : resolveKwNameByIdx(tSec['nKeyWordSetIdx[0]'] ?? nIntsRaw[4]) ?? (base.keywordSet1 ?? '');
 
     const keywordSets2to10 = Array.from({ length: 9 }, (_, i) => {
-      const explicit = tSec[`szKeyWordSet${i + 2}`];
+      const slot = i + 2;
+      const fromTypeEx = typeExSec[`szKeyword[${slot}]`];
+      if (fromTypeEx !== undefined) return fromTypeEx.slice(0, 100);
+      const explicit = tSec[`szKeyWordSet${slot}`];
       if (explicit !== undefined) return explicit.slice(0, 100);
-      const byIdx = resolveKwNameByIdx(tSec[`nKeyWordSetIdx[${i + 1}]`]);
+      const byIdx = resolveKwNameByIdx(
+        tSec[`nKeyWordSetIdx[${i + 1}]`] ?? (i === 0 ? nIntsRaw[5] : tSec[`nKeywordSelect${slot}`])
+      );
       if (byIdx !== undefined) return byIdx.slice(0, 100);
       return (base.keywordSets2to10?.[i] ?? '').slice(0, 100);
     });
@@ -942,7 +1089,7 @@ export class SakuraIni {
 
     if (typeSettingsList && typeSettingsList.length > 0) {
       typeSettingsList.forEach((t, idx) => {
-        lines.push('', `[Types(${idx})]`, ...serializeTypeSectionBody(t));
+        lines.push('', `[Types(${idx})]`, ...serializeTypeSectionBody(t, idx));
       });
     }
 

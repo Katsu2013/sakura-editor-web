@@ -20,18 +20,26 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     const md = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-md')!;
     const ini = SakuraIni.exportTypeSettingToIni(md);
 
-    expect(ini).toContain('[Info]');
+    expect(ini.split('\r\n')[0]).toBe('; タイプ別設定 Ver1');
     expect(ini).toContain('[Types]');
+    expect(ini).toContain('[Info]');
+    expect(ini).toContain('szVersion=2.4.3.7173');
+    expect(ini).toContain('vStructureVersion=182');
     expect(ini).not.toContain('[TypeColor]');
     expect(ini).not.toContain('[RegexKeyword]');
     expect(ini).toContain('szTypeName=Markdown');
     expect(ini).toContain('szTypeExts=md,markdown,mdown,mkd');
-    expect(ini).toContain('szBlockCommentFrom[0]=<!--');
-    expect(ini).toContain('szBlockCommentTo[0]=-->');
+    expect(ini).toContain('szBlockCommentFrom=<!--');
+    expect(ini).toContain('szBlockCommentTo=-->');
     expect(ini).toContain('bUseRegexKeyword=1');
-    // 本家 Ver. 2.4.3 正式識別子 (CMT / GYO / SQT / WQT)
+    expect(ini).toContain('nInts=0,80,0,2,-1,-1,0,1,1,0,0,0');
+    // 本家 Ver. 2.4.3.7173 正式識別子 (CMT / LNO / MRK / NUM / BRC / EOL / SQT / WQT)
     expect(ini).toContain('C[CMT]=');
-    expect(ini).toContain('C[GYO]=');
+    expect(ini).toContain('C[LNO]=');
+    expect(ini).toContain('C[MRK]=');
+    expect(ini).toContain('C[NUM]=');
+    expect(ini).toContain('C[BRC]=');
+    expect(ini).toContain('C[EOL]=');
     expect(ini).toContain('C[SQT]=');
     expect(ini).toContain('C[WQT]=');
     // 青 #0000cc -> BBGGRR cc0000, クリーム #ffffef -> efffff
@@ -105,7 +113,16 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     const md = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-md')!;
     const col = SakuraIni.exportColorsToCol(md.colorSettings, md.name);
 
+    // 本家 CImpExpColors::Import は 1行目が厳密に "; テキストエディタ色設定 Ver3" であることを検証する
+    expect(col.split('\r\n')[0]).toBe('; テキストエディタ色設定 Ver3');
     expect(col).toContain('[SakuraColor]');
+    expect(col).toContain('C[EOL]=');
+    expect(col).toContain('C[BRC]=');
+    expect(col).toContain('C[NUM]=');
+    expect(col).toContain('C[LNO]=');
+    expect(col).toContain('C[MRK]=');
+    expect(col).toContain('C[KWA]=');
+    expect(col).toContain('C[RKA]=');
     // URL #0000ee -> BBGGRR ee0000, クリーム #ffffef -> efffff
     expect(col).toContain('C[URL]=1,0,ee0000,efffff,1');
     expect(col).toContain('C[RK1]=1,1,cc0000,efffff,0');
@@ -149,10 +166,13 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     ]);
   });
 
-  it('exports and parses .kwd keyword files preserving # keywords and ignoring // comments', () => {
-    const kwd = SakuraIni.exportKeywordsToKwd('C/C++', ['#include', '#define', 'const']);
-    expect(kwd).toContain('// サクラエディタ 強調キーワードファイル');
+  it('exports and parses .kwd keyword files in authentic Ver. 2.4.3.7173 format', () => {
+    const kwd = SakuraIni.exportKeywordsToKwd('C/C++', ['#include', '#define', 'const'], true);
+    expect(kwd.startsWith('// C/C++ キーワード定義ファイル\r\n// CASE=True\r\n\r\n')).toBe(true);
     expect(kwd).not.toContain('# サクラエディタ');
+
+    const kwdInsensitive = SakuraIni.exportKeywordsToKwd('SQL', ['SELECT'], false);
+    expect(kwdInsensitive).toContain('// CASE=False');
 
     const parsed = SakuraIni.parseKeywordsFromKwd(kwd);
     expect(parsed).toEqual(['#include', '#define', 'const']);
@@ -284,5 +304,71 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(parsedCust!.length).toBe(3);
     expect(parsedCust![1].isSeparator).toBe(true);
     expect(parsedCust![2]).toEqual({ id: 'copy', name: 'コピー' });
+  });
+
+  it('parses real Sakura Editor 2.4.3.7173 exported C/C++.ini with nInts, [TypeEx], and [Info] vStructureVersion=182', () => {
+    const realSakura243Ini = [
+      '; タイプ別設定 Ver1',
+      '',
+      '[Types]',
+      'C[BRC]=1,1,000080,f0fbff,0',
+      'C[CMT]=1,0,008000,f0fbff,0',
+      'C[EOL]=1,0,ff8000,f0fbff,0',
+      'C[KW1]=1,0,ff0000,f0fbff,0',
+      'C[LNO]=1,0,ff0000,efefef,0',
+      'C[MRK]=1,0,f0fbff,c08000,0',
+      'C[NUM]=1,0,0000eb,f0fbff,0',
+      'C[TXT]=1,0,000000,f0fbff,0',
+      'bAutoIndent=1',
+      'bInsSpace=0',
+      'bUseRegexKeyword=0',
+      'nInts=2,10240,0,4,0,-1,0,1,1,0,0,0',
+      'nLineSpace=1',
+      'nTextWrapMethod=0',
+      'szBlockCommentFrom=/*',
+      'szBlockCommentFrom2=#if 0',
+      'szBlockCommentTo=*/',
+      'szBlockCommentTo2=#endif',
+      'szLineComment=//',
+      'szTypeExts=c,cpp,h',
+      'szTypeName=C/C++',
+      '',
+      '[TypeEx]',
+      'szKeywordCase[1]=1',
+      'szKeywordFile[1]=C／C++.kwd',
+      'szKeyword[1]=C/C++',
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182',
+    ].join('\r\n');
+
+    const parsed = SakuraIni.parseTypeSettingFromIni(realSakura243Ini);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.name).toBe('C/C++');
+    expect(parsed!.extensions).toBe('c,cpp,h');
+    expect(parsed!.wrapConfig).toEqual({ wrapMode: 'none', wrapColumn: 10240, tabSize: 4 });
+    expect(parsed!.keywordSet1).toBe('C/C++');
+    expect(parsed!.commentStyle?.block1).toEqual({ start: '/*', end: '*/' });
+    expect(parsed!.commentStyle?.block2).toEqual({ start: '#if 0', end: '#endif' });
+    expect(parsed!.commentStyle?.line1).toBe('//');
+    expect(parsed!.colorSettings.lineNumber.fg).toBe('#0000ff'); // ff0000 BBGGRR -> #0000ff
+    expect(parsed!.colorSettings.number.fg).toBe('#eb0000');     // 0000eb BBGGRR -> #eb0000
+    expect(parsed!.colorSettings.bracket.bold).toBe(true);
+  });
+
+  it('normalizes bare regex patterns into Sakura bregonig /.../k format on export and places RxKey before bAutoIndent', () => {
+    const base = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const ini = SakuraIni.exportTypeSettingToIni({
+      ...base,
+      useRegexKeywords: true,
+      regexKeywords: [
+        { id: 'r1', pattern: '^TODO:.*$', colorName: '正規表現キーワード1' },
+        { id: 'r2', pattern: '/https?:\\/\\/.+/k', colorName: 'URL' },
+      ],
+    });
+    expect(ini).toContain('RxKey[000]=RK1,/^TODO:.*$/k');
+    expect(ini).toContain('RxKey[001]=URL,/https?:\\/\\/.+/k');
+    expect(ini.indexOf('RxKey[000]=')).toBeLessThan(ini.indexOf('bAutoIndent='));
   });
 });

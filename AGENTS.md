@@ -11,8 +11,8 @@
   - **操作・描画仕様の例**: 未選択時 `Ctrl+C`（F8）で現在行全体（改行含む）をコピー、単一行選択時の `Tab` 挙動、ソフトタブ（SPACE 挿入）、逆インデント（`Shift+Tab`）の空白幅補正、全角括弧ジャンプ、循環検索時のステータスバー通知、印刷ヘッダー/フッター位置マクロ（`&l`, `&c`, `&r`）、強調キーワード／正規表現キーワードのみによる厳密な色分け（ハードコードによる勝手な装飾の禁止）。
   - **設定ファイル形式の完全互換（JSON 廃止）**:
     - すべての設定インポート／エクスポートは本家形式のみとする（`sakura.ini` / タイプ別設定 `.ini` / 色設定 `.col` / 正規表現キーワード `.rkw` / 強調キーワード `.kwd` / キーワードヘルプ `.khp` / キー割り当て `.key` / メニュー `.mnu`）。
-    - 色値は Win32 `COLORREF` 順（`BBGGRR`）、カラー識別子は正式名（`C[CMT]`, `C[GYO]`, `C[SQT]`, `C[WQT]`, `C[RK1]`〜`C[RK10]` 等）を出力し、読み込み時はエイリアスも許容する。
-    - 出力は UTF-8 (BOM付) + CRLF、読み込み時は `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-8-BOM / UTF-16LE / UTF-16BE 等を自動判別する。
+    - タイプ別設定 `.ini` は本家 2.4.3.7173 実機出力と完全一致させる（1行目 `; タイプ別設定 Ver1` + `[Types]`（`nInts` 12要素パック・`C[LNO]`/`C[MRK]`/`C[NUM]`/`C[BRC]`/`C[EOL]`/`C[KWA]`/`C[RKA]`/`C[CMT]`/`C[SQT]`/`C[WQT]` 等）+ `[TypeEx]` + `[Info]`（`szVersion=2.4.3.7173`・`vStructureVersion=182`））。色設定 `.col` の1行目は厳密に `; テキストエディタ色設定 Ver3` とする。
+    - 色値は Win32 `COLORREF` 順（`BBGGRR`）、出力は UTF-8 (BOM付) + CRLF、読み込み時は `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-8-BOM / UTF-16LE / UTF-16BE 等を自動判別する。
   - **ファイル保存・文字コード互換**:
     - 「名前を付けて保存」は `SaveAsDialog` を経由し、文字コード（`Shift_JIS` / `ISO-2022-JP` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `UTF-8`）、BOM 有無、改行コード（`変換しない` / `CRLF` / `LF` / `CR`）を選択可能とする。
     - 新規作成時は共通設定の `defaultEncoding` / `defaultBom` / `defaultLineEnding` を反映する。

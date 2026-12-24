@@ -133,35 +133,41 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     bg: '#ffffff',
   };
 
-  const updateSelectedColor = (updater: Partial<ColorItemSetting>) => {
-    const updatedItem = { ...currentColorSetting, ...updater };
-    const newColorSettings = { ...data.colorSettings, [selectedColorKey]: updatedItem };
+  const updateColorByKey = (targetKey: string, updater: Partial<ColorItemSetting>) => {
+    const baseItem: ColorItemSetting = data.colorSettings[targetKey] || {
+      name: 'テキスト',
+      key: targetKey,
+      fg: '#000000',
+      bg: '#ffffff',
+    };
+    const updatedItem = { ...baseItem, ...updater };
+    const newColorSettings = { ...data.colorSettings, [targetKey]: updatedItem };
 
     // theme にも即時同期
     const newTheme = { ...data.theme };
-    if (selectedColorKey === 'text') {
+    if (targetKey === 'text') {
       if (updatedItem.fg) newTheme.textColor = updatedItem.fg;
       if (updatedItem.bg) newTheme.background = updatedItem.bg;
-    } else if (selectedColorKey === 'lineNumber') {
+    } else if (targetKey === 'lineNumber') {
       if (updatedItem.bg) newTheme.gutterBackground = updatedItem.bg;
       if (updatedItem.fg) newTheme.gutterTextColor = updatedItem.fg;
-    } else if (selectedColorKey === 'keyword' && updatedItem.fg) {
+    } else if (targetKey === 'keyword' && updatedItem.fg) {
       newTheme.keywordColor = updatedItem.fg;
-    } else if (selectedColorKey === 'comment' && updatedItem.fg) {
+    } else if (targetKey === 'comment' && updatedItem.fg) {
       newTheme.commentColor = updatedItem.fg;
-    } else if (selectedColorKey === 'string' && updatedItem.fg) {
+    } else if (targetKey === 'string' && updatedItem.fg) {
       newTheme.stringColor = updatedItem.fg;
-    } else if (selectedColorKey === 'selection' && updatedItem.bg) {
+    } else if (targetKey === 'selection' && updatedItem.bg) {
       newTheme.selectionColor = updatedItem.bg;
     }
 
     // showSymbols にも同期
     const newSymbols = { ...data.showSymbols };
-    if (selectedColorKey === 'fullSpace') newSymbols.fullSpace = updatedItem.show ?? true;
-    if (selectedColorKey === 'halfSpace') newSymbols.halfSpace = updatedItem.show ?? false;
-    if (selectedColorKey === 'tab') newSymbols.tab = updatedItem.show ?? true;
-    if (selectedColorKey === 'lineEnd') newSymbols.lineEnd = updatedItem.show ?? true;
-    if (selectedColorKey === 'eof') newSymbols.eof = updatedItem.show ?? true;
+    if (targetKey === 'fullSpace') newSymbols.fullSpace = updatedItem.show ?? true;
+    if (targetKey === 'halfSpace') newSymbols.halfSpace = updatedItem.show ?? false;
+    if (targetKey === 'tab') newSymbols.tab = updatedItem.show ?? true;
+    if (targetKey === 'lineEnd') newSymbols.lineEnd = updatedItem.show ?? true;
+    if (targetKey === 'eof') newSymbols.eof = updatedItem.show ?? true;
 
     setData({
       ...data,
@@ -169,6 +175,10 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       theme: newTheme,
       showSymbols: newSymbols,
     });
+  };
+
+  const updateSelectedColor = (updater: Partial<ColorItemSetting>) => {
+    updateColorByKey(selectedColorKey, updater);
   };
 
   const handleSupportWordTypeChange = (val: string) => {
@@ -735,8 +745,26 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                     <fieldset className="win32-groupbox" style={{ padding: '6px 8px' }}>
                       <legend>色指定(L)</legend>
 
-                      {/* 色指定リストボックス */}
+                      {/* 色指定リストボックス (本家 Win32 オーナードロー準拠: チェックマーク切替・太字/下線プレビュー) */}
                       <div
+                        tabIndex={0}
+                        role="listbox"
+                        aria-label="色指定"
+                        onKeyDown={(e) => {
+                          const keys = Object.keys(data.colorSettings);
+                          const idx = keys.indexOf(selectedColorKey);
+                          if (e.key === 'ArrowDown' && idx >= 0 && idx < keys.length - 1) {
+                            e.preventDefault();
+                            setSelectedColorKey(keys[idx + 1]);
+                          } else if (e.key === 'ArrowUp' && idx > 0) {
+                            e.preventDefault();
+                            setSelectedColorKey(keys[idx - 1]);
+                          } else if (e.key === ' ') {
+                            e.preventDefault();
+                            const cur = data.colorSettings[selectedColorKey];
+                            if (cur) updateColorByKey(cur.key, { show: cur.show === false });
+                          }
+                        }}
                         style={{
                           height: '210px',
                           backgroundColor: '#ffffff',
@@ -744,13 +772,17 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                           overflowY: 'auto',
                           fontSize: '11px',
                           padding: '1px',
+                          outline: 'none',
                         }}
                       >
                         {Object.values(data.colorSettings).map((c) => {
                           const isSelected = c.key === selectedColorKey;
+                          const isChecked = c.show !== false;
                           return (
                             <div
                               key={c.key}
+                              role="option"
+                              aria-selected={isSelected}
                               onClick={() => setSelectedColorKey(c.key)}
                               style={{
                                 padding: '1px 3px',
@@ -760,17 +792,53 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                                 cursor: 'default',
                                 backgroundColor: isSelected ? '#000080' : 'transparent',
                                 color: isSelected ? '#ffffff' : '#000000',
-                                height: '16px',
-                                lineHeight: '16px',
+                                height: '17px',
+                                lineHeight: '17px',
+                                userSelect: 'none',
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                                <span style={{ fontSize: '9px', width: '10px' }}>
-                                  {c.show !== false ? '▼' : '・'}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+                                <span
+                                  role="checkbox"
+                                  aria-checked={isChecked}
+                                  title="クリックで「色分け/表示」を切替"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedColorKey(c.key);
+                                    updateColorByKey(c.key, { show: !isChecked });
+                                  }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    width: '12px',
+                                    height: '12px',
+                                    flexShrink: 0,
+                                    border: isSelected ? '1px solid #d0d0ff' : '1px solid #666666',
+                                    backgroundColor: '#ffffff',
+                                    color: '#000000',
+                                    fontSize: '10px',
+                                    fontWeight: 'bold',
+                                    lineHeight: '10px',
+                                    cursor: 'pointer',
+                                    boxSizing: 'border-box',
+                                  }}
+                                >
+                                  {isChecked ? '✓' : ''}
                                 </span>
-                                <span>{c.name}</span>
+                                <span
+                                  style={{
+                                    fontWeight: c.bold ? 'bold' : 'normal',
+                                    textDecoration: c.underline ? 'underline' : 'none',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                >
+                                  {c.name}
+                                </span>
                               </div>
-                              <div style={{ display: 'flex', gap: '2px' }}>
+                              <div style={{ display: 'flex', gap: '2px', flexShrink: 0 }}>
                                 {c.fg && (
                                   <span
                                     style={{
