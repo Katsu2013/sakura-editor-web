@@ -24,7 +24,7 @@ import { SakuraIni } from './core/config/SakuraIni';
 import { SessionStore, type PersistedTabState } from './core/storage/SessionStore';
 import { installDialogDragSupport } from './ui/utils/DialogDragManager';
 import { installAccessKeySupport } from './ui/utils/AccessKeyManager';
-import { MenuBar, type MenuGroup } from './ui/components/MenuBar';
+import { MenuBar, type MenuAction, type MenuGroup } from './ui/components/MenuBar';
 import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
 import { StatusBar } from './ui/components/StatusBar';
@@ -59,7 +59,13 @@ import { IncrementalSearchBar } from './ui/components/IncrementalSearchBar';
 import { FileTreePanel } from './ui/components/FileTreePanel';
 import { TitleBar } from './ui/components/TitleBar';
 import { FunctionKeyBar } from './ui/components/FunctionKeyBar';
-import { DEFAULT_COMMON_SETTINGS, type CommonSettingsModel, type MacroRegistration } from './core/config/CommonSettingsModel';
+import {
+  DEFAULT_COMMON_SETTINGS,
+  DEFAULT_MAIN_MENU_TREE,
+  type CommonSettingsModel,
+  type MacroRegistration,
+  type MenuItemNode,
+} from './core/config/CommonSettingsModel';
 import { PlatformService } from './core/platform/PlatformService';
 import type { InputBridge } from './input/InputBridge';
 import {
@@ -346,8 +352,16 @@ export const App: React.FC = () => {
   });
   const [isRecoveryOpen, setIsRecoveryOpen] = useState<boolean>(() => recoveryItems.length > 0);
 
-  // 画面分割状態 (none, vertical, horizontal, quad)
+  // 画面分割状態 (none, vertical, horizontal, quad) & 分割ペイン間のスクロール同期値
   const [splitMode, setSplitMode] = useState<'none' | 'vertical' | 'horizontal' | 'quad'>('none');
+  const [paneScrolls, setPaneScrolls] = useState({
+    topRowV: 0,
+    bottomRowV: 0,
+    leftColH: 0,
+    rightColH: 0,
+    sharedH: 0,
+  });
+  const [bookmarkVersion, setBookmarkVersion] = useState(0);
   const [cursor2, setCursor2] = useState<Position>({ line: 0, column: 0 });
   const [selection2, setSelection2] = useState<SelectionRange | null>(null);
   const inputBridgeRef2 = useRef<InputBridge | null>(null);
@@ -520,10 +534,73 @@ export const App: React.FC = () => {
   // アクティブドキュメント
   const currentDoc = tabs.find((t) => t.id === activeTabId) || tabs[0];
 
-  // タイトルバー・ブラウザタブタイトル同期 (非公式Webクローン表記)
+  // ドキュメント更新トリガー
+  const updateCurrentDoc = useCallback((updater: (doc: TabDoc) => TabDoc) => {
+    setTabs((prev) => prev.map((t) => (t.id === activeTabId ? updater(t) : t)));
+  }, [activeTabId]);
+
+  const notifyBookmarkChanged = useCallback(() => {
+    setBookmarkVersion((v) => v + 1);
+    updateCurrentDoc((d) => ({ ...d }));
+  }, [updateCurrentDoc]);
+
+  // アクティブドキュメントのタイプIDおよび適用タイプ設定（各タブの typeSettingId から完全自動導出）
+  const activeTypeId = currentDoc.typeSettingId || 'type-text';
+  const activeTypeSetting = useMemo(() => {
+    return typeSettingsList.find((t) => t.id === activeTypeId) || typeSettingsList[0];
+  }, [typeSettingsList, activeTypeId]);
+
+  // 本家サクラエディタ互換タイトルバー書式展開 (commonSettings.window.activeTitleFormat 連動)
+  const formattedWindowTitle = useMemo(() => {
+    const fmt = (commonSettings.window.activeTitleFormat || '').trim();
+    const encLabel = CharEncoding.getEncodingLabel(currentDoc.encoding);
+    if (!fmt || fmt === DEFAULT_COMMON_SETTINGS.window.activeTitleFormat || fmt.startsWith('${w?{h?')) {
+      return `${currentDoc.title}${currentDoc.isModified ? ' (更新)' : ''} - サクラエディタ 2.4.3.7173${
+        currentDoc.isReadOnly ? ' (ビューモード)' : ''
+      } - [${encLabel}]`;
+    }
+    return fmt
+      .split('$$')
+      .join('\uE000')
+      .replace(/\$\{U\?([^$:]*)\$:([^$]*)\$\}/g, (_, tText: string, fText: string) =>
+        currentDoc.isModified ? tText : fText
+      )
+      .replace(/\$U\?([^:$]*):([^$]*)\$/g, (_, tText: string, fText: string) =>
+        currentDoc.isModified ? tText : fText
+      )
+      .replace(/\$\{R\?([^$:]*)\$:([^$]*)\$\}/g, (_, tText: string, fText: string) =>
+        currentDoc.isReadOnly ? tText : fText
+      )
+      .replace(/\$R\?([^:$]*):([^$]*)\$/g, (_, tText: string, fText: string) =>
+        currentDoc.isReadOnly ? tText : fText
+      )
+      .replace(/\$\{file\}|\$[Ff]/g, currentDoc.title)
+      .replace(/\$g/g, currentDoc.title.replace(/\.[^.]+$/, ''))
+      .replace(/\$A/g, 'サクラエディタ')
+      .replace(/\$V/g, '2.4.3.7173')
+      .replace(/\$[cE]/g, encLabel)
+      .replace(/\$L/g, currentDoc.lineEnding)
+      .replace(/\$T/g, activeTypeSetting.name)
+      .replace(/\$x/g, String(currentDoc.cursor.column + 1))
+      .replace(/\$y/g, String(currentDoc.cursor.line + 1))
+      .split('\uE000')
+      .join('$');
+  }, [
+    commonSettings.window.activeTitleFormat,
+    currentDoc.title,
+    currentDoc.isModified,
+    currentDoc.isReadOnly,
+    currentDoc.encoding,
+    currentDoc.lineEnding,
+    currentDoc.cursor.column,
+    currentDoc.cursor.line,
+    activeTypeSetting.name,
+  ]);
+
+  // タイトルバー・ブラウザタブタイトル同期
   useEffect(() => {
-    document.title = `${currentDoc.title}${currentDoc.isModified ? ' *' : ''} - Sakura Editor Web (非公式)`;
-  }, [currentDoc.title, currentDoc.isModified]);
+    document.title = formattedWindowTitle;
+  }, [formattedWindowTitle]);
 
   // 選択範囲文字数・行数計算 (ステータスバー連動)
   const selectedInfo = useMemo(() => {
@@ -552,17 +629,6 @@ export const App: React.FC = () => {
     const lines = eL - sL + 1;
     return { chars: text.length, lines };
   }, [currentDoc.selection, currentDoc.buffer]);
-
-  // ドキュメント更新トリガー
-  const updateCurrentDoc = useCallback((updater: (doc: TabDoc) => TabDoc) => {
-    setTabs((prev) => prev.map((t) => (t.id === activeTabId ? updater(t) : t)));
-  }, [activeTabId]);
-
-  // アクティブドキュメントのタイプIDおよび適用タイプ設定（各タブの typeSettingId から完全自動導出）
-  const activeTypeId = currentDoc.typeSettingId || 'type-text';
-  const activeTypeSetting = useMemo(() => {
-    return typeSettingsList.find((t) => t.id === activeTypeId) || typeSettingsList[0];
-  }, [typeSettingsList, activeTypeId]);
 
   const setActiveTypeId = useCallback((id: string) => {
     updateCurrentDoc((doc) => ({ ...doc, typeSettingId: id }));
@@ -1475,26 +1541,48 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // IndexedDB セッション保存用テキストキャッシュ (カーソル移動のみで未変更バッファの getText() 再連結を走らせない)
+  const sessionTextCacheRef = useRef<Map<string, { buffer: TextBuffer; version: number; text: string }>>(new Map());
+
   const buildSessionSnapshot = useCallback((): {
     activeTabId: string;
     splitMode: 'none' | 'vertical' | 'horizontal' | 'quad';
     tabs: PersistedTabState[];
-  } => ({
-    activeTabId: activeTabIdRef.current,
-    splitMode: splitModeRef.current,
-    tabs: tabsRef.current.map((t) => ({
-      id: t.id,
-      title: t.title,
-      text: t.buffer.getText(),
-      encoding: t.encoding,
-      lineEnding: t.lineEnding,
-      isModified: t.isModified,
-      cursor: t.cursor,
-      bookmarks: t.bookmarkManager.getBookmarkedLines(),
-      isReadOnly: t.isReadOnly,
-      typeSettingId: t.typeSettingId,
-    })),
-  }), []);
+  } => {
+    const cache = sessionTextCacheRef.current;
+    const liveIds = new Set(tabsRef.current.map((t) => t.id));
+    for (const key of cache.keys()) {
+      if (!liveIds.has(key)) cache.delete(key);
+    }
+
+    return {
+      activeTabId: activeTabIdRef.current,
+      splitMode: splitModeRef.current,
+      tabs: tabsRef.current.map((t) => {
+        const curVer = t.buffer.getVersion();
+        const cached = cache.get(t.id);
+        let text: string;
+        if (cached && cached.buffer === t.buffer && cached.version === curVer) {
+          text = cached.text;
+        } else {
+          text = t.buffer.getText();
+          cache.set(t.id, { buffer: t.buffer, version: curVer, text });
+        }
+        return {
+          id: t.id,
+          title: t.title,
+          text,
+          encoding: t.encoding,
+          lineEnding: t.lineEnding,
+          isModified: t.isModified,
+          cursor: t.cursor,
+          bookmarks: t.bookmarkManager.getBookmarkedLines(),
+          isReadOnly: t.isReadOnly,
+          typeSettingId: t.typeSettingId,
+        };
+      }),
+    };
+  }, []);
 
   // 編集・タブ切替・分割変更のたびにデバウンスして IndexedDB へ自動永続化
   useEffect(() => {
@@ -2733,6 +2821,7 @@ export const App: React.FC = () => {
           alert(msg);
         },
       });
+      setBookmarkVersion((v) => v + 1);
     } catch (err: any) {
       alert(`マクロ実行エラー: ${err.message}`);
     }
@@ -2941,8 +3030,48 @@ export const App: React.FC = () => {
       case 'edit-copy': handleCopy(); break;
       case 'paste':
       case 'edit-paste': handlePaste(); break;
-      case 'del': handleDelete(); break;
+      case 'del':
+      case 'delete': handleDelete(); break;
       case 'select-all': handleSelectAll(); break;
+      case 'select-word':
+      case 'sel-word': handleSelectWord(); break;
+      case 'select-line':
+      case 'sel-line': {
+        if (isRecordingMacro) macroRecorderRef.current.record('S_SelectLine(0);');
+        const lineIdx = currentDoc.cursor.line;
+        const len = currentDoc.buffer.getLine(lineIdx).length;
+        updateCurrentDoc((d) => ({
+          ...d,
+          cursor: { line: lineIdx, column: len },
+          selection: {
+            start: { line: lineIdx, column: 0 },
+            end: { line: lineIdx, column: len },
+            isBoxSelect: false,
+          },
+        }));
+        break;
+      }
+      case 'mv-head':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLineTop(0);');
+        updateCurrentDoc((d) => ({ ...d, cursor: { line: d.cursor.line, column: 0 }, selection: null }));
+        break;
+      case 'mv-tail':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLineEnd(0);');
+        updateCurrentDoc((d) => ({ ...d, cursor: { line: d.cursor.line, column: d.buffer.getLine(d.cursor.line).length }, selection: null }));
+        break;
+      case 'mv-top':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoFileTop(0);');
+        updateCurrentDoc((d) => ({ ...d, cursor: { line: 0, column: 0 }, selection: null }));
+        break;
+      case 'mv-bot':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoFileEnd(0);');
+        updateCurrentDoc((d) => ({ ...d, cursor: { line: d.buffer.getLineCount() - 1, column: d.buffer.getLine(d.buffer.getLineCount() - 1).length }, selection: null }));
+        break;
+      case 'redraw':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_ReDraw(0);');
+        updateCurrentDoc((d) => ({ ...d }));
+        showStatusNotification('再描画しました。');
+        break;
       case 'reconvert': handleReconvert(); break;
       case 'copy-crlf': handleCopyCrlf(); break;
       case 'copy-wrap-nl': handleCopyWrap(); break;
@@ -3012,15 +3141,18 @@ export const App: React.FC = () => {
       case 'find-prev': handleFindPrevious(); break;
       case 'replace':
       case 'search-replace': setIsReplaceMode(true); setIsSearchOpen(true); break;
-      case 'toggle-search-mark': handleToggleSearchMark(); break;
+      case 'toggle-search-mark':
+      case 'search-clear': handleToggleSearchMark(); break;
       case 'search-start-pos': handleReturnSearchOrigin(); break;
       case 'inc-search': setIsIncSearchOpen(true); break;
       case 'bm-toggle':
+      case 'bookmark-toggle':
         if (isRecordingMacro) macroRecorderRef.current.record('S_BookmarkSet(0);');
         currentDoc.bookmarkManager.toggle(currentDoc.cursor.line);
-        updateCurrentDoc((d) => ({ ...d }));
+        notifyBookmarkChanged();
         break;
-      case 'bm-next': {
+      case 'bm-next':
+      case 'bookmark-next': {
         const next = currentDoc.bookmarkManager.getNext(currentDoc.cursor.line, currentDoc.buffer.getLineCount());
         if (next !== null) {
           if (isRecordingMacro) macroRecorderRef.current.record('S_BookmarkNext(0);');
@@ -3028,7 +3160,8 @@ export const App: React.FC = () => {
         }
         break;
       }
-      case 'bm-prev': {
+      case 'bm-prev':
+      case 'bookmark-prev': {
         const prev = currentDoc.bookmarkManager.getPrev(currentDoc.cursor.line);
         if (prev !== null) {
           if (isRecordingMacro) macroRecorderRef.current.record('S_BookmarkPrev(0);');
@@ -3037,13 +3170,14 @@ export const App: React.FC = () => {
         break;
       }
       case 'bm-clear':
+      case 'bookmark-clear':
         if (isRecordingMacro) macroRecorderRef.current.record('S_BookmarkReset(0);');
         currentDoc.bookmarkManager.clearAll();
-        updateCurrentDoc((d) => ({ ...d }));
+        notifyBookmarkChanged();
         break;
       case 'bm-extract': extractBookmarksToNewTab(); break;
-      case 'bm-invert': handleInvertBookmarks(); break;
-      case 'bm-delete': handleDeleteBookmarkedLines(); break;
+      case 'bm-invert': handleInvertBookmarks(); setBookmarkVersion((v) => v + 1); break;
+      case 'bm-delete': handleDeleteBookmarkedLines(); setBookmarkVersion((v) => v + 1); break;
       case 'ro-revert': handleRevertDocument(); break;
       case 'grep':
       case 'search-grep': setIsGrepOpen(true); break;
@@ -3055,22 +3189,29 @@ export const App: React.FC = () => {
       case 'tag-jump-back': handleTagJumpBack(); break;
       case 'tag-file-create': handleCreateTagsFile(); break;
       case 'toggle-header': handleToggleHeaderSource(); break;
+      case 'diff':
       case 'diff-cmp': setIsDiffOpen(true); break;
       case 'diff-next': handleDiffNext(); break;
       case 'diff-prev': handleDiffPrev(); break;
       case 'diff-clear': handleDiffClear(); break;
+      case 'bracket-pair':
       case 'match-bracket': handleMatchBracket(); break;
       case 'macro-rec': toggleMacroRecording(); break;
       case 'macro-save': setIsMacroOpen(true); break;
+      case 'macro-dialog':
       case 'macro-load': handleLoadKeyMacroFile(); break;
+      case 'macro-exec':
       case 'macro-play': executeRecordedMacro(); break;
       case 'macro-manage': setIsMacroOpen(true); break;
       case 'macro-register': setCommonSettingInitialTab('macro'); setIsCommonSettingsOpen(true); break;
       case 'external-tool': setIsExternalToolOpen(true); break;
       case 'type-list': setIsTypeListOpen(true); break;
+      case 'type-setting':
       case 'type-settings': setEditingTypeItem(activeTypeSetting); setTypeSettingInitialTab('screen'); setIsTypeSettingsOpen(true); break;
       case 'color-settings': setEditingTypeItem(activeTypeSetting); setTypeSettingInitialTab('color'); setIsTypeSettingsOpen(true); break;
+      case 'common-setting':
       case 'common-settings': setCommonSettingInitialTab('general'); setIsCommonSettingsOpen(true); break;
+      case 'font-setting':
       case 'font-dialog': setIsFontOpen(true); break;
       case 'toggle-toolbar':
         setCommonSettings((prev) => ({
@@ -3165,9 +3306,15 @@ export const App: React.FC = () => {
         break;
       case 'export-ini': handleExportIni(); break;
       case 'import-ini': handleImportIni(); break;
+      case 'win-vsplit':
       case 'split-v': setSplitMode('vertical'); break;
+      case 'split-v-toggle': setSplitMode((prev) => (prev === 'vertical' ? 'none' : 'vertical')); break;
+      case 'win-hsplit':
       case 'split-h': setSplitMode('horizontal'); break;
+      case 'split-h-toggle': setSplitMode((prev) => (prev === 'horizontal' ? 'none' : 'horizontal')); break;
+      case 'split-vh':
       case 'split-quad': setSplitMode('quad'); break;
+      case 'win-close-split':
       case 'split-clear': setSplitMode('none'); break;
       case 'next-tab': {
         const idx = tabs.findIndex((t) => t.id === activeTabId);
@@ -3180,6 +3327,7 @@ export const App: React.FC = () => {
         break;
       }
       case 'command-list': setIsCommandListOpen(true); break;
+      case 'help-index':
       case 'about': setIsAboutOpen(true); break;
       case 'cancel-mode': {
         if (isTypeSettingsOpen) { setIsTypeSettingsOpen(false); setEditingTypeItem(null); restoreEditorFocus(); break; }
@@ -3626,7 +3774,7 @@ export const App: React.FC = () => {
             {
               id: 'bm-toggle',
               label: 'ブックマーク設定・解除(B)',
-              shortcut: 'F11',
+              shortcut: 'Ctrl+F2',
               icon: <BookmarkIcon size={16} />,
               action: () => handleExecuteCommand('bm-toggle'),
             },
@@ -4024,6 +4172,118 @@ export const App: React.FC = () => {
     },
   ];
 
+  // タブバー・ファイルツリー表示用の軽量タブ一覧 (カーソル移動のみで再生成しないようメモ化)
+  const tabSummaryKey = tabs.map((t) => `${t.id}\u0000${t.title}\u0000${t.isModified ? 1 : 0}`).join('\u0001');
+  const tabBarItems = useMemo(
+    () =>
+      tabSummaryKey
+        .split('\u0001')
+        .filter(Boolean)
+        .map((entry) => {
+          const [id, title, mod] = entry.split('\u0000');
+          return { id, title, isModified: mod === '1' };
+        }),
+    [tabSummaryKey]
+  );
+
+  // 共通設定のメインメニューカスタマイズ / .mnu インポート / アイコン表示・アクセスキー括弧表示設定を反映
+  const showMenuIcons = commonSettings.window.menuIcon !== false;
+  const showMenuParens = commonSettings.mainMenu.showAccessKeyInParens !== false;
+  const formatMenuLabel = (lbl: string) =>
+    showMenuParens ? lbl : lbl.replace(/\([A-Za-z0-9]\)/, '');
+  const applyMenuVisualPrefs = (items: MenuAction[]): MenuAction[] =>
+    items.map((it) => ({
+      ...it,
+      label: formatMenuLabel(it.label),
+      icon: showMenuIcons ? it.icon : undefined,
+      children: it.children ? applyMenuVisualPrefs(it.children) : undefined,
+    }));
+
+  const isCustomizedMainMenu =
+    JSON.stringify(commonSettings.mainMenu.tree) !== JSON.stringify(DEFAULT_MAIN_MENU_TREE);
+
+  let effectiveMenuGroups: MenuGroup[];
+  if (!isCustomizedMainMenu) {
+    effectiveMenuGroups = menuGroups.map((g) => ({
+      ...g,
+      items: applyMenuVisualPrefs(g.items),
+    }));
+  } else {
+    const actionMap = new Map<string, MenuAction>();
+    const collectActions = (items: MenuAction[]) => {
+      for (const it of items) {
+        if (it.id && !it.separator) actionMap.set(it.id, it);
+        if (it.children) collectActions(it.children);
+      }
+    };
+    for (const g of menuGroups) collectActions(g.items);
+
+    const aliasMap: Record<string, string> = {
+      'type-setting': 'type-settings',
+      'common-setting': 'common-settings',
+      'font-setting': 'font-dialog',
+      'win-vsplit': 'split-v',
+      'win-hsplit': 'split-h',
+      'win-close-split': 'split-clear',
+      'split-vh': 'split-quad',
+      'bookmark-toggle': 'bm-toggle',
+      'bookmark-next': 'bm-next',
+      'bookmark-prev': 'bm-prev',
+      'bookmark-clear': 'bm-clear',
+      'search-clear': 'toggle-search-mark',
+      'diff': 'diff-cmp',
+      'bracket-pair': 'match-bracket',
+      'macro-exec': 'macro-play',
+      'macro-dialog': 'macro-load',
+    };
+
+    const convertNode = (node: MenuItemNode, idx: number): MenuAction => {
+      if (node.isSeparator || node.label === '---' || node.id.startsWith('sep')) {
+        return { id: `cust-mm-sep-${idx}-${node.id}`, label: '', separator: true };
+      }
+      const lookupId = aliasMap[node.id] || node.id;
+      const baseAction = actionMap.get(lookupId);
+      if (node.children && node.children.length > 0) {
+        return {
+          id: node.id,
+          label: formatMenuLabel(node.label),
+          icon: showMenuIcons ? baseAction?.icon : undefined,
+          children: node.children.map((ch, cIdx) => convertNode(ch, cIdx)),
+        };
+      }
+      if (baseAction) {
+        return {
+          ...baseAction,
+          id: node.id,
+          label: formatMenuLabel(node.label || baseAction.label),
+          icon: showMenuIcons ? baseAction.icon : undefined,
+        };
+      }
+      return {
+        id: node.id,
+        label: formatMenuLabel(node.label),
+        action: () => handleExecuteCommand(lookupId),
+      };
+    };
+
+    effectiveMenuGroups = commonSettings.mainMenu.tree.map((topNode, gIdx) => {
+      const m = topNode.label.match(/^(.*?)\(([A-Za-z0-9])\)(.*)$/);
+      const title = m ? `${m[1]}${m[3]}`.trim() || topNode.label : topNode.label;
+      const accessKey = m ? m[2].toUpperCase() : String((gIdx + 1) % 10);
+      return {
+        title,
+        accessKey,
+        items: (topNode.children || []).map((ch, cIdx) => convertNode(ch, cIdx)),
+      };
+    });
+  }
+
+  const effectiveFnKeyShow =
+    commonSettings.functionKey?.showFunctionKey !== false &&
+    commonSettings.window.showFunctionKey !== false;
+  const effectiveFnKeyPos =
+    commonSettings.functionKey?.position || commonSettings.window.fnKeyPosition || 'bottom';
+
   // 該当行マーク (検索に一致した全行にブックマークを設定)
   const handleMarkAll = (options: SearchOptions) => {
     if (!options.query) return;
@@ -4049,17 +4309,21 @@ export const App: React.FC = () => {
         markCount++;
       }
     }
-    updateCurrentDoc((d) => ({ ...d }));
+    notifyBookmarkChanged();
     alert(`${markCount} 行に該当行マーク（ブックマーク）を設定しました。`);
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', overflow: 'hidden' }}>
       {/* ウィンドウ タイトルバー (Windows サクラエディタ完全再現) */}
-      <TitleBar title={`${currentDoc.title}${currentDoc.isReadOnly ? ' (ビューモード)' : ''}`} isModified={currentDoc.isModified} />
+      <TitleBar
+        title={`${currentDoc.title}${currentDoc.isReadOnly ? ' (ビューモード)' : ''}`}
+        isModified={currentDoc.isModified}
+        formattedTitle={formattedWindowTitle}
+      />
 
-      {/* メニューバー (真正 Win32 アイコン付き) */}
-      <MenuBar groups={menuGroups} />
+      {/* メニューバー (真正 Win32 アイコン・カスタム .mnu 対応) */}
+      <MenuBar groups={effectiveMenuGroups} />
 
       {/* ツールバー (真正 Win32 アイコン付き) */}
       {commonSettings.toolbar.showToolbar && (
@@ -4089,7 +4353,7 @@ export const App: React.FC = () => {
           onOutline={() => setIsOutlineOpen(true)}
           onBookmarkToggle={() => {
             currentDoc.bookmarkManager.toggle(currentDoc.cursor.line);
-            updateCurrentDoc((d) => ({ ...d }));
+            notifyBookmarkChanged();
           }}
           onBookmarkPrev={() => {
             const prev = currentDoc.bookmarkManager.getPrev(currentDoc.cursor.line);
@@ -4101,7 +4365,7 @@ export const App: React.FC = () => {
           }}
           onBookmarkClear={() => {
             currentDoc.bookmarkManager.clearAll();
-            updateCurrentDoc((d) => ({ ...d }));
+            notifyBookmarkChanged();
           }}
           onTypeList={() => setIsTypeListOpen(true)}
           onTypeSettings={() => {
@@ -4123,10 +4387,19 @@ export const App: React.FC = () => {
         />
       )}
 
+      {/* ファンクションキーバー (上部配置の場合) */}
+      {effectiveFnKeyShow && effectiveFnKeyPos === 'top' && (
+        <FunctionKeyBar
+          onExecuteCommand={handleExecuteCommand}
+          position="top"
+          groupCount={commonSettings.window.fnKeyGroupCount}
+        />
+      )}
+
       {/* タブバー (上部配置の場合) */}
       {commonSettings.tabbar.showTabbar && commonSettings.tabbar.position !== 'bottom' && (
         <TabBar
-          tabs={tabs.map((t) => ({ id: t.id, title: t.title, isModified: t.isModified }))}
+          tabs={tabBarItems}
           activeTabId={activeTabId}
           onSelectTab={(id) => {
             setActiveTabId(id);
@@ -4156,7 +4429,7 @@ export const App: React.FC = () => {
         <FileTreePanel
           isOpen={isTreeOpen}
           onClose={() => setIsTreeOpen(false)}
-          tabs={tabs.map((t) => ({ id: t.id, title: t.title, isModified: t.isModified }))}
+          tabs={tabBarItems}
           activeTabId={activeTabId}
           onSelectTab={(id) => {
             setActiveTabId(id);
@@ -4228,6 +4501,19 @@ export const App: React.FC = () => {
                     onSave={() => handleSave(false)}
                     onOpenJump={() => setIsJumpOpen(true)}
                     onRecordMacroCommand={handleRecordMacroCommand}
+                    showHScrollbar={commonSettings.window.showHScrollbar}
+                    rulerHeight={commonSettings.window.rulerHeight}
+                    bookmarkVersion={bookmarkVersion}
+                    onBookmarkChange={notifyBookmarkChanged}
+                    customContextMenu={commonSettings.custMenu.menus[1]}
+                    onExecuteContextCommand={handleExecuteCommand}
+                    syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.topRowV : undefined}
+                    syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.leftColH : undefined}
+                    onScrollViewport={(top, left) =>
+                      setPaneScrolls((p) =>
+                        p.topRowV === top && p.leftColH === left ? p : { ...p, topRowV: top, leftColH: left }
+                      )
+                    }
                   />
                 </div>
                 <div style={{ backgroundColor: '#808080', width: '4px', cursor: 'col-resize', zIndex: 5 }} />
@@ -4274,6 +4560,19 @@ export const App: React.FC = () => {
                     onSave={() => handleSave(false)}
                     onOpenJump={() => setIsJumpOpen(true)}
                     onRecordMacroCommand={handleRecordMacroCommand}
+                    showHScrollbar={commonSettings.window.showHScrollbar}
+                    rulerHeight={commonSettings.window.rulerHeight}
+                    bookmarkVersion={bookmarkVersion}
+                    onBookmarkChange={notifyBookmarkChanged}
+                    customContextMenu={commonSettings.custMenu.menus[1]}
+                    onExecuteContextCommand={handleExecuteCommand}
+                    syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.topRowV : undefined}
+                    syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.rightColH : undefined}
+                    onScrollViewport={(top, left) =>
+                      setPaneScrolls((p) =>
+                        p.topRowV === top && p.rightColH === left ? p : { ...p, topRowV: top, rightColH: left }
+                      )
+                    }
                   />
                 </div>
               </div>
@@ -4326,6 +4625,19 @@ export const App: React.FC = () => {
                     onSave={() => handleSave(false)}
                     onOpenJump={() => setIsJumpOpen(true)}
                     onRecordMacroCommand={handleRecordMacroCommand}
+                    showHScrollbar={commonSettings.window.showHScrollbar}
+                    rulerHeight={commonSettings.window.rulerHeight}
+                    bookmarkVersion={bookmarkVersion}
+                    onBookmarkChange={notifyBookmarkChanged}
+                    customContextMenu={commonSettings.custMenu.menus[1]}
+                    onExecuteContextCommand={handleExecuteCommand}
+                    syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.bottomRowV : undefined}
+                    syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.leftColH : undefined}
+                    onScrollViewport={(top, left) =>
+                      setPaneScrolls((p) =>
+                        p.bottomRowV === top && p.leftColH === left ? p : { ...p, bottomRowV: top, leftColH: left }
+                      )
+                    }
                   />
                 </div>
                 <div style={{ backgroundColor: '#808080', width: '4px', cursor: 'col-resize', zIndex: 5 }} />
@@ -4372,6 +4684,19 @@ export const App: React.FC = () => {
                     onSave={() => handleSave(false)}
                     onOpenJump={() => setIsJumpOpen(true)}
                     onRecordMacroCommand={handleRecordMacroCommand}
+                    showHScrollbar={commonSettings.window.showHScrollbar}
+                    rulerHeight={commonSettings.window.rulerHeight}
+                    bookmarkVersion={bookmarkVersion}
+                    onBookmarkChange={notifyBookmarkChanged}
+                    customContextMenu={commonSettings.custMenu.menus[1]}
+                    onExecuteContextCommand={handleExecuteCommand}
+                    syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.bottomRowV : undefined}
+                    syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.rightColH : undefined}
+                    onScrollViewport={(top, left) =>
+                      setPaneScrolls((p) =>
+                        p.bottomRowV === top && p.rightColH === left ? p : { ...p, bottomRowV: top, rightColH: left }
+                      )
+                    }
                   />
                 </div>
               </div>
@@ -4427,6 +4752,28 @@ export const App: React.FC = () => {
                   onSave={() => handleSave(false)}
                   onOpenJump={() => setIsJumpOpen(true)}
                   onRecordMacroCommand={handleRecordMacroCommand}
+                  showHScrollbar={commonSettings.window.showHScrollbar}
+                  rulerHeight={commonSettings.window.rulerHeight}
+                  bookmarkVersion={bookmarkVersion}
+                  onBookmarkChange={notifyBookmarkChanged}
+                  customContextMenu={commonSettings.custMenu.menus[1]}
+                  onExecuteContextCommand={handleExecuteCommand}
+                  syncedScrollTop={
+                    splitMode === 'vertical' && commonSettings.window.syncSplitVScroll
+                      ? paneScrolls.topRowV
+                      : undefined
+                  }
+                  syncedScrollLeft={
+                    splitMode !== 'none' && commonSettings.window.syncSplitHScroll
+                      ? paneScrolls.sharedH
+                      : undefined
+                  }
+                  onScrollViewport={(top, left) => {
+                    if (splitMode === 'none') return;
+                    setPaneScrolls((p) =>
+                      p.topRowV === top && p.sharedH === left ? p : { ...p, topRowV: top, sharedH: left }
+                    );
+                  }}
                 />
               </div>
               {showMiniMap && (
@@ -4498,6 +4845,25 @@ export const App: React.FC = () => {
                       onSave={() => handleSave(false)}
                       onOpenJump={() => setIsJumpOpen(true)}
                       onRecordMacroCommand={handleRecordMacroCommand}
+                      showHScrollbar={commonSettings.window.showHScrollbar}
+                      rulerHeight={commonSettings.window.rulerHeight}
+                      bookmarkVersion={bookmarkVersion}
+                      onBookmarkChange={notifyBookmarkChanged}
+                      customContextMenu={commonSettings.custMenu.menus[1]}
+                      onExecuteContextCommand={handleExecuteCommand}
+                      syncedScrollTop={
+                        splitMode === 'vertical' && commonSettings.window.syncSplitVScroll
+                          ? paneScrolls.topRowV
+                          : undefined
+                      }
+                      syncedScrollLeft={
+                        commonSettings.window.syncSplitHScroll ? paneScrolls.sharedH : undefined
+                      }
+                      onScrollViewport={(top, left) =>
+                        setPaneScrolls((p) =>
+                          p.topRowV === top && p.sharedH === left ? p : { ...p, topRowV: top, sharedH: left }
+                        )
+                      }
                     />
                   </div>
                 </>
@@ -4510,7 +4876,7 @@ export const App: React.FC = () => {
       {/* タブバー (下部配置の場合) */}
       {commonSettings.tabbar.showTabbar && commonSettings.tabbar.position === 'bottom' && (
         <TabBar
-          tabs={tabs.map((t) => ({ id: t.id, title: t.title, isModified: t.isModified }))}
+          tabs={tabBarItems}
           activeTabId={activeTabId}
           onSelectTab={(id) => {
             setActiveTabId(id);
@@ -4549,11 +4915,12 @@ export const App: React.FC = () => {
         matchCount={incSearchMatchCount}
       />
 
-      {/* ファンクションキーバー (サクラエディタ標準 F1〜F12 バー) */}
-      {commonSettings.functionKey?.showFunctionKey && (
+      {/* ファンクションキーバー (サクラエディタ標準 F1〜F12 バー・下部配置の場合) */}
+      {effectiveFnKeyShow && effectiveFnKeyPos !== 'top' && (
         <FunctionKeyBar
-          onExecuteCommand={(cmd) => handleExecuteCommand(cmd)}
-          position={commonSettings.functionKey.position || 'bottom'}
+          onExecuteCommand={handleExecuteCommand}
+          position="bottom"
+          groupCount={commonSettings.window.fnKeyGroupCount}
         />
       )}
 

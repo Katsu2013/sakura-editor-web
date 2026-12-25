@@ -25,7 +25,7 @@ interface TabBarProps {
   position?: 'top' | 'bottom';
 }
 
-export const TabBar: React.FC<TabBarProps> = ({
+export const TabBar: React.FC<TabBarProps> = React.memo(({
   tabs,
   activeTabId,
   onSelectTab,
@@ -302,4 +302,4 @@ export const TabBar: React.FC<TabBarProps> = ({
       )}
     </div>
   );
-};
+});

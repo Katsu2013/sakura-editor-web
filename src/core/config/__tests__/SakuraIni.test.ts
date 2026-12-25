@@ -510,4 +510,76 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(SakuraIni.exportOutlineRuleFile(cppType)).toBeNull();
     expect(SakuraIni.exportOutlineRuleFile(htmlType)).toBeNull();
   });
+
+  it('round-trips extended TypeSettingDialog controls (wordWrap, kinsoku flags, default encoding, gutter separator)', () => {
+    const baseText = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const customized = {
+      ...baseText,
+      wordWrap: true,
+      kinsokuHeadFlag: true,
+      kinsokuTailFlag: true,
+      kinsokuRetFlag: true,
+      kinsokuHideFlag: true,
+      kinsokuKutoFlag: true,
+      kinsokuHead: '、。）」』',
+      kinsokuTail: '（「『',
+      kinsokuKuto: '、。,.',
+      stringEscape: 'PL/SQL言語風 ""',
+      stringLineOnly: true,
+      stringEndLine: true,
+      autoIndentZenSpace: false,
+      rtrimPrevLine: true,
+      defaultCodetype: 0, // SJIS
+      defaultEoltype: 3,  // LF
+      defaultBom: true,
+      priorCesu8: true,
+      useDocumentIcon: true,
+      lineNumWidth: 4,
+      lineTermType: 2,    // 任意文字
+      lineTermChar: '|',
+    };
+
+    const ini = SakuraIni.exportTypeSettingToIni(customized, { typeIndex: 0 });
+    expect(ini).toContain('nInts=0,120,0,4,-1,-1,1,1,2,1,0,0\r\n');
+    expect(ini).toContain('bKinsokuHead=1\r\n');
+    expect(ini).toContain('bKinsokuTail=1\r\n');
+    expect(ini).toContain('bKinsokuRet=1\r\n');
+    expect(ini).toContain('bKinsokuHide=1\r\n');
+    expect(ini).toContain('bKinsokuKuto=1\r\n');
+    expect(ini).toContain('bStringEndLine=1\r\n');
+    expect(ini).toContain('bAutoIndent_ZENSPACE=0\r\n');
+    expect(ini).toContain('bRTrimPrevLine=1\r\n');
+    expect(ini).toContain('eDefaultCodetype=0\r\n');
+    expect(ini).toContain('eDefaultEoltype=3\r\n');
+    expect(ini).toContain('bDefaultBom=1\r\n');
+    expect(ini).toContain('bPriorCesu8=1\r\n');
+    expect(ini).toContain('bUseDocumentIcon=1\r\n');
+    expect(ini).toContain('nLineNumWidth=4\r\n');
+    expect(ini).toContain('cLineTermChar=|\r\n');
+
+    const parsed = SakuraIni.parseTypeSettingFromIni(ini, baseText)!;
+    expect(parsed).not.toBeNull();
+    expect(parsed.wordWrap).toBe(true);
+    expect(parsed.kinsokuHeadFlag).toBe(true);
+    expect(parsed.kinsokuTailFlag).toBe(true);
+    expect(parsed.kinsokuRetFlag).toBe(true);
+    expect(parsed.kinsokuHideFlag).toBe(true);
+    expect(parsed.kinsokuKutoFlag).toBe(true);
+    expect(parsed.kinsokuHead).toBe('、。）」』');
+    expect(parsed.kinsokuTail).toBe('（「『');
+    expect(parsed.kinsokuKuto).toBe('、。,.');
+    expect(parsed.stringEscape).toBe('PL/SQL言語風 ""');
+    expect(parsed.stringLineOnly).toBe(true);
+    expect(parsed.stringEndLine).toBe(true);
+    expect(parsed.autoIndentZenSpace).toBe(false);
+    expect(parsed.rtrimPrevLine).toBe(true);
+    expect(parsed.defaultCodetype).toBe(0);
+    expect(parsed.defaultEoltype).toBe(3);
+    expect(parsed.defaultBom).toBe(true);
+    expect(parsed.priorCesu8).toBe(true);
+    expect(parsed.useDocumentIcon).toBe(true);
+    expect(parsed.lineNumWidth).toBe(4);
+    expect(parsed.lineTermType).toBe(2);
+    expect(parsed.lineTermChar).toBe('|');
+  });
 });

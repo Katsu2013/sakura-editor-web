@@ -425,10 +425,12 @@ function serializeTypeSectionBody(
   const strType =
     settings.stringEscape === 'なし'
       ? 2
-      : settings.stringEscape?.includes('""')
+      : settings.stringEscape?.includes('""') || settings.stringEscape?.includes("''")
       ? 1
       : 0;
   const lineNumIsCRLF = settings.lineNumberType === 'visual' ? 0 : 1;
+  const lineTermType = settings.lineTermType ?? 1;
+  const wordWrapNum = settings.wordWrap ? 1 : 0;
 
   const allKwNames = [settings.keywordSet1 || '', ...(settings.keywordSets2to10 || Array(9).fill(''))];
   const kwIndices = allKwNames.map((name) => resolveKeywordSetMeta(name, keywordSets).index);
@@ -446,11 +448,13 @@ function serializeTypeSectionBody(
     kwIndices[1],
     strType,
     lineNumIsCRLF,
-    1,
-    0,
+    lineTermType,
+    wordWrapNum,
     0,
     0,
   ].join(',');
+
+  const lineTermChar = (settings.lineTermChar ?? ':').slice(0, 1) || ':';
 
   // 本家 Ver. 2.4.3.7173 の CImpExpType::Export 出力と厳密同一のキー集合・ASCII 昇順
   const lines: string[] = [
@@ -468,9 +472,9 @@ function serializeTypeSectionBody(
       return `RxKey[${num}]=${code},${formatSakuraRegexPattern(rk.pattern)}`;
     }),
     `bAutoIndent=${settings.autoIndent ? 1 : 0}`,
-    'bAutoIndent_ZENSPACE=1',
+    `bAutoIndent_ZENSPACE=${settings.autoIndentZenSpace === false ? 0 : 1}`,
     'bChkEnterAtEnd=1',
-    'bDefaultBom=0',
+    `bDefaultBom=${settings.defaultBom ? 1 : 0}`,
     'bDetectIndentationStyleOnFileLoad=1',
     'bFileTreeProject=1',
     'bHokanLoHiCase=0',
@@ -478,20 +482,20 @@ function serializeTypeSectionBody(
     'bIndentCppStringIgnore=1',
     'bIndentCppUndoSep=0',
     `bInsSpace=${settings.insertSpacesForTab ? 1 : 0}`,
-    'bKinsokuHead=0',
-    'bKinsokuHide=0',
-    'bKinsokuKuto=0',
-    'bKinsokuRet=0',
-    'bKinsokuTail=0',
+    `bKinsokuHead=${settings.kinsokuHeadFlag ? 1 : 0}`,
+    `bKinsokuHide=${settings.kinsokuHideFlag ? 1 : 0}`,
+    `bKinsokuKuto=${settings.kinsokuKutoFlag ? 1 : 0}`,
+    `bKinsokuRet=${settings.kinsokuRetFlag ? 1 : 0}`,
+    `bKinsokuTail=${settings.kinsokuTailFlag ? 1 : 0}`,
     'bOutlineDockDisp=0',
     'bOutlineSortDesc=0',
-    'bPriorCesu8=0',
-    'bRTrimPrevLine=0',
-    'bStringEndLine=0',
+    `bPriorCesu8=${settings.priorCesu8 ? 1 : 0}`,
+    `bRTrimPrevLine=${settings.rtrimPrevLine ? 1 : 0}`,
+    `bStringEndLine=${settings.stringEndLine ? 1 : 0}`,
     `bStringLineOnly=${settings.stringLineOnly ? 1 : 0}`,
     'bTabArrow=0',
     'bTypeHtmlHelpIsSingle=1',
-    'bUseDocumentIcon=0',
+    `bUseDocumentIcon=${settings.useDocumentIcon ? 1 : 0}`,
     'bUseHokanByFile=1',
     'bUseHokanByKeyword=0',
     'bUseKeyHelpAllSearch=0',
@@ -509,9 +513,9 @@ function serializeTypeSectionBody(
     'bgImgRepeartY=1',
     'bgImgScrollX=1',
     'bgImgScrollY=1',
-    'cLineTermChar=:',
-    'eDefaultCodetype=4',
-    'eDefaultEoltype=1',
+    `cLineTermChar=${lineTermChar}`,
+    `eDefaultCodetype=${settings.defaultCodetype ?? 4}`,
+    `eDefaultEoltype=${settings.defaultEoltype ?? 1}`,
     'eOutlineDockSide=0',
     `id=${typeIndex}`,
     'lf=0,0,0,0,0,0,0,0,0,0,0,0,0',
@@ -535,7 +539,7 @@ function serializeTypeSectionBody(
     'nLineCommentColumn=-1',
     'nLineCommentColumn2=-1',
     'nLineCommentColumn3=-1',
-    'nLineNumWidth=2',
+    `nLineNumWidth=${settings.lineNumWidth ?? 2}`,
     `nLineSpace=${settings.lineSpacing ?? 1}`,
     'nNoteLineOffset=0',
     'nOutlineSortCol=0',
@@ -1203,13 +1207,30 @@ export class SakuraIni {
       commentStyle: hasExplicitCommentKeys ? commentStyle : (base.commentStyle || {}),
       stringEscape: parsedStringEscape.slice(0, 100),
       stringLineOnly: parseBoolFlag(tSec['bStringLineOnly'], base.stringLineOnly ?? false),
+      stringEndLine: parseBoolFlag(tSec['bStringEndLine'], base.stringEndLine ?? false),
       smartIndent: parseBoundedInt(tSec['nSmartIndent'], base.smartIndent ?? 0, 0, 10),
+      autoIndentZenSpace: parseBoolFlag(tSec['bAutoIndent_ZENSPACE'], base.autoIndentZenSpace ?? true),
+      rtrimPrevLine: parseBoolFlag(tSec['bRTrimPrevLine'], base.rtrimPrevLine ?? false),
       defaultOutline: parsedDefaultOutline,
       outlineRuleFilename: parsedOutlineRuleFilename,
       outlineRuleContent: base.outlineRuleContent ?? '',
+      wordWrap: parseBoolFlag(tSec['bWordWrap'] ?? nIntsRaw[9], base.wordWrap ?? false),
+      kinsokuHeadFlag: parseBoolFlag(tSec['bKinsokuHead'], base.kinsokuHeadFlag ?? false),
+      kinsokuTailFlag: parseBoolFlag(tSec['bKinsokuTail'], base.kinsokuTailFlag ?? false),
+      kinsokuRetFlag: parseBoolFlag(tSec['bKinsokuRet'], base.kinsokuRetFlag ?? false),
+      kinsokuHideFlag: parseBoolFlag(tSec['bKinsokuHide'], base.kinsokuHideFlag ?? false),
+      kinsokuKutoFlag: parseBoolFlag(tSec['bKinsokuKuto'], base.kinsokuKutoFlag ?? false),
       kinsokuHead: (tSec['szKinsokuHead'] ?? base.kinsokuHead ?? '').slice(0, 500),
       kinsokuTail: (tSec['szKinsokuTail'] ?? base.kinsokuTail ?? '').slice(0, 500),
       kinsokuKuto: (tSec['szKinsokuKuto'] ?? base.kinsokuKuto ?? '、。，．､｡,.').slice(0, 200),
+      defaultCodetype: parseBoundedInt(tSec['eDefaultCodetype'], base.defaultCodetype ?? 4, 0, 10),
+      defaultEoltype: parseBoundedInt(tSec['eDefaultEoltype'], base.defaultEoltype ?? 1, 1, 5),
+      defaultBom: parseBoolFlag(tSec['bDefaultBom'], base.defaultBom ?? false),
+      priorCesu8: parseBoolFlag(tSec['bPriorCesu8'], base.priorCesu8 ?? false),
+      useDocumentIcon: parseBoolFlag(tSec['bUseDocumentIcon'], base.useDocumentIcon ?? false),
+      lineNumWidth: parseBoundedInt(tSec['nLineNumWidth'], base.lineNumWidth ?? 2, 1, 10),
+      lineTermType: parseBoundedInt(tSec['nLineTermType'] ?? nIntsRaw[8], base.lineTermType ?? 1, 0, 2),
+      lineTermChar: ((tSec['cLineTermChar'] ?? base.lineTermChar ?? ':').slice(0, 1) || ':'),
       tabViewString,
       useTypeFont,
       typeFontFaceName,

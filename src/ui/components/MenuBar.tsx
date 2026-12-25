@@ -132,7 +132,7 @@ const MenuItemRow: React.FC<DropdownItemProps> = ({
   );
 };
 
-export const MenuBar: React.FC<MenuBarProps> = ({ groups }) => {
+export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
   const menuBarRef = useRef<HTMLDivElement>(null);
@@ -309,4 +309,4 @@ export const MenuBar: React.FC<MenuBarProps> = ({ groups }) => {
       ))}
     </div>
   );
-};
+});

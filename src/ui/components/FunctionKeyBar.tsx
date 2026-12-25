@@ -9,56 +9,59 @@ export interface FunctionKeyItem {
 export interface FunctionKeyBarProps {
   onExecuteCommand: (command: string) => void;
   position?: 'top' | 'bottom';
+  groupCount?: number;
 }
 
+// 本家サクラエディタ 32bit Ver. 2.4.3.7173 標準ファンクションキー割当準拠
 const DEFAULT_F_KEYS: Record<number, { label: string; cmd: string }> = {
-  1: { label: 'ヘルプ', cmd: 'about' },
+  1: { label: 'ヘルプ目次', cmd: 'about' },
   2: { label: '次マーク', cmd: 'bm-next' },
   3: { label: '次検索', cmd: 'find-next' },
-  4: { label: '置換', cmd: 'replace' },
+  4: { label: '上下に分割', cmd: 'split-h-toggle' },
   5: { label: '再描画', cmd: 'redraw' },
-  6: { label: '小文字', cmd: 'to-lower' },
+  6: { label: '単語選択', cmd: 'select-word' },
   7: { label: '切り取り', cmd: 'cut' },
   8: { label: 'コピー', cmd: 'copy' },
   9: { label: '貼り付け', cmd: 'paste' },
   10: { label: '半角カタ', cmd: 'to-half-kana' },
-  11: { label: 'マーク', cmd: 'bm-toggle' },
+  11: { label: 'アウトライン', cmd: 'outline' },
   12: { label: 'タグジャンプ', cmd: 'tag-jump' },
 };
 
 const SHIFT_F_KEYS: Record<number, { label: string; cmd: string }> = {
-  1: { label: '目次', cmd: 'help-index' },
+  1: { label: 'コマンド一覧', cmd: 'command-list' },
   2: { label: '前マーク', cmd: 'bm-prev' },
   3: { label: '前検索', cmd: 'find-prev' },
-  4: { label: '再変換', cmd: 'reconvert' },
-  5: { label: '空白→TAB', cmd: 'space-to-tab' },
-  6: { label: '大文字', cmd: 'to-upper' },
+  4: { label: '左右に分割', cmd: 'split-v-toggle' },
+  5: { label: '開き直す', cmd: 'ro-revert' },
+  6: { label: '行選択', cmd: 'select-line' },
   7: { label: '前差分', cmd: 'diff-prev' },
   8: { label: 'CRLFコピー', cmd: 'copy-crlf' },
-  9: { label: '矩形貼付', cmd: 'box-paste' },
-  10: { label: '全角ひら', cmd: 'to-full-hira' },
-  11: { label: '全解除', cmd: 'bm-clear' },
+  9: { label: '折返しコピー', cmd: 'copy-wrap-nl' },
+  10: { label: 'コマンド一覧', cmd: 'command-list' },
+  11: { label: 'マーク', cmd: 'bm-toggle' },
   12: { label: 'タグバック', cmd: 'tag-jump-back' },
 };
 
 const CTRL_F_KEYS: Record<number, { label: string; cmd: string }> = {
-  1: { label: '単語補完', cmd: 'word-complete' },
-  2: { label: '行頭移動', cmd: 'mv-head' },
+  1: { label: 'プロパティ', cmd: 'prop' },
+  2: { label: 'マーク', cmd: 'bm-toggle' },
   3: { label: 'マーク切替', cmd: 'toggle-search-mark' },
   4: { label: '閉じる', cmd: 'close' },
-  5: { label: 'TAB→空白', cmd: 'tab-to-space' },
+  5: { label: '外部コマンド', cmd: 'external-tool' },
   6: { label: '小文字', cmd: 'to-lower' },
   7: { label: '大文字', cmd: 'to-upper' },
   8: { label: '全角→半角', cmd: 'to-half' },
-  9: { label: '半角→全角', cmd: 'to-kana' },
-  10: { label: '全ひら', cmd: 'to-hira' },
-  11: { label: '全カタ', cmd: 'to-full-kana' },
-  12: { label: '全ひら', cmd: 'to-full-hira' },
+  9: { label: '全角カタ', cmd: 'to-kana' },
+  10: { label: '全角ひら', cmd: 'to-hira' },
+  11: { label: '半→全カタ', cmd: 'to-full-kana' },
+  12: { label: '半→全ひら', cmd: 'to-full-hira' },
 };
 
-export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = ({
+export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = React.memo(({
   onExecuteCommand,
   position = 'bottom',
+  groupCount = 4,
 }) => {
   const [isShift, setIsShift] = useState(false);
   const [isCtrl, setIsCtrl] = useState(false);
@@ -108,6 +111,8 @@ export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = ({
       {Array.from({ length: 12 }, (_, i) => i + 1).map((fNum) => {
         const def = getDef(fNum);
         const prefix = isShift ? 'S+' : isCtrl ? 'C+' : '';
+        const effectiveGroup = Math.max(1, Math.min(12, groupCount || 4));
+        const hasGroupGap = effectiveGroup < 12 && fNum > 1 && (fNum - 1) % effectiveGroup === 0;
         return (
           <button
             key={fNum}
@@ -117,6 +122,7 @@ export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = ({
               minWidth: '58px',
               height: '20px',
               padding: '0 2px',
+              marginLeft: hasGroupGap ? '6px' : undefined,
               fontSize: '11px',
               fontFamily: 'var(--sakura-ui-font)',
               background: '#e8e8e8',
@@ -147,4 +153,4 @@ export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = ({
       })}
     </div>
   );
-};
+});

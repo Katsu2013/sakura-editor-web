@@ -5,6 +5,7 @@ import type { Position, VisualPosition } from '../buffer/types';
 export class LineMap {
   private spans: VisualLineSpan[] = [];
   private logicalToSpanIndex: number[] = []; // 各論理行の最初のspanインデックス
+  private maxVisualColumn: number = 0;
   private layoutEngine: LayoutEngine;
   private buffer: TextBuffer;
 
@@ -14,10 +15,16 @@ export class LineMap {
     this.rebuildAll();
   }
 
+  private static getSpanEndColumn(span: VisualLineSpan): number {
+    const cols = span.visualColumns;
+    return cols.length > 0 ? (cols[cols.length - 1] ?? 0) : 0;
+  }
+
   public rebuildAll(windowColumns: number = 80): void {
     const totalLines = this.buffer.getLineCount();
     const newSpans: VisualLineSpan[] = [];
     const newLogicalMap: number[] = new Array(totalLines);
+    let maxCol = 0;
 
     for (let l = 0; l < totalLines; l++) {
       newLogicalMap[l] = newSpans.length;
@@ -25,11 +32,14 @@ export class LineMap {
       const lineSpans = this.layoutEngine.layoutLogicalLine(l, lineText, windowColumns);
       for (const s of lineSpans) {
         newSpans.push(s);
+        const endCol = LineMap.getSpanEndColumn(s);
+        if (endCol > maxCol) maxCol = endCol;
       }
     }
 
     this.spans = newSpans;
     this.logicalToSpanIndex = newLogicalMap;
+    this.maxVisualColumn = maxCol;
   }
 
   /**
@@ -53,8 +63,22 @@ export class LineMap {
         : this.spans.length;
     const oldSpanCount = nextStartSpanIdx - startSpanIdx;
 
+    let oldMaxCol = 0;
+    for (let i = startSpanIdx; i < nextStartSpanIdx; i++) {
+      const s = this.spans[i];
+      if (s) {
+        const endCol = LineMap.getSpanEndColumn(s);
+        if (endCol > oldMaxCol) oldMaxCol = endCol;
+      }
+    }
+
     const lineText = this.buffer.getLine(logicalLine);
     const newSpans = this.layoutEngine.layoutLogicalLine(logicalLine, lineText, windowColumns);
+    let newMaxCol = 0;
+    for (const s of newSpans) {
+      const endCol = LineMap.getSpanEndColumn(s);
+      if (endCol > newMaxCol) newMaxCol = endCol;
+    }
     const delta = newSpans.length - oldSpanCount;
 
     // spans を差分置換
@@ -68,10 +92,25 @@ export class LineMap {
         }
       }
     }
+
+    if (newMaxCol >= this.maxVisualColumn) {
+      this.maxVisualColumn = newMaxCol;
+    } else if (oldMaxCol >= this.maxVisualColumn) {
+      let recomputedMax = 0;
+      for (const s of this.spans) {
+        const endCol = LineMap.getSpanEndColumn(s);
+        if (endCol > recomputedMax) recomputedMax = endCol;
+      }
+      this.maxVisualColumn = recomputedMax;
+    }
   }
 
   public getVisualLineCount(): number {
     return this.spans.length;
+  }
+
+  public getMaxVisualColumn(): number {
+    return this.maxVisualColumn;
   }
 
   public getSpan(visualRow: number): VisualLineSpan | undefined {

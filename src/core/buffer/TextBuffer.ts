@@ -25,45 +25,46 @@ export class TextBuffer {
     this.version++;
     this.modifiedLines.clear();
 
-    // 改行コード（CRLF, LF, CR）の検出と行分割
+    // 改行コード（CRLF, LF, CR）の検出と行分割（slice ベースで大容量ファイルも高速処理）
     const lines: string[] = [];
     const endings: LineEnding[] = [];
-    let currentLine = '';
+    let lineStart = 0;
     let i = 0;
     const len = text.length;
 
     while (i < len) {
-      const ch = text[i];
-      if (ch === '\r') {
-        if (i + 1 < len && text[i + 1] === '\n') {
-          lines.push(currentLine);
+      const code = text.charCodeAt(i);
+      if (code === 13) { // '\r'
+        lines.push(text.slice(lineStart, i));
+        if (i + 1 < len && text.charCodeAt(i + 1) === 10) { // '\r\n'
           endings.push('CRLF');
-          currentLine = '';
           i += 2;
         } else {
-          lines.push(currentLine);
           endings.push('CR');
-          currentLine = '';
           i += 1;
         }
-      } else if (ch === '\n') {
-        lines.push(currentLine);
+        lineStart = i;
+      } else if (code === 10) { // '\n'
+        lines.push(text.slice(lineStart, i));
         endings.push('LF');
-        currentLine = '';
         i += 1;
+        lineStart = i;
       } else {
-        currentLine += ch;
         i += 1;
       }
     }
-    lines.push(currentLine);
+    lines.push(text.slice(lineStart));
 
     this.lines = lines;
     this.lineEndings = endings;
   }
 
   public getText(targetEnding?: LineEnding): string {
-    const endingStr = (end: LineEnding) => {
+    const lineCount = this.lines.length;
+    if (lineCount === 0) return '';
+    if (lineCount === 1) return this.lines[0];
+
+    const endingStr = (end: LineEnding): string => {
       switch (end) {
         case 'CRLF': return '\r\n';
         case 'LF': return '\n';
@@ -71,15 +72,31 @@ export class TextBuffer {
       }
     };
 
-    let result = '';
-    for (let i = 0; i < this.lines.length; i++) {
-      result += this.lines[i];
-      if (i < this.lines.length - 1) {
-        const end = targetEnding || this.lineEndings[i] || this.defaultLineEnding;
-        result += endingStr(end);
+    if (targetEnding) {
+      return this.lines.join(endingStr(targetEnding));
+    }
+
+    const firstEnd = this.lineEndings[0] || this.defaultLineEnding;
+    let uniform = true;
+    for (let i = 0; i < lineCount - 1; i++) {
+      if ((this.lineEndings[i] || this.defaultLineEnding) !== firstEnd) {
+        uniform = false;
+        break;
       }
     }
-    return result;
+    if (uniform) {
+      return this.lines.join(endingStr(firstEnd));
+    }
+
+    const parts = new Array<string>(lineCount * 2 - 1);
+    let p = 0;
+    for (let i = 0; i < lineCount; i++) {
+      parts[p++] = this.lines[i];
+      if (i < lineCount - 1) {
+        parts[p++] = endingStr(this.lineEndings[i] || this.defaultLineEnding);
+      }
+    }
+    return parts.join('');
   }
 
   public getLineCount(): number {
@@ -100,7 +117,10 @@ export class TextBuffer {
 
   public setLineEnding(lineNumber: number, ending: LineEnding): void {
     if (lineNumber >= 0 && lineNumber < this.lineEndings.length) {
-      this.lineEndings[lineNumber] = ending;
+      if (this.lineEndings[lineNumber] !== ending) {
+        this.version++;
+        this.lineEndings[lineNumber] = ending;
+      }
     }
   }
 

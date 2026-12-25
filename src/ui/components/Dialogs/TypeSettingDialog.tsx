@@ -677,19 +677,34 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               自動インデント(U)
                             </label>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <input type="checkbox" defaultChecked /> 全角空白も(Z)
+                              <input
+                                type="checkbox"
+                                checked={data.autoIndentZenSpace !== false}
+                                onChange={(e) => setData({ ...data, autoIndentZenSpace: e.target.checked })}
+                              /> 全角空白も(Z)
                             </label>
                           </div>
                           <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '4px', alignItems: 'center' }}>
                             <label>スマートインデント(S):</label>
-                            <select style={{ padding: '1px' }}><option>なし</option><option>C/C++</option></select>
+                            <select
+                              value={data.smartIndent ?? 0}
+                              onChange={(e) => setData({ ...data, smartIndent: parseInt(e.target.value, 10) || 0 })}
+                              style={{ padding: '1px' }}
+                            >
+                              <option value={0}>なし</option>
+                              <option value={1}>C/C++</option>
+                            </select>
                             <label>その他のインデント文字(I):</label>
                             <input type="text" style={{ padding: '1px' }} />
                             <label>折り返し行インデント(2):</label>
                             <select style={{ padding: '1px' }}><option>なし</option><option>通常インデント</option></select>
                           </div>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px', marginTop: '4px', fontSize: '11px' }}>
-                            <input type="checkbox" /> 改行時に末尾の空白を削除(E)
+                            <input
+                              type="checkbox"
+                              checked={!!data.rtrimPrevLine}
+                              onChange={(e) => setData({ ...data, rtrimPrevLine: e.target.checked })}
+                            /> 改行時に末尾の空白を削除(E)
                           </label>
                         </fieldset>
                       </div>
@@ -832,28 +847,83 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                           )}
                         </fieldset>
 
-                        {/* 禁則処理 */}
+                        {/* 禁則処理 (本家 Ver. 2.4.3.7173 スクリーンタブ準拠) */}
                         <fieldset className="win32-groupbox" style={{ padding: '6px 8px' }}>
                           <legend>禁則処理</legend>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '3px', fontSize: '11px' }}>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <input type="checkbox" /> 英文ワードラップ(W)
+                              <input
+                                type="checkbox"
+                                checked={!!data.wordWrap}
+                                onChange={(e) => setData({ ...data, wordWrap: e.target.checked })}
+                              /> 英文ワードラップ(W)
                             </label>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <input type="checkbox" /> 避ける下げ(^)
+                              <input
+                                type="checkbox"
+                                checked={!!data.kinsokuRetFlag}
+                                onChange={(e) => setData({ ...data, kinsokuRetFlag: e.target.checked })}
+                              /> 改行ぶら下げ(^)
                             </label>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <input type="checkbox" /> ぶら下げを隠す(-)
+                              <input
+                                type="checkbox"
+                                checked={!!data.kinsokuHideFlag}
+                                onChange={(e) => setData({ ...data, kinsokuHideFlag: e.target.checked })}
+                              /> ぶら下げを隠す(-)
                             </label>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                              <input type="checkbox" /> 句読点ぶら下げ(K)
+                              <input
+                                type="checkbox"
+                                checked={!!data.kinsokuKutoFlag}
+                                onChange={(e) => setData({ ...data, kinsokuKutoFlag: e.target.checked })}
+                              /> 句読点ぶら下げ(K)
                             </label>
                           </div>
-                          <div style={{ display: 'grid', gridTemplateColumns: '70px 1fr', gap: '4px', marginTop: '4px', alignItems: 'center' }}>
-                            <label style={{ fontSize: '11px' }}>行頭禁則(J):</label>
-                            <input type="text" defaultValue="、。，．)）]｝」』" style={{ padding: '1px' }} />
-                            <label style={{ fontSize: '11px' }}>行末禁則(D):</label>
-                            <input type="text" defaultValue="(（[｛「『" style={{ padding: '1px' }} />
+                          <div style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: '4px', marginTop: '4px', alignItems: 'center' }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '2px', fontSize: '11px' }}>
+                              <input
+                                type="checkbox"
+                                checked={!!data.kinsokuKutoFlag}
+                                onChange={(e) => setData({ ...data, kinsokuKutoFlag: e.target.checked })}
+                                style={{ display: 'none' }}
+                              />
+                              句読点文字:
+                            </label>
+                            <input
+                              type="text"
+                              value={data.kinsokuKuto ?? '、。，．､｡,.'}
+                              onChange={(e) => setData({ ...data, kinsokuKuto: e.target.value })}
+                              style={{ padding: '1px' }}
+                            />
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '2px', fontSize: '11px' }}>
+                              <input
+                                type="checkbox"
+                                checked={!!data.kinsokuHeadFlag}
+                                onChange={(e) => setData({ ...data, kinsokuHeadFlag: e.target.checked })}
+                              />
+                              行頭禁則(J):
+                            </label>
+                            <input
+                              type="text"
+                              value={data.kinsokuHead ?? ''}
+                              onChange={(e) => setData({ ...data, kinsokuHead: e.target.value })}
+                              style={{ padding: '1px' }}
+                            />
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '2px', fontSize: '11px' }}>
+                              <input
+                                type="checkbox"
+                                checked={!!data.kinsokuTailFlag}
+                                onChange={(e) => setData({ ...data, kinsokuTailFlag: e.target.checked })}
+                              />
+                              行末禁則(D):
+                            </label>
+                            <input
+                              type="text"
+                              value={data.kinsokuTail ?? ''}
+                              onChange={(e) => setData({ ...data, kinsokuTail: e.target.value })}
+                              style={{ padding: '1px' }}
+                            />
                           </div>
                         </fieldset>
                       </div>
@@ -1211,17 +1281,35 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                       {/* 文字列エスケープ */}
                       <fieldset className="win32-groupbox" style={{ padding: '6px 8px' }}>
                         <legend>文字列エスケープ(Q)</legend>
-                        <select style={{ width: '100%', padding: '1px', marginBottom: '4px' }}>
-                          <option>C/C++言語風 ¥</option>
-                          <option>SQL風 ''</option>
-                          <option>なし</option>
+                        <select
+                          value={
+                            data.stringEscape === 'なし'
+                              ? 'なし'
+                              : data.stringEscape?.includes('""') || data.stringEscape?.includes("''")
+                              ? 'PL/SQL言語風 ""'
+                              : 'C/C++言語風 \\'
+                          }
+                          onChange={(e) => setData({ ...data, stringEscape: e.target.value })}
+                          style={{ width: '100%', padding: '1px', marginBottom: '4px' }}
+                        >
+                          <option value={'C/C++言語風 \\'}>{'C/C++言語風 \\'}</option>
+                          <option value={'PL/SQL言語風 ""'}>{'PL/SQL言語風 ""'}</option>
+                          <option value="なし">なし</option>
                         </select>
                         <div style={{ display: 'flex', gap: '8px', fontSize: '11px' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                            <input type="checkbox" /> 行内のみ(Y)
+                            <input
+                              type="checkbox"
+                              checked={!!data.stringLineOnly}
+                              onChange={(e) => setData({ ...data, stringLineOnly: e.target.checked })}
+                            /> 行内のみ(Y)
                           </label>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                            <input type="checkbox" /> 終了文字がない場合行末まで色分け(N)
+                            <input
+                              type="checkbox"
+                              checked={!!data.stringEndLine}
+                              onChange={(e) => setData({ ...data, stringEndLine: e.target.checked })}
+                            /> 終了文字がない場合行末まで色分け(N)
                           </label>
                         </div>
                       </fieldset>
@@ -1245,26 +1333,44 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                           <div style={{ fontWeight: 'bold', marginBottom: '4px', fontSize: '11px' }}>デフォルトの文字コード</div>
                           <div style={{ display: 'grid', gridTemplateColumns: '75px 1fr 50px', gap: '4px', alignItems: 'center' }}>
                             <label>改行コード(R):</label>
-                            <select style={{ padding: '1px' }}>
-                              <option>CR+LF</option>
-                              <option>LF</option>
-                              <option>CR</option>
+                            <select
+                              value={data.defaultEoltype ?? 1}
+                              onChange={(e) => setData({ ...data, defaultEoltype: parseInt(e.target.value, 10) || 1 })}
+                              style={{ padding: '1px' }}
+                            >
+                              <option value={1}>CR+LF</option>
+                              <option value={3}>LF</option>
+                              <option value={2}>CR</option>
                             </select>
-                            <label style={{ fontSize: '11px' }}><input type="checkbox" /> BOM</label>
+                            <label style={{ fontSize: '11px' }}>
+                              <input
+                                type="checkbox"
+                                checked={!!data.defaultBom}
+                                onChange={(e) => setData({ ...data, defaultBom: e.target.checked })}
+                              /> BOM
+                            </label>
 
                             <label>文字コード(C):</label>
-                            <select style={{ padding: '1px' }}>
-                              <option>UTF-8</option>
-                              <option>Shift_JIS</option>
-                              <option>EUC-JP</option>
-                              <option>ISO-2022-JP</option>
-                              <option>Unicode(UTF-16LE)</option>
-                              <option>UnicodeBE(UTF-16BE)</option>
+                            <select
+                              value={data.defaultCodetype ?? 4}
+                              onChange={(e) => setData({ ...data, defaultCodetype: parseInt(e.target.value, 10) })}
+                              style={{ padding: '1px' }}
+                            >
+                              <option value={4}>UTF-8</option>
+                              <option value={0}>SJIS (Shift_JIS)</option>
+                              <option value={2}>EUC (EUC-JP)</option>
+                              <option value={1}>JIS (ISO-2022-JP)</option>
+                              <option value={3}>Unicode (UTF-16LE)</option>
+                              <option value={5}>UnicodeBE (UTF-16BE)</option>
                             </select>
-                            <label style={{ fontSize: '11px' }}><input type="checkbox" /> CP</label>
+                            <label style={{ fontSize: '11px' }}><input type="checkbox" disabled /> CP</label>
                           </div>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px', marginTop: '4px', fontSize: '10px' }}>
-                            <input type="checkbox" /> 自動判別時にCESU-8を優先する(U)
+                            <input
+                              type="checkbox"
+                              checked={!!data.priorCesu8}
+                              onChange={(e) => setData({ ...data, priorCesu8: e.target.checked })}
+                            /> 自動判別時にCESU-8を優先する(U)
                           </label>
                         </div>
 
@@ -1294,7 +1400,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                     <fieldset className="win32-groupbox" style={{ padding: '6px 8px' }}>
                       <legend>ウィンドウ</legend>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '3px', marginBottom: '6px' }}>
-                        <input type="checkbox" /> 文書アイコンを使う(O)
+                        <input
+                          type="checkbox"
+                          checked={!!data.useDocumentIcon}
+                          onChange={(e) => setData({ ...data, useDocumentIcon: e.target.checked })}
+                        /> 文書アイコンを使う(O)
                       </label>
 
                       <div style={{ display: 'grid', gridTemplateColumns: '130px 130px 1fr', gap: '8px' }}>
@@ -1320,8 +1430,15 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                             改行単位(W)
                           </label>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px', fontSize: '11px' }}>
-                            <span>行数</span>
-                            <input type="number" defaultValue={2} style={{ width: '40px', padding: '1px' }} />
+                            <span>最小桁数</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={data.lineNumWidth ?? 2}
+                              onChange={(e) => setData({ ...data, lineNumWidth: Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 2)) })}
+                              style={{ width: '40px', padding: '1px' }}
+                            />
                           </div>
                         </div>
 
@@ -1329,17 +1446,39 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                         <div style={{ border: '1px solid #c0c0c0', padding: '4px 6px' }}>
                           <div style={{ fontSize: '11px', fontWeight: 'bold', marginBottom: '2px' }}>行番号区切り</div>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px' }}>
-                            <input type="radio" name="gutterSep" /> なし(N)
+                            <input
+                              type="radio"
+                              name="gutterSep"
+                              checked={(data.lineTermType ?? 1) === 0}
+                              onChange={() => setData({ ...data, lineTermType: 0 })}
+                            /> なし(N)
                           </label>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px' }}>
-                            <input type="radio" name="gutterSep" defaultChecked /> 縦線(V)
+                            <input
+                              type="radio"
+                              name="gutterSep"
+                              checked={(data.lineTermType ?? 1) === 1}
+                              onChange={() => setData({ ...data, lineTermType: 1 })}
+                            /> 縦線(V)
                           </label>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px' }}>
-                            <input type="radio" name="gutterSep" /> 任意(Y)
+                            <input
+                              type="radio"
+                              name="gutterSep"
+                              checked={(data.lineTermType ?? 1) === 2}
+                              onChange={() => setData({ ...data, lineTermType: 2 })}
+                            /> 任意(Y)
                           </label>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginTop: '2px', fontSize: '11px' }}>
                             <span>半角(S)</span>
-                            <input type="text" defaultValue=":" style={{ width: '25px', textAlign: 'center' }} />
+                            <input
+                              type="text"
+                              maxLength={1}
+                              disabled={(data.lineTermType ?? 1) !== 2}
+                              value={data.lineTermChar ?? ':'}
+                              onChange={(e) => setData({ ...data, lineTermChar: e.target.value.slice(0, 1) || ':' })}
+                              style={{ width: '25px', textAlign: 'center' }}
+                            />
                           </div>
                         </div>
 

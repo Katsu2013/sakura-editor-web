@@ -61,13 +61,30 @@ export interface TypeSettingItem {
   commentStyle?: CommentStyleSetting;
   stringEscape?: string;
   stringLineOnly?: boolean; // 本家 bStringLineOnly (文字列は行内のみ)
+  stringEndLine?: boolean;  // 本家 bStringEndLine (終了文字がない場合行末まで色分け)
   smartIndent?: number;     // 本家 nSmartIndent (0=なし, 1=C/C++)
+  autoIndentZenSpace?: boolean; // 本家 bAutoIndent_ZENSPACE (全角空白もインデント対象、既定: true)
+  rtrimPrevLine?: boolean;  // 本家 bRTrimPrevLine (改行時に末尾の空白を削除)
   defaultOutline?: number;  // 本家 nDefaultOutline (EOutlineType: 0=C, 1=C++, 3=テキスト, 10=HTML, 12=ルールファイル 等)
   outlineRuleFilename?: string; // 本家 szOutlineRuleFilename (ルールファイル名)
   outlineRuleContent?: string;  // 読み込んだルールファイル (.rule / .rul) の本文
+  wordWrap?: boolean;       // 本家 nInts[9] bWordWrap (英文ワードラップ)
+  kinsokuHeadFlag?: boolean;// 本家 bKinsokuHead (行頭禁則)
+  kinsokuTailFlag?: boolean;// 本家 bKinsokuTail (行末禁則)
+  kinsokuRetFlag?: boolean; // 本家 bKinsokuRet (改行ぶら下げ)
+  kinsokuHideFlag?: boolean;// 本家 bKinsokuHide (ぶら下げを隠す)
+  kinsokuKutoFlag?: boolean;// 本家 bKinsokuKuto (句読点ぶら下げ)
   kinsokuHead?: string;     // 本家 szKinsokuHead (行頭禁則文字)
   kinsokuTail?: string;     // 本家 szKinsokuTail (行末禁則文字)
   kinsokuKuto?: string;     // 本家 szKinsokuKuto (句読点ぶら下げ文字)
+  defaultCodetype?: number; // 本家 eDefaultCodetype (0=SJIS,1=JIS,2=EUC,3=UTF-16LE,4=UTF-8,5=UTF-16BE)
+  defaultEoltype?: number;  // 本家 eDefaultEoltype (1=CRLF, 2=CR, 3=LF)
+  defaultBom?: boolean;     // 本家 bDefaultBom
+  priorCesu8?: boolean;     // 本家 bPriorCesu8
+  useDocumentIcon?: boolean;// 本家 bUseDocumentIcon
+  lineNumWidth?: number;    // 本家 nLineNumWidth (既定: 2)
+  lineTermType?: number;    // 本家 nInts[8] nLineTermType (0=なし, 1=縦線, 2=任意)
+  lineTermChar?: string;    // 本家 cLineTermChar (既定: ':')
   tabViewString?: string;   // 本家 szTabViewString (既定: '^       ')
   useTypeFont?: boolean;    // 本家 bUseTypeFont (タイプ別フォント使用)
   typeFontFaceName?: string;// 本家 lfFaceName (タイプ別フォント名、未使用時は空文字)

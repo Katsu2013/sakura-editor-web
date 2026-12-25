@@ -4,10 +4,11 @@ import { SakuraAppIcon } from './Icons/SakuraIcons';
 interface TitleBarProps {
   title: string;
   isModified?: boolean;
+  formattedTitle?: string;
 }
 
-export const TitleBar: React.FC<TitleBarProps> = ({ title, isModified }) => {
-  const displayTitle = `${title}${isModified ? ' *' : ''} - Sakura Editor Web (非公式クローン)`;
+export const TitleBar: React.FC<TitleBarProps> = React.memo(({ title, isModified, formattedTitle }) => {
+  const displayTitle = formattedTitle || `${title}${isModified ? ' *' : ''} - Sakura Editor Web (非公式クローン)`;
 
   return (
     <div
@@ -108,4 +109,4 @@ export const TitleBar: React.FC<TitleBarProps> = ({ title, isModified }) => {
       </div>
     </div>
   );
-};
+});

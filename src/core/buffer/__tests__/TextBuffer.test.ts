@@ -65,4 +65,21 @@ describe('TextBuffer', () => {
     buffer.insert({ line: 0, column: 5 }, '[挿入]');
     expect(buffer.getLine(0)).toBe('サクラ🌸[挿入]エディタ𠮷野家');
   });
+
+  it('preserves mixed line endings (CRLF, LF, CR) and increments version on setLineEnding', () => {
+    const mixed = 'Line1\r\nLine2\nLine3\rLine4';
+    const buffer = new TextBuffer(mixed, 'CRLF');
+
+    expect(buffer.getLineCount()).toBe(4);
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('LF');
+    expect(buffer.getLineEnding(2)).toBe('CR');
+    expect(buffer.getText()).toBe(mixed);
+    expect(buffer.getText('LF')).toBe('Line1\nLine2\nLine3\nLine4');
+
+    const prevVer = buffer.getVersion();
+    buffer.setLineEnding(1, 'CRLF');
+    expect(buffer.getVersion()).toBeGreaterThan(prevVer);
+    expect(buffer.getText()).toBe('Line1\r\nLine2\r\nLine3\rLine4');
+  });
 });

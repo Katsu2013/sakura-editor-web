@@ -36,7 +36,7 @@ interface StatusBarProps {
   onTypeClick?: () => void;
 }
 
-export const StatusBar: React.FC<StatusBarProps> = ({
+export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   cursor,
   visualCol,
   totalLines,
@@ -262,4 +262,4 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </div>
     </div>
   );
-};
+});

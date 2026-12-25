@@ -91,6 +91,10 @@ export class CanvasRenderer {
     return showRuler ? this.rulerHeight : 0;
   }
 
+  public setRulerHeight(height: number): void {
+    this.rulerHeight = Math.max(10, Math.min(60, Math.round(height || 20)));
+  }
+
   /**
    * 画面全体を描画（仮想スクロール最適化）
    */
@@ -117,12 +121,14 @@ export class CanvasRenderer {
     searchHighlight?: { query: string; isRegex: boolean; matchCase: boolean } | null,
     windowSettings: {
       showRuler: boolean;
+      rulerHeight?: number;
       showLineNumbers: boolean;
       lineNumberType: 'logical' | 'visual';
       lineSpacing: number;
       showModifiedGutter?: boolean;
     } = {
       showRuler: true,
+      rulerHeight: 20,
       showLineNumbers: true,
       lineNumberType: 'logical',
       lineSpacing: 2,
@@ -135,6 +141,10 @@ export class CanvasRenderer {
     const { width, height, scrollTop, scrollLeft } = viewport;
     const { charWidth, fullCharWidth, baseline, fontFamily, fontSize } = metrics;
     const lineHeight = metrics.lineHeight + (windowSettings.lineSpacing || 0);
+
+    if (windowSettings.rulerHeight !== undefined) {
+      this.setRulerHeight(windowSettings.rulerHeight);
+    }
 
     // 行数に応じた可変ガター幅を動的算出
     this.gutterWidth = this.calculateGutterWidth(buffer.getLineCount(), charWidth);
@@ -362,16 +372,39 @@ export class CanvasRenderer {
         }
 
         ctx.font = `${isBold ? 'bold ' : ''}${fontSize}px ${fontFamily}`;
+        ctx.fillStyle = tokenColor;
+        const canBatchAscii = !isBold && !!metrics.isAsciiMonospace;
 
         for (let ci = overlapStart; ci < overlapEnd; ) {
           const code = lineText.charCodeAt(ci);
+          const localIdx = ci - span.startCharIndex;
+          const vCol = span.visualColumns[localIdx] || 0;
+          const charX = textAreaX + (vCol * charWidth - scrollLeft);
+
+          // 等幅フォントの連続ASCIIランを一括描画（1フレームあたりのfillText呼び出しを大幅に削減）
+          if (
+            canBatchAscii &&
+            ((code >= 0x21 && code <= 0x7e) || (code === 0x20 && !showSymbols.halfSpace))
+          ) {
+            let runEnd = ci + 1;
+            while (runEnd < overlapEnd) {
+              const c2 = lineText.charCodeAt(runEnd);
+              if ((c2 >= 0x21 && c2 <= 0x7e) || (c2 === 0x20 && !showSymbols.halfSpace)) {
+                runEnd++;
+              } else {
+                break;
+              }
+            }
+            ctx.fillStyle = tokenColor;
+            ctx.fillText(lineText.slice(ci, runEnd), charX, rowY + baseline);
+            ci = runEnd;
+            continue;
+          }
+
           const isSurrogate = (code >= 0xd800 && code <= 0xdbff) && (ci + 1 < lineText.length);
           const char = isSurrogate ? lineText.slice(ci, ci + 2) : lineText[ci];
           const charStep = isSurrogate ? 2 : 1;
-          const localIdx = ci - span.startCharIndex;
-          const vCol = span.visualColumns[localIdx] || 0;
           const nextVCol = span.visualColumns[localIdx + charStep] || (vCol + (isSurrogate ? 2 : 1));
-          const charX = textAreaX + (vCol * charWidth - scrollLeft);
 
           // 全角空白記号
           if (char === '\u3000' && showSymbols.fullSpace) {
@@ -386,7 +419,7 @@ export class CanvasRenderer {
             const nextX = textAreaX + (nextVCol * charWidth - scrollLeft);
             SymbolRenderer.drawTab(ctx, charX, nextX, rowY, lineHeight);
           }
-          // 通常文字（サロゲートペア含む）
+          // 通常文字（全角文字・太字トークン・サロゲートペア含む）
           else if (char !== ' ' && char !== '\t' && char !== '\u3000') {
             ctx.fillStyle = tokenColor;
             ctx.fillText(char, charX, rowY + baseline);

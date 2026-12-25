@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { TextBuffer } from '../../core/buffer/TextBuffer';
 import { LayoutEngine } from '../../core/layout/LayoutEngine';
 import { LineMap } from '../../core/layout/LineMap';
@@ -66,6 +66,24 @@ interface EditorViewProps {
   onBeforeChange?: () => void;
   /** キーマクロ記録コマンド送出ハンドラ */
   onRecordMacroCommand?: (cmd: string) => void;
+  /** 水平スクロールバーの表示有無 (共通設定: ウィンドウ) */
+  showHScrollbar?: boolean;
+  /** ルーラーの高さ px (共通設定: ウィンドウ) */
+  rulerHeight?: number;
+  /** ブックマーク変更通知カウンタ (外部からの設定・解除時の即時再描画用) */
+  bookmarkVersion?: number;
+  /** ガターや右クリックメニューでブックマークを変更した際の通知 */
+  onBookmarkChange?: () => void;
+  /** 分割ペイン間の垂直スクロール同期値 */
+  syncedScrollTop?: number;
+  /** 分割ペイン間の水平スクロール同期値 */
+  syncedScrollLeft?: number;
+  /** 自ペインのスクロール変更通知 */
+  onScrollViewport?: (scrollTop: number, scrollLeft: number) => void;
+  /** 共通設定 カスタムメニュー (右クリックメニュー) 定義 */
+  customContextMenu?: Array<{ id: string; name: string; isSeparator?: boolean }>;
+  /** カスタム右クリックメニューからの汎用コマンド実行ハンドラ */
+  onExecuteContextCommand?: (cmdId: string) => void;
 }
 
 const SYNTAX_KEYWORDS: Record<string, string[]> = {
@@ -132,6 +150,15 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onOpenJump,
   onBeforeChange,
   onRecordMacroCommand,
+  showHScrollbar = true,
+  rulerHeight = 20,
+  bookmarkVersion = 0,
+  onBookmarkChange,
+  syncedScrollTop,
+  syncedScrollLeft,
+  onScrollViewport,
+  customContextMenu,
+  onExecuteContextCommand,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -178,15 +205,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [isDraggingHThumb, setIsDraggingHThumb] = useState(false);
   const dragStartPosRef = useRef({ mouse: 0, scroll: 0 });
 
-  // シンタックスルール
-  const getSyntaxRule = useCallback((): SyntaxRule | undefined => {
+  // シンタックスルール（設定・キーワードセット変更時のみ再構築し、毎フレームのlocalStorage読込・RegExp再コンパイルを防止）
+  const syntaxRule = useMemo<SyntaxRule | undefined>(() => {
     return SyntaxHighlighter.buildRuleForType(settings, commonKeywordSets);
   }, [settings, commonKeywordSets]);
 
   // 再描画トリガー
   const requestRender = useCallback(() => {
     if (!rendererRef.current || !canvasRef.current) return;
-    const rule = getSyntaxRule();
+    // bookmarkVersion を依存に含めることで外部ブックマーク操作でも確実に再描画
+    void bookmarkVersion;
     const matchingBracket = BracketMatcher.findMatchingBracket(buffer, cursor);
 
     rendererRef.current.render(
@@ -196,7 +224,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       viewport,
       cursor,
       selection,
-      rule,
+      syntaxRule,
       undefined,
       settings.wrapConfig.wrapMode === 'column' ? settings.wrapConfig.wrapColumn : 0,
       imeText ? { text: imeText, cursor: imeText.length } : null,
@@ -206,6 +234,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       searchHighlight,
       {
         showRuler: settings.showRuler,
+        rulerHeight,
         showLineNumbers: settings.showLineNumbers,
         lineNumberType: settings.lineNumberType,
         lineSpacing: settings.lineSpacing,
@@ -214,7 +243,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       diffMarks,
       settings.colorSettings
     );
-  }, [buffer, lineMap, metrics, viewport, cursor, selection, settings, bookmarkManager, searchHighlight, diffMarks, showModifiedGutter, getSyntaxRule, imeText]);
+  }, [buffer, lineMap, metrics, viewport, cursor, selection, settings, bookmarkManager, bookmarkVersion, rulerHeight, searchHighlight, diffMarks, showModifiedGutter, syntaxRule, imeText]);
 
   // 設定変更時の反映
   useEffect(() => {
@@ -308,31 +337,49 @@ export const EditorView: React.FC<EditorViewProps> = ({
     [buffer, lineMap, metrics, viewport.scrollLeft, viewport.scrollTop, onCursorChange, inputBridgeRef, settings]
   );
 
-  // コンテナのリサイズ監視
+  // コンテナのリサイズ監視 & CanvasRenderer の単一インスタンス維持（マウント時に1度だけ生成し構文キャッシュを保持）
+  const showHScrollbarRef = useRef(showHScrollbar);
+  useEffect(() => {
+    showHScrollbarRef.current = showHScrollbar;
+    const container = containerRef.current;
+    if (!container) return;
+    const hBar = showHScrollbar ? 16 : 0;
+    const rect = container.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      setViewport((prev) => {
+        const nextW = Math.max(100, Math.floor(rect.width) - 16);
+        const nextH = Math.max(100, Math.floor(rect.height) - hBar);
+        if (prev.width === nextW && prev.height === nextH) return prev;
+        return { ...prev, width: nextW, height: nextH };
+      });
+    }
+  }, [showHScrollbar]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    if (canvasRef.current && !rendererRef.current) {
+      rendererRef.current = new CanvasRenderer(canvasRef.current);
+    }
+
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
+        const hBar = showHScrollbarRef.current ? 16 : 0;
         // スクロールバー幅 (16px) を差し引いた表示領域
-        setViewport((prev) => ({
-          ...prev,
-          width: Math.max(100, width - 16),
-          height: Math.max(100, height - 16),
-        }));
+        setViewport((prev) => {
+          const nextW = Math.max(100, width - 16);
+          const nextH = Math.max(100, height - hBar);
+          if (prev.width === nextW && prev.height === nextH) return prev;
+          return { ...prev, width: nextW, height: nextH };
+        });
       }
     });
     ro.observe(container);
 
-    if (canvasRef.current) {
-      rendererRef.current = new CanvasRenderer(canvasRef.current);
-      requestRender();
-    }
-
     return () => ro.disconnect();
-  }, [requestRender]);
+  }, []);
 
   // 外部からのカーソル更新時（行ジャンプ・Grepジャンプ・タグジャンプ等）の自動スクロールおよびステータス追従 (P1-2是正)
   const lastObservedCursorRef = useRef<Position>({ line: -1, column: -1 });
@@ -349,7 +396,46 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const effectiveLineHeight = metrics.lineHeight + (settings.lineSpacing || 0);
   const totalVisualLines = lineMap.getVisualLineCount();
   const maxScrollY = Math.max(0, totalVisualLines * effectiveLineHeight - viewport.height + 100);
-  const maxScrollX = Math.max(0, 250 * metrics.charWidth - viewport.width + 100);
+  const minHorizontalCols = freeCursor ? Math.max(250, cursor.column + 20) : 0;
+  const maxDocumentVisualCols = Math.max(lineMap.getMaxVisualColumn(), minHorizontalCols);
+  const contentWidthPx = Math.max(viewport.width, (maxDocumentVisualCols + 12) * metrics.charWidth + 64);
+  const maxScrollX = Math.max(0, contentWidthPx - viewport.width);
+
+  // 分割ペイン間のスクロール同期（ループ防止付き）
+  const onScrollViewportRef = useRef(onScrollViewport);
+  const lastEmittedScrollRef = useRef({ top: 0, left: 0 });
+  useEffect(() => {
+    onScrollViewportRef.current = onScrollViewport;
+  }, [onScrollViewport]);
+
+  useEffect(() => {
+    if (syncedScrollTop === undefined) return;
+    const clamped = Math.max(0, Math.min(maxScrollY, syncedScrollTop));
+    lastEmittedScrollRef.current.top = clamped;
+    setViewport((prev) => (Math.abs(prev.scrollTop - clamped) < 0.5 ? prev : { ...prev, scrollTop: clamped }));
+  }, [syncedScrollTop, maxScrollY]);
+
+  useEffect(() => {
+    if (syncedScrollLeft === undefined) return;
+    const clamped = Math.max(0, Math.min(maxScrollX, syncedScrollLeft));
+    lastEmittedScrollRef.current.left = clamped;
+    setViewport((prev) => (Math.abs(prev.scrollLeft - clamped) < 0.5 ? prev : { ...prev, scrollLeft: clamped }));
+  }, [syncedScrollLeft, maxScrollX]);
+
+  useEffect(() => {
+    const prev = lastEmittedScrollRef.current;
+    if (Math.abs(prev.top - viewport.scrollTop) >= 0.5 || Math.abs(prev.left - viewport.scrollLeft) >= 0.5) {
+      lastEmittedScrollRef.current = { top: viewport.scrollTop, left: viewport.scrollLeft };
+      onScrollViewportRef.current?.(viewport.scrollTop, viewport.scrollLeft);
+    }
+  }, [viewport.scrollTop, viewport.scrollLeft]);
+
+  // 単語補完用のバッファ単語キャッシュ（buffer.getVersion() が変わらない限り全文再走査しない）
+  const wordCompletionCacheRef = useRef<{ buffer: TextBuffer | null; version: number; words: string[] }>({
+    buffer: null,
+    version: -1,
+    words: [],
+  });
 
   // 単語補完のトリガー
   const handleTriggerWordCompletion = useCallback(() => {
@@ -360,10 +446,17 @@ export const EditorView: React.FC<EditorViewProps> = ({
     }
     const prefix = lineText.slice(startCol, cursor.column);
 
-    // Buffer 内の単語収集
-    const fullText = buffer.getText();
-    const wordMatches = fullText.match(/\b[a-zA-Z_][a-zA-Z0-9_]{1,}\b/g) || [];
-    const uniqueWords = Array.from(new Set(wordMatches));
+    // Buffer 内の単語収集（版数キャッシュ利用）
+    let uniqueWords: string[];
+    const curVer = buffer.getVersion();
+    if (wordCompletionCacheRef.current.buffer === buffer && wordCompletionCacheRef.current.version === curVer) {
+      uniqueWords = wordCompletionCacheRef.current.words;
+    } else {
+      const fullText = buffer.getText();
+      const wordMatches = fullText.match(/\b[a-zA-Z_][a-zA-Z0-9_]{1,}\b/g) || [];
+      uniqueWords = Array.from(new Set(wordMatches));
+      wordCompletionCacheRef.current = { buffer, version: curVer, words: uniqueWords };
+    }
 
     // 予約語
     const kwList = SYNTAX_KEYWORDS[settings.syntaxName] || SYNTAX_KEYWORDS['JavaScript/TypeScript'] || [];
@@ -1154,6 +1247,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     if (mouseX < gutterW) {
       if (mouseX < 16) {
         bookmarkManager.toggle(finalPos.line);
+        onBookmarkChange?.();
         requestRender();
         return;
       }
@@ -1381,7 +1475,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   }, [isDraggingVThumb, isDraggingHThumb, maxScrollY, maxScrollX, viewport.height, viewport.width]);
 
   // コンテキストメニュー項目定義
-  const contextMenuItems: ContextMenuItem[] = [
+  const defaultContextMenuItems: ContextMenuItem[] = [
     { id: 'cm-undo', label: '元に戻す(U)', shortcut: 'Ctrl+Z', icon: <UndoIcon size={14} />, action: onUndo },
     { id: 'cm-redo', label: 'やり直し(R)', shortcut: 'Ctrl+Y', icon: <RedoIcon size={14} />, action: onRedo },
     { id: 'cm-sep1', label: '', separator: true },
@@ -1535,10 +1629,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
     {
       id: 'cm-bm',
       label: 'ブックマーク設定・解除(M)',
-      shortcut: 'Shift+F11',
+      shortcut: 'Ctrl+F2',
       icon: <BookmarkIcon size={14} />,
       action: () => {
         bookmarkManager.toggle(cursor.line);
+        onBookmarkChange?.();
         requestRender();
       },
     },
@@ -1546,13 +1641,58 @@ export const EditorView: React.FC<EditorViewProps> = ({
     { id: 'cm-prop', label: 'プロパティ(P)...', shortcut: 'Alt+Enter', icon: <PropertyIcon size={14} />, action: onOpenProperty },
   ];
 
+  // 共通設定のカスタムメニュー (右クリックメニュー) が指定されている場合はそれを反映
+  const builtinContextMap: Record<string, ContextMenuItem | undefined> = {
+    undo: defaultContextMenuItems.find((i) => i.id === 'cm-undo'),
+    redo: defaultContextMenuItems.find((i) => i.id === 'cm-redo'),
+    cut: defaultContextMenuItems.find((i) => i.id === 'cm-cut'),
+    copy: defaultContextMenuItems.find((i) => i.id === 'cm-copy'),
+    paste: defaultContextMenuItems.find((i) => i.id === 'cm-paste'),
+    del: defaultContextMenuItems.find((i) => i.id === 'cm-del'),
+    delete: defaultContextMenuItems.find((i) => i.id === 'cm-del'),
+    'select-all': defaultContextMenuItems.find((i) => i.id === 'cm-sel-all'),
+    'select-word': defaultContextMenuItems.find((i) => i.id === 'cm-sel-word'),
+    'select-line': defaultContextMenuItems.find((i) => i.id === 'cm-sel-line'),
+    reconvert: defaultContextMenuItems.find((i) => i.id === 'cm-reconvert'),
+    'word-complete': defaultContextMenuItems.find((i) => i.id === 'cm-word-complete'),
+    find: defaultContextMenuItems.find((i) => i.id === 'cm-find'),
+    'find-next': defaultContextMenuItems.find((i) => i.id === 'cm-find-next'),
+    'find-prev': defaultContextMenuItems.find((i) => i.id === 'cm-find-prev'),
+    replace: defaultContextMenuItems.find((i) => i.id === 'cm-replace'),
+    'bm-toggle': defaultContextMenuItems.find((i) => i.id === 'cm-bm'),
+    prop: defaultContextMenuItems.find((i) => i.id === 'cm-prop'),
+    property: defaultContextMenuItems.find((i) => i.id === 'cm-prop'),
+  };
+
+  const contextMenuItems: ContextMenuItem[] =
+    customContextMenu && customContextMenu.length > 0
+      ? customContextMenu.map((item, idx) => {
+          if (item.isSeparator || item.id === '---' || item.name === '---' || item.id.startsWith('sep')) {
+            return { id: `cm-cust-sep-${idx}`, label: '', separator: true };
+          }
+          const builtin = builtinContextMap[item.id];
+          if (builtin) {
+            return {
+              ...builtin,
+              id: `cm-cust-${idx}-${item.id}`,
+              label: item.name || builtin.label,
+            };
+          }
+          return {
+            id: `cm-cust-${idx}-${item.id}`,
+            label: item.name || item.id,
+            action: () => onExecuteContextCommand?.(item.id),
+          };
+        })
+      : defaultContextMenuItems;
+
   // スクロールバーの幾何計算
   const vTrackHeight = Math.max(20, viewport.height - 32);
   const vThumbHeight = maxScrollY > 0 ? Math.max(20, (viewport.height / (totalVisualLines * effectiveLineHeight + 100)) * vTrackHeight) : vTrackHeight;
   const vThumbTop = maxScrollY > 0 ? (viewport.scrollTop / maxScrollY) * (vTrackHeight - vThumbHeight) : 0;
 
   const hTrackWidth = Math.max(20, viewport.width - 32);
-  const hThumbWidth = maxScrollX > 0 ? Math.max(20, (viewport.width / (250 * metrics.charWidth + 100)) * hTrackWidth) : hTrackWidth;
+  const hThumbWidth = maxScrollX > 0 ? Math.max(20, (viewport.width / contentWidthPx) * hTrackWidth) : hTrackWidth;
   const hThumbLeft = maxScrollX > 0 ? (viewport.scrollLeft / maxScrollX) * (hTrackWidth - hThumbWidth) : 0;
 
   return (
@@ -1678,104 +1818,108 @@ export const EditorView: React.FC<EditorViewProps> = ({
       </div>
 
       {/* 水平スクロールバー (Win32クラシックスタイル) */}
-      <div
-        onMouseDown={(e) => e.stopPropagation()}
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          height: '16px',
-          width: `${viewport.width}px`,
-          backgroundColor: '#f0f0f0',
-          borderTop: '1px solid #d0d0d0',
-          userSelect: 'none',
-          display: 'flex',
-          zIndex: 4,
-        }}
-      >
-        {/* 左ボタン */}
-        <button
-          type="button"
-          onClick={() => setViewport((prev) => ({ ...prev, scrollLeft: Math.max(0, prev.scrollLeft - metrics.charWidth * 4) }))}
-          style={{
-            width: '16px',
-            height: '16px',
-            backgroundColor: '#e1e1e1',
-            border: '1px outset #ffffff',
-            padding: 0,
-            fontSize: '9px',
-            cursor: 'default',
-            lineHeight: '14px',
-          }}
-        >
-          ◀
-        </button>
-
-        {/* トラック & つまみ */}
+      {showHScrollbar && (
         <div
-          style={{ position: 'relative', flexGrow: 1, backgroundColor: '#f0f0f0' }}
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const clickX = e.clientX - rect.left;
-            if (clickX < hThumbLeft) {
-              setViewport((prev) => ({ ...prev, scrollLeft: Math.max(0, prev.scrollLeft - viewport.width) }));
-            } else if (clickX > hThumbLeft + hThumbWidth) {
-              setViewport((prev) => ({ ...prev, scrollLeft: Math.min(maxScrollX, prev.scrollLeft + viewport.width) }));
-            }
-          }}
-        >
-          <div
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              setIsDraggingHThumb(true);
-              dragStartPosRef.current = { mouse: e.clientX, scroll: viewport.scrollLeft };
-            }}
-            style={{
-              position: 'absolute',
-              top: '1px',
-              left: `${hThumbLeft}px`,
-              width: `${hThumbWidth}px`,
-              height: '13px',
-              backgroundColor: '#cdcdcd',
-              border: '1px outset #ffffff',
-              cursor: 'default',
-            }}
-          />
-        </div>
-
-        {/* 右ボタン */}
-        <button
-          type="button"
-          onClick={() => setViewport((prev) => ({ ...prev, scrollLeft: Math.min(maxScrollX, prev.scrollLeft + metrics.charWidth * 4) }))}
+          onMouseDown={(e) => e.stopPropagation()}
           style={{
-            width: '16px',
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
             height: '16px',
-            backgroundColor: '#e1e1e1',
-            border: '1px outset #ffffff',
-            padding: 0,
-            fontSize: '9px',
-            cursor: 'default',
-            lineHeight: '14px',
+            width: `${viewport.width}px`,
+            backgroundColor: '#f0f0f0',
+            borderTop: '1px solid #d0d0d0',
+            userSelect: 'none',
+            display: 'flex',
+            zIndex: 4,
           }}
         >
-          ▶
-        </button>
-      </div>
+          {/* 左ボタン */}
+          <button
+            type="button"
+            onClick={() => setViewport((prev) => ({ ...prev, scrollLeft: Math.max(0, prev.scrollLeft - metrics.charWidth * 4) }))}
+            style={{
+              width: '16px',
+              height: '16px',
+              backgroundColor: '#e1e1e1',
+              border: '1px outset #ffffff',
+              padding: 0,
+              fontSize: '9px',
+              cursor: 'default',
+              lineHeight: '14px',
+            }}
+          >
+            ◀
+          </button>
+
+          {/* トラック & つまみ */}
+          <div
+            style={{ position: 'relative', flexGrow: 1, backgroundColor: '#f0f0f0' }}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const clickX = e.clientX - rect.left;
+              if (clickX < hThumbLeft) {
+                setViewport((prev) => ({ ...prev, scrollLeft: Math.max(0, prev.scrollLeft - viewport.width) }));
+              } else if (clickX > hThumbLeft + hThumbWidth) {
+                setViewport((prev) => ({ ...prev, scrollLeft: Math.min(maxScrollX, prev.scrollLeft + viewport.width) }));
+              }
+            }}
+          >
+            <div
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                setIsDraggingHThumb(true);
+                dragStartPosRef.current = { mouse: e.clientX, scroll: viewport.scrollLeft };
+              }}
+              style={{
+                position: 'absolute',
+                top: '1px',
+                left: `${hThumbLeft}px`,
+                width: `${hThumbWidth}px`,
+                height: '13px',
+                backgroundColor: '#cdcdcd',
+                border: '1px outset #ffffff',
+                cursor: 'default',
+              }}
+            />
+          </div>
+
+          {/* 右ボタン */}
+          <button
+            type="button"
+            onClick={() => setViewport((prev) => ({ ...prev, scrollLeft: Math.min(maxScrollX, prev.scrollLeft + metrics.charWidth * 4) }))}
+            style={{
+              width: '16px',
+              height: '16px',
+              backgroundColor: '#e1e1e1',
+              border: '1px outset #ffffff',
+              padding: 0,
+              fontSize: '9px',
+              cursor: 'default',
+              lineHeight: '14px',
+            }}
+          >
+            ▶
+          </button>
+        </div>
+      )}
 
       {/* 右下コーナー グリップボックス */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          right: 0,
-          width: '16px',
-          height: '16px',
-          backgroundColor: '#e8e8e8',
-          borderLeft: '1px solid #d0d0d0',
-          borderTop: '1px solid #d0d0d0',
-          zIndex: 5,
-        }}
-      />
+      {showHScrollbar && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            right: 0,
+            width: '16px',
+            height: '16px',
+            backgroundColor: '#e8e8e8',
+            borderLeft: '1px solid #d0d0d0',
+            borderTop: '1px solid #d0d0d0',
+            zIndex: 5,
+          }}
+        />
+      )}
 
       {/* 右クリック コンテキストメニュー */}
       <ContextMenu
