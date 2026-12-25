@@ -378,6 +378,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const keyFileInputRef = useRef<HTMLInputElement>(null);
   const mainMenuFileInputRef = useRef<HTMLInputElement>(null);
+  const kwdFileInputRef = useRef<HTMLInputElement>(null);
   const custMenuFileInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -2869,6 +2870,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                             <label style={{ fontSize: '11px' }}>新しいキー (入力欄でキーを押してください):</label>
                             <input
                               type="text"
+                              data-capture-shortcut="true"
                               value={newShortcutInput}
                               onChange={(e) => setNewShortcutInput(e.target.value)}
                               onKeyDown={(e) => {
@@ -3114,183 +3116,313 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
               )}
 
               {/* ==================== 13. 強調キーワード タブ ==================== */}
-              {activeTab === 'keyword' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span>セット名(N):</span>
-                      <select
-                        value={keywordSelectedSetId}
-                        onChange={(e) => setKeywordSelectedSetId(parseInt(e.target.value, 10))}
-                        style={{ padding: '2px 4px', fontSize: '11px', width: '140px' }}
-                      >
-                        {data.keyword.sets.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      <button
-                        type="button"
-                        className="sakura-dialog-btn"
-                        onClick={() => {
-                          const name = prompt('新しいセット名を入力してください:');
-                          if (name) {
-                            const newSet = {
-                              id: Date.now(),
-                              name,
-                              caseSensitive: true,
-                              keywords: [],
-                            };
-                            setData({
-                              ...data,
-                              keyword: {
-                                ...data.keyword,
-                                sets: [...data.keyword.sets, newSet],
-                              },
-                            });
-                            setKeywordSelectedSetId(newSet.id);
-                          }
-                        }}
-                      >
-                        セット追加(M)...
-                      </button>
-                      <button
-                        type="button"
-                        className="sakura-dialog-btn"
-                        onClick={() => {
-                          if (data.keyword.sets.length <= 1) return alert('最後のセットは削除できません。');
-                          if (confirm('選択したキーワードセットを削除しますか？')) {
-                            const nextSets = data.keyword.sets.filter((s) => s.id !== keywordSelectedSetId);
-                            setData({
-                              ...data,
-                              keyword: { ...data.keyword, sets: nextSets },
-                            });
-                            setKeywordSelectedSetId(nextSets[0].id);
-                          }
-                        }}
-                      >
-                        セット削除(R)...
-                      </button>
-                    </div>
-                  </div>
+              {activeTab === 'keyword' && (() => {
+                const activeSet = data.keyword.sets.find((s) => s.id === keywordSelectedSetId) || data.keyword.sets[0];
+                const safeWordIdx = Math.min(keywordSelectedWordIdx, Math.max(0, activeSet.keywords.length - 1));
+                const editSelectedKeyword = () => {
+                  const targetWord = activeSet.keywords[safeWordIdx];
+                  if (!targetWord) return;
+                  const nextWord = prompt('キーワードを編集:', targetWord);
+                  if (nextWord && nextWord.trim()) {
+                    const nextWords = [...activeSet.keywords];
+                    nextWords[safeWordIdx] = nextWord.trim();
+                    const nextSets = data.keyword.sets.map((s) =>
+                      s.id === activeSet.id ? { ...s, keywords: nextWords } : s
+                    );
+                    setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                  }
+                };
+                const handleExportKwd = () => {
+                  const content = SakuraIni.exportKeywordsToKwd(
+                    activeSet.name,
+                    activeSet.keywords,
+                    activeSet.caseSensitive
+                  );
+                  const blob = SakuraIni.createConfigBlob(content);
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${SakuraIni.sanitizeConfigFileName(activeSet.name)}.kwd`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                };
+                const handleImportKwd = async (e: React.ChangeEvent<HTMLInputElement>) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (!checkConfigFileSize(file)) {
+                    e.target.value = '';
+                    return;
+                  }
+                  try {
+                    const text = await SakuraIni.readConfigFileText(file);
+                    const parsedWords = SakuraIni.parseKeywordsFromKwd(text);
+                    const existing = new Set(activeSet.keywords);
+                    const added = parsedWords.filter((w) => !existing.has(w));
+                    if (added.length > 0) {
+                      const nextSets = data.keyword.sets.map((s) =>
+                        s.id === activeSet.id ? { ...s, keywords: [...s.keywords, ...added] } : s
+                      );
+                      setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                      alert(`${added.length} 個のキーワード (.kwd) をインポートしました。`);
+                    } else {
+                      alert('インポート可能な新しいキーワードは見つかりませんでした。');
+                    }
+                  } catch {
+                    alert('キーワードファイルの読み込みに失敗しました。');
+                  } finally {
+                    e.target.value = '';
+                  }
+                };
 
-                  {/* 4カラム キーワードグリッド */}
-                  {(() => {
-                    const activeSet = data.keyword.sets.find((s) => s.id === keywordSelectedSetId) || data.keyword.sets[0];
-                    return (
-                      <div>
-                        <div
-                          style={{
-                            height: '210px',
-                            border: '2px inset #ffffff',
-                            background: '#ffffff',
-                            overflowY: 'auto',
-                            padding: '4px',
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(4, 1fr)',
-                            gap: '2px',
-                            fontSize: '11px',
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>セット名(N):</span>
+                        <select
+                          value={activeSet.id}
+                          onChange={(e) => {
+                            setKeywordSelectedSetId(parseInt(e.target.value, 10));
+                            setKeywordSelectedWordIdx(0);
+                          }}
+                          style={{ padding: '2px 4px', fontSize: '12px', width: '160px', border: '1px solid #7f9db9', background: '#ffffff' }}
+                        >
+                          {data.keyword.sets.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          onClick={() => {
+                            const nextName = prompt('セット名を変更してください:', activeSet.name);
+                            if (nextName && nextName.trim()) {
+                              const nextSets = data.keyword.sets.map((s) =>
+                                s.id === activeSet.id ? { ...s, name: nextName.trim() } : s
+                              );
+                              setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                            }
                           }}
                         >
-                          {activeSet.keywords.map((word, wIdx) => {
-                            const isSel = wIdx === keywordSelectedWordIdx;
-                            return (
-                              <div
-                                key={`${word}-${wIdx}`}
-                                style={{
-                                  padding: '2px 4px',
-                                  background: isSel ? '#0a246a' : '#fcfcfc',
-                                  color: isSel ? '#ffffff' : '#000000',
-                                  cursor: 'pointer',
-                                  border: '1px solid #e0e0e0',
-                                  textOverflow: 'ellipsis',
-                                  overflow: 'hidden',
-                                  whiteSpace: 'nowrap',
-                                }}
-                                onClick={() => setKeywordSelectedWordIdx(wIdx)}
-                              >
-                                {word}
-                              </div>
-                            );
-                          })}
-                        </div>
+                          変更(H)
+                        </button>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          onClick={() => {
+                            const name = prompt('新しいセット名を入力してください:');
+                            if (name && name.trim()) {
+                              const newSet = {
+                                id: Date.now(),
+                                name: name.trim(),
+                                caseSensitive: true,
+                                keywords: [],
+                              };
+                              setData({
+                                ...data,
+                                keyword: {
+                                  ...data.keyword,
+                                  sets: [...data.keyword.sets, newSet],
+                                },
+                              });
+                              setKeywordSelectedSetId(newSet.id);
+                              setKeywordSelectedWordIdx(0);
+                            }
+                          }}
+                        >
+                          セット追加(M)...
+                        </button>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          onClick={() => {
+                            if (data.keyword.sets.length <= 1) return alert('最後のセットは削除できません。');
+                            if (confirm(`キーワードセット「${activeSet.name}」を削除しますか？`)) {
+                              const nextSets = data.keyword.sets.filter((s) => s.id !== activeSet.id);
+                              setData({
+                                ...data,
+                                keyword: { ...data.keyword, sets: nextSets },
+                              });
+                              setKeywordSelectedSetId(nextSets[0].id);
+                              setKeywordSelectedWordIdx(0);
+                            }
+                          }}
+                        >
+                          セット削除(R)...
+                        </button>
+                      </div>
+                    </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px' }}>
-                          <div style={{ display: 'flex', gap: '4px' }}>
-                            <button
-                              type="button"
-                              className="sakura-dialog-btn"
-                              onClick={() => {
-                                const word = prompt('追加するキーワードを入力してください:');
-                                if (word) {
-                                  const nextSets = data.keyword.sets.map((s) =>
-                                    s.id === activeSet.id ? { ...s, keywords: [...s.keywords, word.trim()] } : s
-                                  );
-                                  setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
-                                }
-                              }}
-                            >
-                              追加(A)...
-                            </button>
-                            <button
-                              type="button"
-                              className="sakura-dialog-btn"
-                              onClick={() => {
-                                const targetWord = activeSet.keywords[keywordSelectedWordIdx];
-                                if (!targetWord) return;
-                                const nextWord = prompt('キーワードを編集:', targetWord);
-                                if (nextWord) {
-                                  const nextWords = [...activeSet.keywords];
-                                  nextWords[keywordSelectedWordIdx] = nextWord.trim();
-                                  const nextSets = data.keyword.sets.map((s) =>
-                                    s.id === activeSet.id ? { ...s, keywords: nextWords } : s
-                                  );
-                                  setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
-                                }
-                              }}
-                            >
-                              編集(E)...
-                            </button>
-                            <button
-                              type="button"
-                              className="sakura-dialog-btn"
-                              onClick={() => {
-                                const nextWords = activeSet.keywords.filter((_, idx) => idx !== keywordSelectedWordIdx);
-                                const nextSets = data.keyword.sets.map((s) =>
-                                  s.id === activeSet.id ? { ...s, keywords: nextWords } : s
-                                );
-                                setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
-                              }}
-                            >
-                              削除(D)
-                            </button>
-                            <button
-                              type="button"
-                              className="sakura-dialog-btn"
-                              onClick={() => {
-                                const sorted = Array.from(new Set(activeSet.keywords)).sort();
-                                const nextSets = data.keyword.sets.map((s) =>
-                                  s.id === activeSet.id ? { ...s, keywords: sorted } : s
-                                );
-                                setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
-                                alert('キーワードを昇順ソートし、重複を整理しました。');
-                              }}
-                            >
-                              整理(O)
-                            </button>
+                    {/* 本家準拠 強調キーワード一覧ボックス (外側スクロール + 内側固定行高グリッドで行潰れを完全防止) */}
+                    <fieldset className="win32-groupbox" style={{ padding: '6px 8px', margin: 0 }}>
+                      <legend>強調キーワード(K)</legend>
+                      <div
+                        style={{
+                          height: '240px',
+                          border: '2px inset #d0d0d0',
+                          background: '#ffffff',
+                          overflowY: 'auto',
+                          overflowX: 'hidden',
+                          boxSizing: 'border-box',
+                        }}
+                      >
+                        {activeSet.keywords.length === 0 ? (
+                          <div style={{ padding: '24px 12px', textAlign: 'center', color: '#888888', fontSize: '12px' }}>
+                            登録されたキーワードはありません。「追加(A)...」または「インポート(I)...」から登録してください。
                           </div>
-                          <span style={{ fontSize: '11px', color: '#666' }}>
-                            登録数: {activeSet.keywords.length} 個
-                          </span>
+                        ) : (
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                              gridAutoRows: '20px',
+                              alignContent: 'start',
+                              columnGap: '4px',
+                              rowGap: '1px',
+                              padding: '3px 4px',
+                              fontSize: '12px',
+                              fontFamily: 'var(--sakura-ui-font)',
+                            }}
+                          >
+                            {activeSet.keywords.map((word, wIdx) => {
+                              const isSel = wIdx === safeWordIdx;
+                              return (
+                                <div
+                                  key={`${word}-${wIdx}`}
+                                  title={word}
+                                  style={{
+                                    height: '20px',
+                                    lineHeight: '20px',
+                                    padding: '0 4px',
+                                    background: isSel ? '#000080' : 'transparent',
+                                    color: isSel ? '#ffffff' : '#000000',
+                                    cursor: 'default',
+                                    textOverflow: 'ellipsis',
+                                    overflow: 'hidden',
+                                    whiteSpace: 'nowrap',
+                                    userSelect: 'none',
+                                    boxSizing: 'border-box',
+                                  }}
+                                  onClick={() => setKeywordSelectedWordIdx(wIdx)}
+                                  onDoubleClick={editSelectedKeyword}
+                                >
+                                  {word}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          onClick={() => {
+                            const word = prompt('追加するキーワードを入力してください:');
+                            if (word && word.trim()) {
+                              const nextSets = data.keyword.sets.map((s) =>
+                                s.id === activeSet.id ? { ...s, keywords: [...s.keywords, word.trim()] } : s
+                              );
+                              setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                              setKeywordSelectedWordIdx(activeSet.keywords.length);
+                            }
+                          }}
+                        >
+                          追加(A)...
+                        </button>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          disabled={activeSet.keywords.length === 0}
+                          onClick={editSelectedKeyword}
+                        >
+                          編集(E)...
+                        </button>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          disabled={activeSet.keywords.length === 0}
+                          onClick={() => {
+                            const nextWords = activeSet.keywords.filter((_, idx) => idx !== safeWordIdx);
+                            const nextSets = data.keyword.sets.map((s) =>
+                              s.id === activeSet.id ? { ...s, keywords: nextWords } : s
+                            );
+                            setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                            setKeywordSelectedWordIdx(Math.max(0, safeWordIdx - 1));
+                          }}
+                        >
+                          削除(D)
+                        </button>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '3px', marginLeft: '6px', fontSize: '11px', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={activeSet.caseSensitive}
+                            onChange={(e) => {
+                              const nextSets = data.keyword.sets.map((s) =>
+                                s.id === activeSet.id ? { ...s, caseSensitive: e.target.checked } : s
+                              );
+                              setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                            }}
+                          />
+                          英大文字小文字区別(C)
+                        </label>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          style={{ marginLeft: 'auto' }}
+                          onClick={() => {
+                            const sorted = Array.from(new Set(activeSet.keywords)).sort((a, b) =>
+                              a.localeCompare(b, undefined, { sensitivity: 'base' })
+                            );
+                            const nextSets = data.keyword.sets.map((s) =>
+                              s.id === activeSet.id ? { ...s, keywords: sorted } : s
+                            );
+                            setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
+                            alert('キーワードを昇順ソートし、重複を整理しました。');
+                          }}
+                        >
+                          整理(O)
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', fontSize: '11px', flexWrap: 'wrap', gap: '4px' }}>
+                        <span style={{ color: '#555555' }}>
+                          (最大 100 文字, 登録数 {activeSet.keywords.length} / 10000 個)
+                        </span>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          <input
+                            type="file"
+                            ref={kwdFileInputRef}
+                            style={{ display: 'none' }}
+                            accept=".kwd,.txt,.ini"
+                            onChange={handleImportKwd}
+                          />
+                          <button
+                            type="button"
+                            className="sakura-dialog-btn"
+                            onClick={() => kwdFileInputRef.current?.click()}
+                          >
+                            インポート(I)...
+                          </button>
+                          <button
+                            type="button"
+                            className="sakura-dialog-btn"
+                            disabled={activeSet.keywords.length === 0}
+                            onClick={handleExportKwd}
+                          >
+                            エクスポート(X)...
+                          </button>
                         </div>
                       </div>
-                    );
-                  })()}
-                </div>
-              )}
+                    </fieldset>
+                  </div>
+                );
+              })()}
 
               {/* ==================== 14. 支援 タブ ==================== */}
               {activeTab === 'helper' && (

@@ -23,6 +23,7 @@ import { MacroEngine, MacroRecorder, formatSakuraMacroString } from './core/macr
 import { SakuraIni } from './core/config/SakuraIni';
 import { SessionStore, type PersistedTabState } from './core/storage/SessionStore';
 import { installDialogDragSupport } from './ui/utils/DialogDragManager';
+import { installAccessKeySupport } from './ui/utils/AccessKeyManager';
 import { MenuBar, type MenuGroup } from './ui/components/MenuBar';
 import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
@@ -1385,8 +1386,9 @@ export const App: React.FC = () => {
     };
   }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab]);
 
-  // 全ダイアログのタイトルバードラッグ移動サポートを有効化
+  // 全ダイアログのタイトルバードラッグ移動・Alt+アクセスキーサポートを有効化
   useEffect(() => installDialogDragSupport(), []);
+  useEffect(() => installAccessKeySupport(), []);
 
   // 自動保存・IndexedDB セッション永続化用参照
   const tabsRef = useRef<TabDoc[]>(tabs);

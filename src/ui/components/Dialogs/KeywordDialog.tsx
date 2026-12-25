@@ -597,57 +597,69 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
           >
             <legend>強調キーワード(K)</legend>
 
-            {/* 4カラム マルチカラムリストボックス */}
+            {/* 4カラム マルチカラムリストボックス (外側スクロール + 内側固定行高グリッドで行潰れ・間延びを完全防止) */}
             <div
               style={{
                 height: '240px',
                 backgroundColor: '#ffffff',
                 border: '2px inset #d0d0d0',
-                overflowY: 'scroll',
+                overflowY: 'auto',
                 overflowX: 'hidden',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                padding: '2px',
-                fontSize: '11px',
                 boxSizing: 'border-box',
               }}
             >
               {keywords.length === 0 ? (
-                <div style={{ gridColumn: 'span 4', padding: '20px', textAlign: 'center', color: '#888888' }}>
+                <div style={{ padding: '24px 12px', textAlign: 'center', color: '#888888', fontSize: '12px' }}>
                   登録されたキーワードはありません。「追加(A)...」または「インポート(I)...」から登録してください。
                 </div>
               ) : (
-                Array.from({ length: rowsCount }).map((_, rowIdx) => (
-                  <React.Fragment key={rowIdx}>
-                    {columns.map((col, colIdx) => {
-                      const word = col[rowIdx] || '';
-                      if (!word) return <div key={colIdx} style={{ height: '16px' }} />;
-                      const isSelected = selectedWord === word;
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gridAutoRows: '20px',
+                    alignContent: 'start',
+                    columnGap: '4px',
+                    rowGap: '1px',
+                    padding: '3px 4px',
+                    fontSize: '12px',
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  {Array.from({ length: rowsCount }).map((_, rowIdx) => (
+                    <React.Fragment key={rowIdx}>
+                      {columns.map((col, colIdx) => {
+                        const word = col[rowIdx] || '';
+                        if (!word) return <div key={colIdx} style={{ height: '20px' }} />;
+                        const isSelected = selectedWord === word;
 
-                      return (
-                        <div
-                          key={colIdx}
-                          onClick={() => setSelectedWord(word)}
-                          onDoubleClick={handleEditWord}
-                          title={word}
-                          style={{
-                            height: '16px',
-                            lineHeight: '16px',
-                            padding: '0 3px',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            cursor: 'default',
-                            backgroundColor: isSelected ? '#000080' : 'transparent',
-                            color: isSelected ? '#ffffff' : '#000000',
-                          }}
-                        >
-                          {word}
-                        </div>
-                      );
-                    })}
-                  </React.Fragment>
-                ))
+                        return (
+                          <div
+                            key={colIdx}
+                            onClick={() => setSelectedWord(word)}
+                            onDoubleClick={handleEditWord}
+                            title={word}
+                            style={{
+                              height: '20px',
+                              lineHeight: '20px',
+                              padding: '0 4px',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              cursor: 'default',
+                              userSelect: 'none',
+                              boxSizing: 'border-box',
+                              backgroundColor: isSelected ? '#000080' : 'transparent',
+                              color: isSelected ? '#ffffff' : '#000000',
+                            }}
+                          >
+                            {word}
+                          </div>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </div>
               )}
             </div>
 
