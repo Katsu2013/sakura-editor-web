@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local-only audit notes (do not push to GitHub)
+docs/remaining_issues_and_audit.md
