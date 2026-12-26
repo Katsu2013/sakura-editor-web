@@ -25,6 +25,8 @@ export interface PersistedTabState {
   bookmarks: number[];
   isReadOnly?: boolean;
   typeSettingId?: string;
+  /** タブ固有の保存先 FileSystemFileHandle が紐付いているか（誤紐付け防止用） */
+  hasFileHandle?: boolean;
 }
 
 export interface PersistedWorkspaceSession {
@@ -125,6 +127,7 @@ export function sanitizePersistedSession(raw: unknown): PersistedWorkspaceSessio
       bookmarks,
       isReadOnly: Boolean(t.isReadOnly),
       typeSettingId: typeof t.typeSettingId === 'string' ? t.typeSettingId.slice(0, 128) : undefined,
+      hasFileHandle: Boolean(t.hasFileHandle),
     });
   }
 

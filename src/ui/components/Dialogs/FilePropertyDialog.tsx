@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import type { TextBuffer } from '../../../core/buffer/TextBuffer';
 import { PropertyIcon } from '../Icons/SakuraIcons';
 import { CharEncoding } from '../../../core/encoding/CharEncoding';
@@ -21,18 +21,28 @@ export const FilePropertyDialog: React.FC<FilePropertyDialogProps> = ({
   buffer,
   onClose,
 }) => {
+  const bufferVersion = buffer.getVersion();
+  const stats = useMemo(() => {
+    if (!isOpen) {
+      return { lineCount: 0, rawChars: 0, charsNoSpaces: 0, byteSize: 0 };
+    }
+    void bufferVersion;
+    const lineCount = buffer.getLineCount();
+    const rawChars = buffer.getRawCharacterCount();
+    const text = buffer.getText();
+    const charsNoSpaces = text.replace(/\s+/g, '').length;
+    let byteSize = 0;
+    try {
+      byteSize = CharEncoding.encode(text, encoding as CharacterEncoding).length;
+    } catch {
+      byteSize = new Blob([text]).size;
+    }
+    return { lineCount, rawChars, charsNoSpaces, byteSize };
+  }, [isOpen, buffer, bufferVersion, encoding]);
+
   if (!isOpen) return null;
 
-  const lineCount = buffer.getLineCount();
-  const rawChars = buffer.getRawCharacterCount();
-  const text = buffer.getText();
-  const charsNoSpaces = text.replace(/\s+/g, '').length;
-  let byteSize = 0;
-  try {
-    byteSize = CharEncoding.encode(text, encoding as CharacterEncoding).length;
-  } catch {
-    byteSize = new Blob([text]).size;
-  }
+  const { lineCount, rawChars, charsNoSpaces, byteSize } = stats;
 
   return (
     <div className="sakura-dialog-overlay" onClick={onClose}>

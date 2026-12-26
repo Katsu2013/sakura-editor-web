@@ -1,19 +1,23 @@
 import type { LineEnding } from '../core/buffer/types';
 
 export interface SymbolColorConfig {
-  fullSpaceColor: string; // 全角空白の色 (例: #228b22 または #66aa66)
-  halfSpaceColor: string; // 半角空白の色
-  tabColor: string;       // タブ記号の色 (例: #1e90ff または #888888)
-  lineEndColor: string;   // 改行記号の色 (例: #008080 または #4682b4)
-  eofColor: string;       // EOF記号の色 (例: #cc0000 または #0000aa)
+  fullSpaceColor: string; // 全角空白の色 (本家標準: #c0c0c0)
+  halfSpaceColor: string; // 半角空白の色 (本家標準: #c0c0c0)
+  tabColor: string;       // タブ記号の色 (本家標準: #808080)
+  lineEndColor: string;   // 改行記号の色 (本家標準: #0080ff)
+  wrapMarkerColor: string;// 折り返し記号の色 (本家標準: #ff00ff)
+  eofColor: string;       // EOF文字色 (本家標準: #00ffff)
+  eofBgColor: string;     // EOF背景色 (本家標準: #000000)
 }
 
 export const defaultSymbolColors: SymbolColorConfig = {
-  fullSpaceColor: '#2e8b57', // SeaGreen
-  halfSpaceColor: '#a0a0a0',
-  tabColor: '#4169e1',       // RoyalBlue
-  lineEndColor: '#008b8b',   // DarkCyan
-  eofColor: '#00008b',       // DarkBlue
+  fullSpaceColor: '#c0c0c0',
+  halfSpaceColor: '#c0c0c0',
+  tabColor: '#808080',
+  lineEndColor: '#0080ff',
+  wrapMarkerColor: '#ff00ff',
+  eofColor: '#00ffff',
+  eofBgColor: '#000000',
 };
 
 export class SymbolRenderer {
@@ -168,7 +172,43 @@ export class SymbolRenderer {
   }
 
   /**
-   * [EOF] 記号を描画 (サクラエディタ特有のティール背景ボックスと右端まで伸びる青実線)
+   * 折り返し記号 (RAP: 本家標準マゼンタ色下折れ矢印) を描画
+   */
+  public static drawWrapMarker(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    charWidth: number,
+    lineHeight: number,
+    color: string = defaultSymbolColors.wrapMarkerColor
+  ): void {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.1;
+
+    const topY = Math.floor(y + lineHeight * 0.28) + 0.5;
+    const botY = Math.floor(y + lineHeight * 0.72) + 0.5;
+    const rightX = Math.floor(x + charWidth * 0.75) + 0.5;
+    const leftX = Math.floor(x + charWidth * 0.18) + 0.5;
+
+    ctx.beginPath();
+    ctx.moveTo(rightX, topY);
+    ctx.lineTo(rightX, botY);
+    ctx.lineTo(leftX, botY);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(leftX + 2.5, botY - 2.5);
+    ctx.lineTo(leftX, botY);
+    ctx.lineTo(leftX + 2.5, botY + 2.5);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * [EOF] 記号を描画 (本家サクラエディタ Ver. 2.4.3.7173 準拠: C[EOF] 文字色 #00ffff / 背景色 #000000)
+   * 最終行テキスト末尾の直後にコンパクトに描画し、本家に存在しない右端までの青実線は描かない
    */
   public static drawEof(
     ctx: CanvasRenderingContext2D,
@@ -176,30 +216,27 @@ export class SymbolRenderer {
     y: number,
     fontSize: number,
     lineHeight: number,
-    totalWidth?: number
+    fgColor: string = defaultSymbolColors.eofColor,
+    bgColor: string = defaultSymbolColors.eofBgColor,
+    bold: boolean = false
   ): void {
     ctx.save();
     const text = '[EOF]';
-    ctx.font = `bold ${Math.max(10, Math.floor(fontSize * 0.82))}px 'MS Gothic', 'MS UI Gothic', monospace, sans-serif`;
-    const textWidth = ctx.measureText(text).width + 6;
+    const eofFontSize = Math.max(9, Math.floor(fontSize * 0.85));
+    ctx.font = `${bold ? 'bold ' : ''}${eofFontSize}px "ＭＳ ゴシック", "MS Gothic", monospace`;
+    const metricsWidth = ctx.measureText(text).width;
+    const boxWidth = Math.ceil(metricsWidth) + 4;
+    const boxHeight = Math.max(11, lineHeight - 2);
+    const boxY = Math.floor(y + 1);
 
-    // 1. ティール/シアン背景ボックス (サクラエディタ標準)
-    ctx.fillStyle = '#008080';
-    ctx.fillRect(Math.floor(x), Math.floor(y + 2), textWidth, lineHeight - 4);
+    // 1. 背景ボックス (本家標準: 黒 #000000)
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(Math.floor(x), boxY, boxWidth, boxHeight);
 
-    // 2. 白文字
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(text, Math.floor(x + 3), Math.floor(y + lineHeight * 0.72));
-
-    // 3. サクラエディタ特有のウィンドウ右端まで伸びるEOF青実線
-    if (totalWidth && totalWidth > x) {
-      ctx.strokeStyle = '#0000cc';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, Math.floor(y + lineHeight) - 0.5);
-      ctx.lineTo(totalWidth, Math.floor(y + lineHeight) - 0.5);
-      ctx.stroke();
-    }
+    // 2. [EOF] 文字 (本家標準: シアン #00ffff)
+    ctx.fillStyle = fgColor;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(text, Math.floor(x + 2), Math.floor(y + lineHeight * 0.76));
 
     ctx.restore();
   }

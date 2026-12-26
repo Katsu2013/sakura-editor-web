@@ -30,7 +30,10 @@ interface MenuBarProps {
 interface DropdownItemProps {
   item: MenuAction;
   isHighlighted?: boolean;
+  forceSubOpen?: boolean;
+  subHighlightedIdx?: number;
   onHover?: () => void;
+  onSubHover?: (idx: number) => void;
   onItemClick: (action?: () => void) => void;
 }
 
@@ -50,17 +53,21 @@ function renderLabelWithAccessKey(label: string): React.ReactNode {
 const MenuItemRow: React.FC<DropdownItemProps> = ({
   item,
   isHighlighted = false,
+  forceSubOpen = false,
+  subHighlightedIdx = -1,
   onHover,
+  onSubHover,
   onItemClick,
 }) => {
-  const [isSubOpen, setIsSubOpen] = useState(false);
+  const [isMouseSubOpen, setIsMouseSubOpen] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
 
   if (item.separator) {
     return <div className="sakura-dropdown-separator" />;
   }
 
-  const hasChildren = item.children && item.children.length > 0;
+  const hasChildren = !!(item.children && item.children.length > 0);
+  const isSubOpen = hasChildren && (isMouseSubOpen || forceSubOpen);
 
   return (
     <div
@@ -73,13 +80,14 @@ const MenuItemRow: React.FC<DropdownItemProps> = ({
           : {}),
       }}
       onMouseEnter={() => {
-        setIsSubOpen(true);
+        setIsMouseSubOpen(true);
         onHover?.();
       }}
-      onMouseLeave={() => setIsSubOpen(false)}
+      onMouseLeave={() => setIsMouseSubOpen(false)}
       onClick={(e) => {
         if (hasChildren) {
           e.stopPropagation();
+          setIsMouseSubOpen(true);
           return;
         }
         if (!item.disabled && item.action) {
@@ -111,7 +119,7 @@ const MenuItemRow: React.FC<DropdownItemProps> = ({
       ) : null}
 
       {/* サブメニュー */}
-      {hasChildren && isSubOpen && (
+      {isSubOpen && (
         <div
           className="sakura-dropdown"
           style={{
@@ -124,7 +132,13 @@ const MenuItemRow: React.FC<DropdownItemProps> = ({
           }}
         >
           {item.children!.map((child, cIdx) => (
-            <MenuItemRow key={child.id || cIdx} item={child} onItemClick={onItemClick} />
+            <MenuItemRow
+              key={child.id || cIdx}
+              item={child}
+              isHighlighted={forceSubOpen && subHighlightedIdx === cIdx}
+              onHover={() => onSubHover?.(cIdx)}
+              onItemClick={onItemClick}
+            />
           ))}
         </div>
       )}
@@ -132,26 +146,76 @@ const MenuItemRow: React.FC<DropdownItemProps> = ({
   );
 };
 
+/**
+ * メニュー展開時にエディタ不可視 textarea から確実にフォーカスを外し、
+ * Alt+F -> n 等の操作文字が本文へ漏れるのを防止する
+ */
+function blurEditorTextareaIfFocused(): void {
+  if (typeof document === 'undefined') return;
+  const active = document.activeElement as HTMLElement | null;
+  if (active && active.getAttribute('aria-label') === 'サクラエディタ本文') {
+    if (active instanceof HTMLTextAreaElement) {
+      active.value = '';
+    }
+    active.blur();
+  }
+}
+
 export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
+  const [openSubItemIdx, setOpenSubItemIdx] = useState<number | null>(null);
+  const [subHighlightedIdx, setSubHighlightedIdx] = useState<number>(-1);
   const menuBarRef = useRef<HTMLDivElement>(null);
+
+  const closeMenu = () => {
+    setOpenIndex(null);
+    setHighlightedIdx(-1);
+    setOpenSubItemIdx(null);
+    setSubHighlightedIdx(-1);
+  };
+
+  // メニュー展開状態を body.dataset へ同期し、InputBridge 側の誤入力を二重ガード
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (openIndex !== null) {
+      document.body.dataset.sakuraMenuOpen = 'true';
+      blurEditorTextareaIfFocused();
+    } else {
+      delete document.body.dataset.sakuraMenuOpen;
+    }
+    return () => {
+      delete document.body.dataset.sakuraMenuOpen;
+    };
+  }, [openIndex]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) {
-        setOpenIndex(null);
-        setHighlightedIdx(-1);
+        closeMenu();
       }
     };
     window.addEventListener('mousedown', handleClickOutside);
     return () => window.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // 本家 Win32 準拠: Alt+アクセスキーでトップメニュー展開、展開中は単キー／矢印／Enter／Esc で操作可能
+  // 本家 Win32 準拠: Alt+アクセスキーでトップメニュー展開、展開中はサブメニュー含め単キー／矢印／Enter／Esc で完全操作
   useEffect(() => {
+    const findFirstActionable = (list: MenuAction[]): number =>
+      list.findIndex((it) => !it.separator && !it.disabled);
+
+    const executeMenuAction = (action: () => void) => {
+      closeMenu();
+      blurEditorTextareaIfFocused();
+      // キーダウンの同フレームで新規タブ等の textarea へ文字が流れ込まないよう次マイクロタスクで実行
+      queueMicrotask(() => {
+        action();
+      });
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      // メニュー展開中は IME 状態でもエディタへの文字漏れを抑止する
+      if (openIndex === null && e.isComposing) return;
       // モーダルダイアログが開いている間はダイアログ側のアクセスキーを優先する
       if (getTopmostDialogScope()) return;
 
@@ -162,15 +226,20 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
 
         // メニュー展開中ならまず現在のドロップダウン内アイテムのアクセスキーを確認
         if (openIndex !== null && groups[openIndex]) {
-          const matchedItem = groups[openIndex].items.find(
+          const matchedIdx = groups[openIndex].items.findIndex(
             (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
           );
-          if (matchedItem && matchedItem.action) {
+          if (matchedIdx >= 0) {
+            const matchedItem = groups[openIndex].items[matchedIdx];
             e.preventDefault();
             e.stopPropagation();
-            setOpenIndex(null);
-            setHighlightedIdx(-1);
-            matchedItem.action();
+            if (matchedItem.children && matchedItem.children.length > 0) {
+              setHighlightedIdx(matchedIdx);
+              setOpenSubItemIdx(matchedIdx);
+              setSubHighlightedIdx(findFirstActionable(matchedItem.children));
+            } else if (matchedItem.action) {
+              executeMenuAction(matchedItem.action);
+            }
             return;
           }
         }
@@ -179,29 +248,95 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
         if (matchedGroupIdx >= 0) {
           e.preventDefault();
           e.stopPropagation();
+          blurEditorTextareaIfFocused();
           setOpenIndex((prev) => (prev === matchedGroupIdx ? null : matchedGroupIdx));
           setHighlightedIdx(-1);
+          setOpenSubItemIdx(null);
+          setSubHighlightedIdx(-1);
           return;
         }
       }
 
-      // 2. ドロップダウン展開中のキーボード操作 (単キーアクセスキー / 矢印 / Enter / Escape)
+      // 2. ドロップダウン展開中のキーボード操作 (サブメニュー含む単キーアクセスキー / 矢印 / Enter / Escape)
       if (openIndex !== null && groups[openIndex]) {
         const items = groups[openIndex].items;
+        const activeSubParent = openSubItemIdx !== null ? items[openSubItemIdx] : undefined;
+        const activeSubItems = activeSubParent?.children;
 
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
-          setOpenIndex(null);
-          setHighlightedIdx(-1);
+          if (openSubItemIdx !== null) {
+            setOpenSubItemIdx(null);
+            setSubHighlightedIdx(-1);
+          } else {
+            closeMenu();
+          }
           return;
+        }
+
+        // サブメニュー展開中の操作
+        if (openSubItemIdx !== null && activeSubItems && activeSubItems.length > 0) {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpenSubItemIdx(null);
+            setSubHighlightedIdx(-1);
+            return;
+          }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            e.stopPropagation();
+            const actionable = activeSubItems
+              .map((it, idx) => (!it.separator && !it.disabled ? idx : -1))
+              .filter((idx) => idx >= 0);
+            if (actionable.length === 0) return;
+            const pos = actionable.indexOf(subHighlightedIdx);
+            const nextPos =
+              e.key === 'ArrowDown'
+                ? (pos + 1) % actionable.length
+                : (pos - 1 + actionable.length) % actionable.length;
+            setSubHighlightedIdx(actionable[nextPos]);
+            return;
+          }
+          if (e.key === 'Enter' && subHighlightedIdx >= 0) {
+            const subTarget = activeSubItems[subHighlightedIdx];
+            if (subTarget && !subTarget.separator && !subTarget.disabled && subTarget.action) {
+              e.preventDefault();
+              e.stopPropagation();
+              executeMenuAction(subTarget.action);
+            }
+            return;
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            const key = getEventAccessKey(e);
+            if (key) {
+              e.preventDefault();
+              e.stopPropagation();
+              const subMatch = activeSubItems.find(
+                (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
+              );
+              if (subMatch && subMatch.action) {
+                executeMenuAction(subMatch.action);
+              }
+              return;
+            }
+          }
         }
 
         if (e.key === 'ArrowRight') {
           e.preventDefault();
           e.stopPropagation();
-          setOpenIndex((openIndex + 1) % groups.length);
-          setHighlightedIdx(-1);
+          const curItem = highlightedIdx >= 0 ? items[highlightedIdx] : undefined;
+          if (curItem && !curItem.disabled && curItem.children && curItem.children.length > 0) {
+            setOpenSubItemIdx(highlightedIdx);
+            setSubHighlightedIdx(findFirstActionable(curItem.children));
+          } else {
+            setOpenIndex((openIndex + 1) % groups.length);
+            setHighlightedIdx(-1);
+            setOpenSubItemIdx(null);
+            setSubHighlightedIdx(-1);
+          }
           return;
         }
 
@@ -210,6 +345,8 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
           e.stopPropagation();
           setOpenIndex((openIndex - 1 + groups.length) % groups.length);
           setHighlightedIdx(-1);
+          setOpenSubItemIdx(null);
+          setSubHighlightedIdx(-1);
           return;
         }
 
@@ -228,34 +365,45 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
               actionableIndices[(pos - 1 + actionableIndices.length) % actionableIndices.length]
             );
           }
+          setOpenSubItemIdx(null);
+          setSubHighlightedIdx(-1);
           return;
         }
 
         if (e.key === 'Enter' && highlightedIdx >= 0) {
           const target = items[highlightedIdx];
-          if (target && !target.separator && !target.disabled && target.action) {
+          if (target && !target.separator && !target.disabled) {
             e.preventDefault();
             e.stopPropagation();
-            setOpenIndex(null);
-            setHighlightedIdx(-1);
-            target.action();
+            if (target.children && target.children.length > 0) {
+              setOpenSubItemIdx(highlightedIdx);
+              setSubHighlightedIdx(findFirstActionable(target.children));
+            } else if (target.action) {
+              executeMenuAction(target.action);
+            }
           }
           return;
         }
 
-        // Alt なしの単キーアクセスキー (例: Alt+F → N で「新規作成(N)」実行)
+        // Alt なしの単キーアクセスキー (例: Alt+F → N で「新規作成(N)」実行、W で「開き直す(W)」展開)
         if (!e.ctrlKey && !e.metaKey && !e.altKey) {
           const key = getEventAccessKey(e);
           if (key) {
-            const matchedItem = items.find(
+            // メニュー展開中の単一文字キーは本文へ漏らさないよう必ず消費する
+            e.preventDefault();
+            e.stopPropagation();
+            const matchedIdx = items.findIndex(
               (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
             );
-            if (matchedItem && matchedItem.action) {
-              e.preventDefault();
-              e.stopPropagation();
-              setOpenIndex(null);
-              setHighlightedIdx(-1);
-              matchedItem.action();
+            if (matchedIdx >= 0) {
+              const matchedItem = items[matchedIdx];
+              if (matchedItem.children && matchedItem.children.length > 0) {
+                setHighlightedIdx(matchedIdx);
+                setOpenSubItemIdx(matchedIdx);
+                setSubHighlightedIdx(findFirstActionable(matchedItem.children));
+              } else if (matchedItem.action) {
+                executeMenuAction(matchedItem.action);
+              }
             }
           }
         }
@@ -264,12 +412,11 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [groups, openIndex, highlightedIdx]);
+  }, [groups, openIndex, highlightedIdx, openSubItemIdx, subHighlightedIdx]);
 
   const handleItemClick = (action?: () => void) => {
+    closeMenu();
     if (action) action();
-    setOpenIndex(null);
-    setHighlightedIdx(-1);
   };
 
   return (
@@ -281,11 +428,15 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
             onClick={() => {
               setOpenIndex(openIndex === idx ? null : idx);
               setHighlightedIdx(-1);
+              setOpenSubItemIdx(null);
+              setSubHighlightedIdx(-1);
             }}
             onMouseEnter={() => {
               if (openIndex !== null) {
                 setOpenIndex(idx);
                 setHighlightedIdx(-1);
+                setOpenSubItemIdx(null);
+                setSubHighlightedIdx(-1);
               }
             }}
           >
@@ -299,7 +450,16 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
                   key={item.id || itemIdx}
                   item={item}
                   isHighlighted={highlightedIdx === itemIdx}
-                  onHover={() => setHighlightedIdx(itemIdx)}
+                  forceSubOpen={openSubItemIdx === itemIdx}
+                  subHighlightedIdx={subHighlightedIdx}
+                  onHover={() => {
+                    setHighlightedIdx(itemIdx);
+                    if (openSubItemIdx !== null && openSubItemIdx !== itemIdx) {
+                      setOpenSubItemIdx(null);
+                      setSubHighlightedIdx(-1);
+                    }
+                  }}
+                  onSubHover={(subIdx) => setSubHighlightedIdx(subIdx)}
                   onItemClick={handleItemClick}
                 />
               ))}

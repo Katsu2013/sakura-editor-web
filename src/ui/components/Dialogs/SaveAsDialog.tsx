@@ -5,6 +5,7 @@ export interface SaveAsParams {
   fileName: string;
   encoding: CharacterEncoding;
   lineEnding: LineEnding | 'keep';
+  bom?: boolean;
 }
 
 interface SaveAsDialogProps {
@@ -65,8 +66,9 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
 
   const isUtf8 = baseEncoding === 'UTF-8';
   const isUtf16 = baseEncoding === 'UTF-16LE' || baseEncoding === 'UTF-16BE';
-  const bomChecked = isUtf8 ? withBom : isUtf16;
-  const bomDisabled = !isUtf8;
+  const supportsBom = isUtf8 || isUtf16;
+  const bomChecked = supportsBom ? withBom : false;
+  const bomDisabled = !supportsBom;
 
   const resolveFinalEncoding = (): CharacterEncoding => {
     if (baseEncoding === 'UTF-8') {
@@ -86,6 +88,7 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
       fileName: trimmed,
       encoding: resolveFinalEncoding(),
       lineEnding,
+      bom: supportsBom ? withBom : false,
     });
   };
 

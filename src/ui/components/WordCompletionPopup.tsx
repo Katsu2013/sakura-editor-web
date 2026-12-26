@@ -78,8 +78,8 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
         return;
       }
 
-      // 1〜9 の数字キーで直接選択 (サクラエディタ仕様)
-      if (/^[1-9]$/.test(e.key)) {
+      // 1〜9 の数字キーで直接選択 (サクラエディタ仕様・修飾キーなし時のみ)
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[1-9]$/.test(e.key)) {
         const idx = parseInt(e.key, 10) - 1;
         if (idx < candidates.length) {
           e.preventDefault();
@@ -116,7 +116,7 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
         top: `${top}px`,
         left: `${left}px`,
         width: '210px',
-        backgroundColor: '#ffffef',
+        backgroundColor: '#fffbf0',
         border: '2px solid #808080',
         boxShadow: '3px 3px 8px rgba(0,0,0,0.3)',
         zIndex: 9999,

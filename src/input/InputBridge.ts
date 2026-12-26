@@ -36,6 +36,10 @@ export interface InputBridgeHandlers {
   onIndent?: () => void;
   onUnindent?: () => void;
   onDeleteSelection?: () => void;
+  /** 共通設定のカスタムキー割り当て取得（指定キーが上書きされている場合はグローバル側へ委譲） */
+  getCustomKeyBindings?: () => Record<string, string> | undefined;
+  /** 共通設定のホイール動作設定取得 */
+  getWheelConfig?: () => { scrollLines: number; pageModifier: string; horizModifier: string } | undefined;
 }
 
 export class InputBridge {
@@ -84,11 +88,32 @@ export class InputBridge {
 
     this.onWheelBound = (e: WheelEvent) => {
       e.preventDefault();
-      if (e.ctrlKey) {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey) {
         this.handlers.onZoomWheel?.(-Math.sign(e.deltaY));
         return;
       }
-      this.handlers.onScroll(e.deltaX, e.deltaY);
+      const wheelCfg = this.handlers.getWheelConfig?.();
+      const scrollLines = wheelCfg?.scrollLines ?? 3;
+      const matchesMod = (modStr: string | undefined): boolean => {
+        if (!modStr || modStr === '組み合わせなし') return false;
+        const upper = modStr.toUpperCase();
+        const needCtrl = upper.includes('CTRL');
+        const needShift = upper.includes('SHIFT');
+        const needAlt = upper.includes('ALT');
+        return e.ctrlKey === needCtrl && e.shiftKey === needShift && e.altKey === needAlt;
+      };
+
+      if (matchesMod(wheelCfg?.pageModifier)) {
+        this.handlers.onNavigatePage?.(e.deltaY >= 0 ? 'down' : 'up', false);
+        return;
+      }
+      if (e.shiftKey || matchesMod(wheelCfg?.horizModifier)) {
+        const horizDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        this.handlers.onScroll(horizDelta, 0);
+        return;
+      }
+      const scale = Math.max(1, scrollLines) / 3;
+      this.handlers.onScroll(e.deltaX, e.deltaY * scale);
     };
 
     this.onMouseDownBound = () => {
@@ -105,6 +130,13 @@ export class InputBridge {
       } catch {
         this.hiddenTextarea.focus();
       }
+    }
+  }
+
+  public blur(): void {
+    if (this.hiddenTextarea) {
+      this.hiddenTextarea.value = '';
+      this.hiddenTextarea.blur();
     }
   }
 
@@ -129,6 +161,11 @@ export class InputBridge {
 
     // 1. IME 変換イベント
     ta.addEventListener('compositionstart', () => {
+      if (document.body.dataset.sakuraMenuOpen === 'true') {
+        ta.value = '';
+        ta.blur();
+        return;
+      }
       this.isComposing = true;
       this.justComposed = false;
       this.handlers.onDeleteSelection?.();
@@ -136,12 +173,20 @@ export class InputBridge {
     });
 
     ta.addEventListener('compositionupdate', (e) => {
+      if (document.body.dataset.sakuraMenuOpen === 'true') {
+        ta.value = '';
+        return;
+      }
       this.handlers.onCompositionChange?.(e.data || '');
     });
 
     ta.addEventListener('compositionend', (e) => {
       this.isComposing = false;
       this.handlers.onCompositionChange?.(null);
+      if (document.body.dataset.sakuraMenuOpen === 'true') {
+        ta.value = '';
+        return;
+      }
       const text = e.data;
       if (text) {
         this.handlers.onInsertText(text);
@@ -156,6 +201,10 @@ export class InputBridge {
 
     // 2. 通常の入力イベント
     ta.addEventListener('input', (e) => {
+      if (document.body.dataset.sakuraMenuOpen === 'true') {
+        ta.value = '';
+        return;
+      }
       if (this.isComposing) return;
       if (this.justComposed) {
         this.justComposed = false;
@@ -176,14 +225,34 @@ export class InputBridge {
 
     // 3. キーダウン（ショートカット & ナビゲーション）
     ta.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented) return;
+      if (document.body.dataset.sakuraMenuOpen === 'true') return;
       const isCtrl = e.ctrlKey || e.metaKey;
       const isShift = e.shiftKey;
       const isAlt = e.altKey;
 
       if (this.isComposing || e.isComposing || e.keyCode === 229) return;
 
-      // Undo / Redo
-      if (isCtrl && !isShift && e.key.toLowerCase() === 'z') {
+      // 共通設定のカスタムキー割り当てで上書きされているキー組み合わせは App.tsx 側のグローバルハンドラへ委譲
+      const customBinds = this.handlers.getCustomKeyBindings?.();
+      if (customBinds && (isCtrl || isAlt || /^F\d+$/.test(e.key))) {
+        const parts: string[] = [];
+        if (isCtrl) parts.push('Ctrl');
+        if (isAlt) parts.push('Alt');
+        if (isShift) parts.push('Shift');
+        const keyToken = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+        parts.push(keyToken);
+        const comboUpper = parts.join('+').toUpperCase();
+        for (const boundVal of Object.values(customBinds)) {
+          if (boundVal && boundVal.replace(/ /g, '').toUpperCase() === comboUpper) {
+            // App.tsx のグローバルキーバインドで実行させるためここでは横取りしない
+            return;
+          }
+        }
+      }
+
+      // Undo / Redo (本家標準 Alt+Backspace も Undo 対応)
+      if ((isCtrl && !isShift && e.key.toLowerCase() === 'z') || (isAlt && !isCtrl && !isShift && e.key === 'Backspace')) {
         e.preventDefault();
         this.handlers.onUndo();
         return;

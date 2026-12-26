@@ -9,9 +9,13 @@ export interface VisualLineSpan {
 
 export interface KinsokuConfig {
   enableKinsoku?: boolean;
+  enableWordWrap?: boolean;
+  enableHeadKinsoku?: boolean;
+  enableTailKinsoku?: boolean;
   enableHanging?: boolean;
   headKinsoku?: string;
   tailKinsoku?: string;
+  hangingPunctuation?: string;
 }
 
 export interface WrapConfig {
@@ -88,9 +92,13 @@ export class LayoutEngine {
         : Math.max(10, wrapColumn);
 
     const enableKinsoku = kinsoku?.enableKinsoku !== false;
-    const enableHanging = kinsoku?.enableHanging !== false;
+    const enableWordWrap = kinsoku?.enableWordWrap === true;
+    const enableHeadKinsoku = kinsoku?.enableHeadKinsoku !== undefined ? kinsoku.enableHeadKinsoku : enableKinsoku;
+    const enableTailKinsoku = kinsoku?.enableTailKinsoku !== undefined ? kinsoku.enableTailKinsoku : enableKinsoku;
+    const enableHanging = kinsoku?.enableHanging !== undefined ? kinsoku.enableHanging : enableKinsoku;
     const headKinsoku = kinsoku?.headKinsoku || DEFAULT_HEAD_KINSOKU;
     const tailKinsoku = kinsoku?.tailKinsoku || DEFAULT_TAIL_KINSOKU;
+    const hangingPunct = kinsoku?.hangingPunctuation || HANGING_PUNCTUATION;
 
     if (text.length === 0) {
       return [{
@@ -121,17 +129,32 @@ export class LayoutEngine {
       if (currentVisualCol + w > maxCols && visualColsForSpan.length > 0) {
         let wrapIdx = charIdx;
 
+        // 英文ワードラップ (Word Wrap): 英数字単語の途中で折り返す場合、単語先頭で改行
+        if (enableWordWrap && maxCols !== Infinity && /[A-Za-z0-9_']/.test(ch)) {
+          let wordStart = wrapIdx;
+          while (wordStart > currentSpanStart && /[A-Za-z0-9_']/.test(text[wordStart - 1])) {
+            wordStart--;
+          }
+          if (wordStart > currentSpanStart) {
+            const backSteps = wrapIdx - wordStart;
+            wrapIdx = wordStart;
+            for (let k = 0; k < backSteps; k++) visualColsForSpan.pop();
+            currentVisualCol = visualColsForSpan[visualColsForSpan.length - 1] || 0;
+            charIdx = wordStart;
+          }
+        }
+
         // 禁則処理 (Kinsoku Shori)
-        if (enableKinsoku && maxCols !== Infinity) {
+        if ((enableHeadKinsoku || enableTailKinsoku || enableHanging) && maxCols !== Infinity && wrapIdx === charIdx) {
           // 1. 句読点ぶら下げ: 句読点自体が行末直後であれば現在の行末に含める
-          if (enableHanging && HANGING_PUNCTUATION.includes(ch) && currentVisualCol <= maxCols) {
+          if (enableHanging && hangingPunct.includes(ch) && currentVisualCol <= maxCols) {
             visualColsForSpan.push(currentVisualCol);
             currentVisualCol += w;
             wrapIdx = charIdx + charStep;
             charIdx += charStep; // 句読点を消費
           }
           // 2. 行頭禁則: 次行の先頭文字 ch が行頭禁則文字の場合、1文字前で折り返す
-          else if (wrapIdx > currentSpanStart + 1 && headKinsoku.includes(ch)) {
+          else if (enableHeadKinsoku && wrapIdx > currentSpanStart + 1 && headKinsoku.includes(ch)) {
             const prevIsSurrogate =
               wrapIdx >= 2 &&
               text.charCodeAt(wrapIdx - 2) >= 0xd800 &&
@@ -143,7 +166,7 @@ export class LayoutEngine {
             charIdx -= stepBack;
           }
           // 3. 行末禁則: 行末となる直前文字が開き括弧等の場合、さらに1文字前で折り返す
-          else if (wrapIdx > currentSpanStart + 1) {
+          else if (enableTailKinsoku && wrapIdx > currentSpanStart + 1) {
             const prevChar = text[wrapIdx - 1];
             if (tailKinsoku.includes(prevChar)) {
               const prevIsSurrogate =

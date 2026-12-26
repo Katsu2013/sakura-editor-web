@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { DiffEngine, type DiffLine } from '../../../core/diff/DiffEngine';
 
 interface DiffDialogProps {
@@ -24,6 +24,15 @@ export const DiffDialog: React.FC<DiffDialogProps> = ({
     otherTabs[0]?.id || ''
   );
   const [diffResults, setDiffResults] = useState<DiffLine[] | null>(null);
+
+  // ダイアログ再表示・タブ切替／閉鎖時に比較対象タブ選択と前回差分結果を再同期
+  useEffect(() => {
+    if (!isOpen) return;
+    setDiffResults(null);
+    setSelectedTargetTabId((prev) =>
+      otherTabs.some((t) => t.id === prev) ? prev : (otherTabs[0]?.id || '')
+    );
+  }, [isOpen, otherTabs]);
 
   if (!isOpen) return null;
 

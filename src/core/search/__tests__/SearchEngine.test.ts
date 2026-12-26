@@ -141,4 +141,26 @@ describe('SearchEngine', () => {
     );
     expect(noWrapMatch).toBeNull();
   });
+
+  it('does not falsely match ^ anchor mid-line during findPrevious wrap-around', () => {
+    const buf = new TextBuffer('prefix foo suffix\r\nbar', 'CRLF');
+    // Cursor at line 0 col 5; searching backwards for ^foo with wrapAround must NOT match 'foo' at col 7
+    const match = SearchEngine.findPrevious(
+      buf,
+      { query: '^foo', isRegex: true, matchCase: false, matchWholeWord: false, wrapAround: true },
+      { line: 0, column: 5 }
+    );
+    expect(match).toBeNull();
+
+    // When 'foo' really starts at col 0, findPrevious from col 0 wraps around and finds nothing before col 0 except wrap
+    const buf2 = new TextBuffer('foo bar\r\nfoo baz', 'CRLF');
+    const prevHit = SearchEngine.findPrevious(
+      buf2,
+      { query: '^foo', isRegex: true, matchCase: false, matchWholeWord: false, wrapAround: true },
+      { line: 1, column: 0 }
+    );
+    expect(prevHit).not.toBeNull();
+    expect(prevHit?.line).toBe(0);
+    expect(prevHit?.startCol).toBe(0);
+  });
 });

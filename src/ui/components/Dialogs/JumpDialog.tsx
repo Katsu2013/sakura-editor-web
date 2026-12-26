@@ -1,17 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import type { TextBuffer } from '../../../core/buffer/TextBuffer';
 
 interface JumpDialogProps {
   isOpen: boolean;
   totalLines: number;
   currentLine: number;
+  buffer?: TextBuffer;
   onClose: () => void;
-  onJump: (line: number) => void;
+  onJump: (line: number, isCRLFLine?: boolean) => void;
 }
 
 export const JumpDialog: React.FC<JumpDialogProps> = ({
   isOpen,
   totalLines,
   currentLine,
+  buffer,
   onClose,
   onJump,
 }) => {
@@ -21,6 +24,24 @@ export const JumpDialog: React.FC<JumpDialogProps> = ({
   const [plsqlBaseLine, setPlsqlBaseLine] = useState<number>(1);
   const [selectedPlsqlBlock, setSelectedPlsqlBlock] = useState<string>('1');
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
+
+  // バッファから PL/SQL パッケージ／プロシージャ／ファンクション定義行を動的検出
+  const plsqlBlocks = useMemo(() => {
+    const blocks: Array<{ label: string; line: number }> = [{ label: '先頭ブロック (1行目)', line: 1 }];
+    if (!isOpen || !buffer) return blocks;
+    const count = buffer.getLineCount();
+    const blockRegex = /^\s*(?:CREATE\s+(?:OR\s+REPLACE\s+)?)?(PACKAGE(?:\s+BODY)?|PROCEDURE|FUNCTION|TRIGGER)\s+([A-Za-z0-9_.$"]+)/i;
+    for (let i = 0; i < count && blocks.length < 200; i++) {
+      const m = buffer.getLine(i).match(blockRegex);
+      if (m) {
+        blocks.push({
+          label: `${m[1].toUpperCase()} ${m[2]} (${i + 1}行目)`,
+          line: i + 1,
+        });
+      }
+    }
+    return blocks;
+  }, [isOpen, buffer]);
 
   useEffect(() => {
     if (isOpen) {
@@ -55,16 +76,10 @@ export const JumpDialog: React.FC<JumpDialogProps> = ({
       targetLine = Math.max(1, (plsqlBaseLine - 1) + l);
     }
 
-    const clamped = Math.min(Math.max(1, targetLine), totalLines);
-    onJump(clamped);
+    const clamped = isCRLFLine ? Math.min(Math.max(1, targetLine), totalLines) : Math.max(1, targetLine);
+    onJump(clamped, isCRLFLine);
     onClose();
   };
-
-  const plsqlBlocks = [
-    { label: '先頭ブロック (1行目)', line: 1 },
-    { label: 'PACKAGE BODY (自動検出例: 10行目)', line: 10 },
-    { label: 'PROCEDURE / FUNCTION (自動検出例: 25行目)', line: 25 },
-  ];
 
   return (
     <div className="sakura-dialog-overlay" onClick={onClose} style={{ zIndex: 1100 }}>

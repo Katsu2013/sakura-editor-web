@@ -90,4 +90,41 @@ describe('LayoutEngine & getCharWidth', () => {
     // 'あいう' = 6 visual columns
     expect(lineMap.getMaxVisualColumn()).toBe(6);
   });
+
+  it('supports English word wrap and granular head/tail kinsoku toggles', () => {
+    const wordWrapEng = new LayoutEngine({
+      wrapMode: 'column',
+      wrapColumn: 10,
+      tabSize: 4,
+      kinsoku: { enableKinsoku: true, enableWordWrap: true },
+    });
+    // 'hello world' -> 'hello ' (6) + 'world' (5) instead of splitting 'world' at col 10
+    const spans = wordWrapEng.layoutLogicalLine(0, 'hello world');
+    expect(spans.length).toBe(2);
+    expect('hello world'.slice(spans[0].startCharIndex, spans[0].endCharIndex)).toBe('hello ');
+    expect('hello world'.slice(spans[1].startCharIndex, spans[1].endCharIndex)).toBe('world');
+
+    // Disabling head kinsoku allows '。' at start of wrapped line
+    const noHeadKinsoku = new LayoutEngine({
+      wrapMode: 'column',
+      wrapColumn: 10,
+      tabSize: 4,
+      kinsoku: { enableKinsoku: true, enableHeadKinsoku: false, enableHanging: false },
+    });
+    const noHeadSpans = noHeadKinsoku.layoutLogicalLine(0, 'あああああ。');
+    expect(noHeadSpans.length).toBe(2);
+    expect(noHeadSpans[0].endCharIndex).toBe(5);
+    expect(noHeadSpans[1].startCharIndex).toBe(5);
+  });
+
+  it('preserves free-cursor visual column beyond end-of-line instead of snapping back to column 0', () => {
+    const buffer = new TextBuffer('abc\r\nあいう', 'CRLF');
+    const engine = new LayoutEngine({ wrapMode: 'none', wrapColumn: 80, tabSize: 4 });
+    const lineMap = new LineMap(buffer, engine);
+
+    // Line 0: 'abc' (len=3, endVCol=3), free cursor at col 10 -> visualColumn 10
+    expect(lineMap.logicalToVisual({ line: 0, column: 10 })).toEqual({ visualLine: 0, visualColumn: 10 });
+    // Line 1: 'あいう' (len=3, endVCol=6), free cursor at col 5 (+2 past EOL) -> visualColumn 8
+    expect(lineMap.logicalToVisual({ line: 1, column: 5 })).toEqual({ visualLine: 1, visualColumn: 8 });
+  });
 });

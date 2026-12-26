@@ -58,6 +58,21 @@ const CTRL_F_KEYS: Record<number, { label: string; cmd: string }> = {
   12: { label: '半→全ひら', cmd: 'to-full-hira' },
 };
 
+const ALT_F_KEYS: Record<number, { label: string; cmd: string }> = {
+  1: { label: 'ヘルプ目次', cmd: 'about' },
+  2: { label: '次マーク', cmd: 'bm-next' },
+  3: { label: '次検索', cmd: 'find-next' },
+  4: { label: '終了', cmd: 'exit-all-edit' },
+  5: { label: '開き直す', cmd: 'ro-revert' },
+  6: { label: '単語選択', cmd: 'select-word' },
+  7: { label: '切取', cmd: 'cut' },
+  8: { label: 'コピー', cmd: 'copy' },
+  9: { label: '貼付', cmd: 'paste' },
+  10: { label: 'コマンド一覧', cmd: 'command-list' },
+  11: { label: 'アウトライン', cmd: 'outline' },
+  12: { label: 'タグジャンプ', cmd: 'tag-jump' },
+};
+
 export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = React.memo(({
   onExecuteCommand,
   position = 'bottom',
@@ -65,25 +80,41 @@ export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = React.memo(({
 }) => {
   const [isShift, setIsShift] = useState(false);
   const [isCtrl, setIsCtrl] = useState(false);
+  const [isAlt, setIsAlt] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Shift') setIsShift(true);
       if (e.key === 'Control') setIsCtrl(true);
+      if (e.key === 'Alt') setIsAlt(true);
     };
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'Shift') setIsShift(false);
       if (e.key === 'Control') setIsCtrl(false);
+      if (e.key === 'Alt') setIsAlt(false);
+    };
+    const resetModifiers = () => {
+      setIsShift(false);
+      setIsCtrl(false);
+      setIsAlt(false);
+    };
+    const handleVisibility = () => {
+      if (document.hidden) resetModifiers();
     };
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', resetModifiers);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', resetModifiers);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
   const getDef = (fNum: number) => {
+    if (isAlt) return ALT_F_KEYS[fNum] || DEFAULT_F_KEYS[fNum];
     if (isShift) return SHIFT_F_KEYS[fNum] || DEFAULT_F_KEYS[fNum];
     if (isCtrl) return CTRL_F_KEYS[fNum] || DEFAULT_F_KEYS[fNum];
     return DEFAULT_F_KEYS[fNum];
@@ -110,7 +141,7 @@ export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = React.memo(({
     >
       {Array.from({ length: 12 }, (_, i) => i + 1).map((fNum) => {
         const def = getDef(fNum);
-        const prefix = isShift ? 'S+' : isCtrl ? 'C+' : '';
+        const prefix = isAlt ? 'A+' : isShift ? 'S+' : isCtrl ? 'C+' : '';
         const effectiveGroup = Math.max(1, Math.min(12, groupCount || 4));
         const hasGroupGap = effectiveGroup < 12 && fNum > 1 && (fNum - 1) % effectiveGroup === 0;
         return (

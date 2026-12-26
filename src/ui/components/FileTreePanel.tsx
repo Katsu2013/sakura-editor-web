@@ -17,7 +17,7 @@ interface FileTreePanelProps {
   onJumpToLine: (line: number) => void;
 }
 
-export const FileTreePanel: React.FC<FileTreePanelProps> = ({
+export const FileTreePanel: React.FC<FileTreePanelProps> = React.memo(({
   isOpen,
   onClose,
   tabs,
@@ -154,7 +154,7 @@ export const FileTreePanel: React.FC<FileTreePanelProps> = ({
             </div>
             {bookmarkedLines.length === 0 ? (
               <div style={{ padding: '8px', color: '#888888', fontSize: '11px', textAlign: 'center' }}>
-                ブックマークがありません (F11で追加)
+                ブックマークがありません (Ctrl+F2で追加)
               </div>
             ) : (
               bookmarkedLines.map((line) => (
@@ -183,4 +183,4 @@ export const FileTreePanel: React.FC<FileTreePanelProps> = ({
       </div>
     </div>
   );
-};
+});

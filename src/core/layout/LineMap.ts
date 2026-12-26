@@ -160,17 +160,29 @@ export class LineMap {
     const firstSpanIdx = this.logicalToSpanIndex[line] ?? 0;
 
     let targetSpanIdx = firstSpanIdx;
+    let lastSpanIdxForLine = firstSpanIdx;
     while (
       targetSpanIdx < this.spans.length &&
       this.spans[targetSpanIdx].logicalLine === line
     ) {
       const span = this.spans[targetSpanIdx];
+      lastSpanIdxForLine = targetSpanIdx;
       if (pos.column >= span.startCharIndex && pos.column <= span.endCharIndex) {
         const offset = pos.column - span.startCharIndex;
         const vCol = span.visualColumns[offset] ?? 0;
         return { visualLine: targetSpanIdx, visualColumn: vCol };
       }
       targetSpanIdx++;
+    }
+
+    // フリーカーソル等で行末を超えている場合は最終スパン末尾桁＋超過分で返す
+    const lastSpan = this.spans[lastSpanIdxForLine];
+    if (lastSpan && pos.column > lastSpan.endCharIndex) {
+      const endVCol = LineMap.getSpanEndColumn(lastSpan);
+      return {
+        visualLine: lastSpanIdxForLine,
+        visualColumn: endVCol + (pos.column - lastSpan.endCharIndex),
+      };
     }
 
     // 見つからなければ最初のspan

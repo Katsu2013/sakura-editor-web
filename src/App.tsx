@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { TextBuffer } from './core/buffer/TextBuffer';
 import { UndoManager } from './core/buffer/UndoManager';
+import { LayoutEngine } from './core/layout/LayoutEngine';
+import { LineMap } from './core/layout/LineMap';
 import { CharEncoding } from './core/encoding/CharEncoding';
 import { SearchEngine, type SearchOptions } from './core/search/SearchEngine';
 import {
@@ -38,7 +40,7 @@ import { type PageSetupSettings, DEFAULT_PAGE_SETUP_SETTINGS } from './core/prin
 import { SaveConfirmDialog } from './ui/components/Dialogs/SaveConfirmDialog';
 import { SaveAsDialog, type SaveAsParams } from './ui/components/Dialogs/SaveAsDialog';
 import { AutoSaveRecoveryDialog, type AutoSaveItem } from './ui/components/Dialogs/AutoSaveRecoveryDialog';
-import { SearchDialog } from './ui/components/Dialogs/SearchDialog';
+import { SearchDialog, type ReplaceExtraOptions } from './ui/components/Dialogs/SearchDialog';
 import { GrepDialog, type GrepExecuteParams, type GrepFolderSummary, type GrepResultItem } from './ui/components/Dialogs/GrepDialog';
 import { EncodingDialog } from './ui/components/Dialogs/EncodingDialog';
 import { AboutDialog } from './ui/components/Dialogs/AboutDialog';
@@ -447,6 +449,9 @@ export const App: React.FC = () => {
 
   // サクラエディタ仕様: 未編集の無題タブが1つだけ存在する場合、新規ファイルオープン時にそれを置き換える (P2-3是正)
   const addOrReplaceTab = useCallback((newDoc: TabDoc) => {
+    if (newDoc.fileHandle) {
+      void FileHandleStore.saveTabHandle(newDoc.id, newDoc.fileHandle);
+    }
     setTabs((prev) => {
       const isSingleUntouchedUntitled =
         prev.length === 1 &&
@@ -645,6 +650,7 @@ export const App: React.FC = () => {
 
   // 元に戻す (Ctrl+Z)
   const handleUndo = useCallback(() => {
+    if (currentDoc.isReadOnly) return;
     const prev = currentDoc.undoManager.undo({
       text: currentDoc.buffer.getText(),
       cursor: { ...currentDoc.cursor },
@@ -665,6 +671,7 @@ export const App: React.FC = () => {
 
   // やり直し (Ctrl+Y)
   const handleRedo = useCallback(() => {
+    if (currentDoc.isReadOnly) return;
     const next = currentDoc.undoManager.redo({
       text: currentDoc.buffer.getText(),
       cursor: { ...currentDoc.cursor },
@@ -683,20 +690,40 @@ export const App: React.FC = () => {
     }
   }, [currentDoc, updateCurrentDoc, isRecordingMacro]);
 
-  // 切り取り (Ctrl+X / F7)
+  // 切り取り (Ctrl+X / F7) - 本家標準: 未選択時は現在行全体（改行含む）を切り取り
   const handleCut = useCallback(async () => {
-    if (!currentDoc.selection) return;
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+    if (!currentDoc.selection) {
+      const lineIdx = currentDoc.cursor.line;
+      const curLine = currentDoc.buffer.getLine(lineIdx);
+      const eol = currentDoc.lineEnding === 'LF' ? '\n' : currentDoc.lineEnding === 'CR' ? '\r' : '\r\n';
+      pushUndoState();
+      try {
+        await navigator.clipboard.writeText(curLine + eol);
+      } catch {}
+      currentDoc.buffer.deleteLines([lineIdx]);
+      const nextLine = Math.min(lineIdx, Math.max(0, currentDoc.buffer.getLineCount() - 1));
+      updateCurrentDoc((d) => ({ ...d, cursor: { line: nextLine, column: 0 }, selection: null, isModified: true }));
+      if (isRecordingMacro) macroRecorderRef.current.record('S_Cut(0);');
+      return;
+    }
     pushUndoState();
-    const textToCut = currentDoc.buffer.getTextInRange(currentDoc.selection);
+    const textToCut = currentDoc.buffer.getTextInRange(currentDoc.selection, tabSize);
     try {
       await navigator.clipboard.writeText(textToCut);
     } catch {}
     let newPos: Position;
     if (currentDoc.selection.isBoxSelect && currentDoc.selection.boxStartCol !== undefined && currentDoc.selection.boxEndCol !== undefined) {
-      currentDoc.buffer.deleteBox(currentDoc.selection.start.line, currentDoc.selection.end.line, currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
+      currentDoc.buffer.deleteBox(currentDoc.selection.start.line, currentDoc.selection.end.line, currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol, tabSize);
+      const sLine = Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line);
+      const sVCol = Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
       newPos = {
-        line: Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line),
-        column: Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol),
+        line: sLine,
+        column: TextBuffer.visualColToInsertIndex(currentDoc.buffer.getLine(sLine), sVCol, tabSize).index,
       };
     } else {
       const res = currentDoc.buffer.deleteRange(currentDoc.selection);
@@ -704,13 +731,14 @@ export const App: React.FC = () => {
     }
     updateCurrentDoc((d) => ({ ...d, cursor: newPos, selection: null, isModified: true }));
     if (isRecordingMacro) macroRecorderRef.current.record('S_Cut(0);');
-  }, [currentDoc, pushUndoState, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro, showStatusNotification]);
 
   // コピー (Ctrl+C / F8)
   const handleCopy = useCallback(async () => {
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
     let textToCopy = '';
     if (currentDoc.selection) {
-      textToCopy = currentDoc.buffer.getTextInRange(currentDoc.selection);
+      textToCopy = currentDoc.buffer.getTextInRange(currentDoc.selection, tabSize);
     } else {
       // サクラエディタ標準: 選択範囲なし時はカーソル行全体（改行含む）をコピー
       const curLine = currentDoc.buffer.getLine(currentDoc.cursor.line);
@@ -721,10 +749,15 @@ export const App: React.FC = () => {
       await navigator.clipboard.writeText(textToCopy);
     } catch {}
     if (isRecordingMacro) macroRecorderRef.current.record('S_Copy(0);');
-  }, [currentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, isRecordingMacro]);
 
   // 貼り付け (Ctrl+V / F9)
   const handlePaste = useCallback(async () => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
     try {
       const textToPaste = await navigator.clipboard.readText();
       if (!textToPaste) return;
@@ -732,10 +765,12 @@ export const App: React.FC = () => {
       let targetPos = currentDoc.cursor;
       if (currentDoc.selection) {
         if (currentDoc.selection.isBoxSelect && currentDoc.selection.boxStartCol !== undefined && currentDoc.selection.boxEndCol !== undefined) {
-          currentDoc.buffer.deleteBox(currentDoc.selection.start.line, currentDoc.selection.end.line, currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
+          currentDoc.buffer.deleteBox(currentDoc.selection.start.line, currentDoc.selection.end.line, currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol, tabSize);
+          const sLine = Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line);
+          const sVCol = Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
           targetPos = {
-            line: Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line),
-            column: Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol),
+            line: sLine,
+            column: TextBuffer.visualColToInsertIndex(currentDoc.buffer.getLine(sLine), sVCol, tabSize).index,
           };
         } else {
           const res = currentDoc.buffer.deleteRange(currentDoc.selection);
@@ -748,19 +783,26 @@ export const App: React.FC = () => {
     } catch (e) {
       console.error(e);
     }
-  }, [currentDoc, pushUndoState, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro, showStatusNotification]);
 
   // 削除 (Del)
   const handleDelete = useCallback(() => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
     pushUndoState();
     if (isRecordingMacro) macroRecorderRef.current.record('S_Delete(0);');
     if (currentDoc.selection) {
       let newPos: Position;
       if (currentDoc.selection.isBoxSelect && currentDoc.selection.boxStartCol !== undefined && currentDoc.selection.boxEndCol !== undefined) {
-        currentDoc.buffer.deleteBox(currentDoc.selection.start.line, currentDoc.selection.end.line, currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
+        currentDoc.buffer.deleteBox(currentDoc.selection.start.line, currentDoc.selection.end.line, currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol, tabSize);
+        const sLine = Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line);
+        const sVCol = Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
         newPos = {
-          line: Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line),
-          column: Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol),
+          line: sLine,
+          column: TextBuffer.visualColToInsertIndex(currentDoc.buffer.getLine(sLine), sVCol, tabSize).index,
         };
       } else {
         const res = currentDoc.buffer.deleteRange(currentDoc.selection);
@@ -770,9 +812,11 @@ export const App: React.FC = () => {
     } else {
       const curLine = currentDoc.buffer.getLine(currentDoc.cursor.line);
       if (currentDoc.cursor.column < curLine.length) {
+        const code = curLine.charCodeAt(currentDoc.cursor.column);
+        const step = code >= 0xd800 && code <= 0xdbff && currentDoc.cursor.column + 1 < curLine.length ? 2 : 1;
         currentDoc.buffer.deleteRange({
           start: currentDoc.cursor,
-          end: { line: currentDoc.cursor.line, column: currentDoc.cursor.column + 1 },
+          end: { line: currentDoc.cursor.line, column: currentDoc.cursor.column + step },
           isBoxSelect: false,
         });
         updateCurrentDoc((d) => ({ ...d, isModified: true }));
@@ -785,7 +829,7 @@ export const App: React.FC = () => {
         updateCurrentDoc((d) => ({ ...d, isModified: true }));
       }
     }
-  }, [currentDoc, pushUndoState, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro, showStatusNotification]);
 
   // すべて選択 (Ctrl+A)
   const handleSelectAll = useCallback(() => {
@@ -828,39 +872,71 @@ export const App: React.FC = () => {
     }
   }, [currentDoc, updateCurrentDoc, isRecordingMacro]);
 
-  // 再変換 (全角半角/大文字小文字の反転)
+  // 再変換 (選択範囲またはカーソル位置の単語のみ対象・文書全体の上書きバグ修正)
   const handleReconvert = useCallback(() => {
-    if (!currentDoc.selection) {
-      handleSelectWord();
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
     }
-    const fullText = currentDoc.buffer.getText();
-    pushUndoState();
-    if (/[a-z]/.test(fullText)) {
-      currentDoc.buffer.setText(TextTransform.toUpperCase(fullText));
-    } else if (/[A-Z]/.test(fullText)) {
-      currentDoc.buffer.setText(TextTransform.toLowerCase(fullText));
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+    let targetRange: SelectionRange | null = currentDoc.selection;
+    if (!targetRange) {
+      const lineText = currentDoc.buffer.getLine(currentDoc.cursor.line);
+      if (!lineText) return;
+      let startCol = Math.min(currentDoc.cursor.column, lineText.length);
+      let endCol = startCol;
+      const isWordChar = (ch: string) => /[a-zA-Z0-9_\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(ch);
+      while (startCol > 0 && isWordChar(lineText[startCol - 1])) startCol--;
+      while (endCol < lineText.length && isWordChar(lineText[endCol])) endCol++;
+      if (startCol === endCol) return;
+      targetRange = {
+        start: { line: currentDoc.cursor.line, column: startCol },
+        end: { line: currentDoc.cursor.line, column: endCol },
+        isBoxSelect: false,
+      };
+    }
+
+    const selText = currentDoc.buffer.getTextInRange(targetRange, tabSize);
+    if (!selText) return;
+    let converted = selText;
+    if (/[a-z]/.test(selText)) {
+      converted = TextTransform.toUpperCase(selText);
+    } else if (/[A-Z]/.test(selText)) {
+      converted = TextTransform.toLowerCase(selText);
     } else {
-      currentDoc.buffer.setText(TextTransform.toFullWidth(fullText));
+      converted = TextTransform.toFullWidth(selText);
     }
-    updateCurrentDoc((d) => ({ ...d, isModified: true }));
-  }, [currentDoc, handleSelectWord, pushUndoState, updateCurrentDoc]);
+    if (converted === selText) return;
+
+    pushUndoState();
+    const delRes = currentDoc.buffer.deleteRange(targetRange);
+    const newEnd = currentDoc.buffer.insert(delRes.newPos, converted);
+    updateCurrentDoc((d) => ({
+      ...d,
+      isModified: true,
+      cursor: newEnd,
+      selection: { start: delRes.newPos, end: newEnd, isBoxSelect: false },
+    }));
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, showStatusNotification]);
 
   // CRLF改行でコピー
   const handleCopyCrlf = useCallback(async () => {
     if (!currentDoc.selection) return;
-    const text = currentDoc.buffer.getTextInRange(currentDoc.selection);
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+    const text = currentDoc.buffer.getTextInRange(currentDoc.selection, tabSize);
     const crlfText = text.replace(/\r\n|\r|\n/g, '\r\n');
     try {
       await navigator.clipboard.writeText(crlfText);
     } catch {}
     if (isRecordingMacro) macroRecorderRef.current.record('S_CopyCRLF(0);');
-  }, [currentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, isRecordingMacro]);
 
   // 折り返し位置に改行をつけてコピー
   const handleCopyWrap = useCallback(async () => {
     if (!currentDoc.selection) return;
     const wrapCol = activeTypeSetting.wrapConfig.wrapColumn || 80;
-    const rawText = currentDoc.buffer.getTextInRange(currentDoc.selection);
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+    const rawText = currentDoc.buffer.getTextInRange(currentDoc.selection, tabSize);
     const lines = rawText.split(/\r\n|\r|\n/);
     const wrappedLines: string[] = [];
     for (const l of lines) {
@@ -879,6 +955,11 @@ export const App: React.FC = () => {
 
   // 矩形貼り付け
   const handleBoxPaste = useCallback(async () => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
     try {
       const text = await navigator.clipboard.readText();
       if (!text) return;
@@ -886,10 +967,12 @@ export const App: React.FC = () => {
       const pasteLines = text.split(/\r\n|\r|\n/);
       const startLine = currentDoc.cursor.line;
       const endLine = startLine + pasteLines.length - 1;
-      currentDoc.buffer.insertBox(startLine, endLine, currentDoc.cursor.column, pasteLines);
+      const linePrefix = currentDoc.buffer.getLine(startLine).slice(0, currentDoc.cursor.column);
+      const startVisualCol = TextBuffer.visualColsToCharRange(linePrefix, 0, Number.MAX_SAFE_INTEGER, tabSize).endVCol;
+      currentDoc.buffer.insertBox(startLine, endLine, startVisualCol, pasteLines, tabSize);
       updateCurrentDoc((d) => ({ ...d, isModified: true }));
     } catch {}
-  }, [currentDoc, pushUndoState, updateCurrentDoc]);
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, showStatusNotification]);
 
   // 対括弧の検索 (Ctrl+[)
   const handleMatchBracket = useCallback(() => {
@@ -1363,10 +1446,10 @@ export const App: React.FC = () => {
     }
   }, [searchOriginPos, updateCurrentDoc]);
 
-  // ブラウザ離脱時の未保存ガード
+  // ブラウザ離脱時の未保存ガード (tabsRef 参照でマウント時1回のみ登録)
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      const hasUnsaved = tabs.some((t) => t.isModified);
+      const hasUnsaved = tabsRef.current.some((t) => t.isModified);
       if (hasUnsaved) {
         e.preventDefault();
         e.returnValue = '';
@@ -1374,7 +1457,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [tabs]);
+  }, []);
 
   // ファイルドラッグ＆ドロップによるオープン処理 & ブラウザ離脱事故防止
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -1518,17 +1601,18 @@ export const App: React.FC = () => {
           // IndexedDB セッションで最新状態が復元されたため重複する自動保存ダイアログを抑止
           setIsRecoveryOpen(false);
 
-          // 保存済み FileSystemFileHandle があれば非同期で再紐付け（上書き保存再開用）
-          restoredTabs.forEach((rt) => {
-            if (!rt.title.startsWith('(無題)')) {
-              FileHandleStore.getHandle(rt.title).then((handle) => {
-                if (!handle || cancelled) return;
-                setTabs((prev) =>
-                  prev.map((t) => (t.id === rt.id && !t.fileHandle ? { ...t, fileHandle: handle } : t))
-                );
-              }).catch(() => {});
-            }
+          // タブ固有キーに紐づく FileSystemFileHandle のみ復元（同名別フォルダの誤紐付け・誤上書きを完全に防止）
+          session.tabs.forEach((st) => {
+            if (!st.hasFileHandle) return;
+            FileHandleStore.getTabHandle(st.id).then((handle) => {
+              if (!handle || cancelled) return;
+              setTabs((prev) =>
+                prev.map((t) => (t.id === st.id && !t.fileHandle ? { ...t, fileHandle: handle } : t))
+              );
+            }).catch(() => {});
           });
+          // 既に存在しないタブの古いタブハンドルを掃除
+          void FileHandleStore.pruneTabHandles(restoredTabs.map((t) => t.id));
         }
       })
       .finally(() => {
@@ -1579,19 +1663,31 @@ export const App: React.FC = () => {
           bookmarks: t.bookmarkManager.getBookmarkedLines(),
           isReadOnly: t.isReadOnly,
           typeSettingId: t.typeSettingId,
+          hasFileHandle: Boolean(t.fileHandle),
         };
       }),
     };
   }, []);
 
-  // 編集・タブ切替・分割変更のたびにデバウンスして IndexedDB へ自動永続化
+  // 本文・タブ構成変更は 400ms、カーソル移動のみは 2500ms でデバウンスして IndexedDB へ永続化
+  const sessionContentSig = `${activeTabId}|${splitMode}|${bookmarkVersion}|${tabs
+    .map(
+      (t) =>
+        `${t.id}:${t.title}:${t.buffer.getVersion()}:${t.encoding}:${t.lineEnding}:${t.isModified ? 1 : 0}:${t.isReadOnly ? 1 : 0}:${t.typeSettingId || ''}:${t.fileHandle ? 1 : 0}`
+    )
+    .join('\u0001')}`;
+  const lastSavedContentSigRef = useRef(sessionContentSig);
+
   useEffect(() => {
     if (!sessionRestoredRef.current) return;
+    const isContentChanged = lastSavedContentSigRef.current !== sessionContentSig;
+    const delayMs = isContentChanged ? 400 : 2500;
     const timer = window.setTimeout(() => {
-      SessionStore.saveSession(buildSessionSnapshot());
-    }, 400);
+      lastSavedContentSigRef.current = sessionContentSig;
+      void SessionStore.saveSession(buildSessionSnapshot());
+    }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [tabs, activeTabId, splitMode, buildSessionSnapshot]);
+  }, [sessionContentSig, tabs, activeTabId, splitMode, buildSessionSnapshot]);
 
   // ブラウザ終了・タブ非表示・リロード直前に即時フラッシュ保存
   useEffect(() => {
@@ -1682,6 +1778,29 @@ export const App: React.FC = () => {
   };
   const getDefaultNewDocLineEnding = (): LineEnding => commonSettings.file.defaultLineEnding || 'CRLF';
 
+  // タイプ別設定のデフォルト文字コード・改行コード解決（未設定時は共通設定へフォールバック）
+  const resolveTypeDefaultEncoding = (typeItem?: TypeSettingItem): CharacterEncoding => {
+    if (!typeItem || typeItem.defaultCodetype === undefined) return getDefaultNewDocEncoding();
+    switch (typeItem.defaultCodetype) {
+      case 0: return 'Shift_JIS';
+      case 1: return 'ISO-2022-JP';
+      case 2: return 'EUC-JP';
+      case 3: return 'UTF-16LE';
+      case 4: return typeItem.defaultBom ? 'UTF-8-BOM' : 'UTF-8';
+      case 5: return 'UTF-16BE';
+      default: return getDefaultNewDocEncoding();
+    }
+  };
+  const resolveTypeDefaultLineEnding = (typeItem?: TypeSettingItem): LineEnding => {
+    if (!typeItem || typeItem.defaultEoltype === undefined) return getDefaultNewDocLineEnding();
+    switch (typeItem.defaultEoltype) {
+      case 1: return 'CRLF';
+      case 2: return 'CR';
+      case 3: return 'LF';
+      default: return getDefaultNewDocLineEnding();
+    }
+  };
+
   // 新規作成
   const handleNew = () => {
     const newId = `tab-${Date.now()}`;
@@ -1733,8 +1852,9 @@ export const App: React.FC = () => {
     const newId = `tab-${Date.now()}`;
     const newTitle = `(無題)${tabs.length + 1}${ext}`;
     const detectedTypeId = detectTypeFromFilename(newTitle);
-    const defEncoding = getDefaultNewDocEncoding();
-    const defEol = getDefaultNewDocLineEnding();
+    const detectedType = typeSettingsList.find((t) => t.id === detectedTypeId);
+    const defEncoding = resolveTypeDefaultEncoding(detectedType);
+    const defEol = resolveTypeDefaultLineEnding(detectedType);
     const newDoc: TabDoc = {
       id: newId,
       title: newTitle,
@@ -1758,7 +1878,7 @@ export const App: React.FC = () => {
   const saveDocument = async (
     doc: TabDoc,
     saveAs: boolean = false,
-    overrides?: { fileName?: string; encoding?: CharacterEncoding; lineEnding?: LineEnding }
+    overrides?: { fileName?: string; encoding?: CharacterEncoding; lineEnding?: LineEnding; bom?: boolean }
   ): Promise<boolean> => {
     try {
       const targetEncoding: CharacterEncoding = overrides?.encoding ?? doc.encoding;
@@ -1776,7 +1896,11 @@ export const App: React.FC = () => {
       }
 
       const text = doc.buffer.getText(targetLineEnding);
-      const encoded = CharEncoding.encode(text, targetEncoding);
+      const encoded = CharEncoding.encode(
+        text,
+        targetEncoding,
+        overrides?.bom !== undefined ? { bom: overrides.bom } : undefined
+      );
 
       let handle = doc.fileHandle;
       if (saveAs || !handle) {
@@ -1881,6 +2005,7 @@ export const App: React.FC = () => {
           )
         );
         addRecentFile(file.name, handle);
+        void FileHandleStore.saveTabHandle(doc.id, handle);
         return true;
       }
       return false;
@@ -1904,13 +2029,23 @@ export const App: React.FC = () => {
 
   // 行インデント (字下げ)
   const handleIndent = useCallback(() => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
     pushUndoState();
     if (isRecordingMacro) macroRecorderRef.current.record('S_IndentTab(0);');
     const sel = currentDoc.selection;
-    const tabStr = ' '.repeat(activeTypeSetting.wrapConfig.tabSize || 4);
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+    const tabStr = activeTypeSetting.insertSpacesForTab ? ' '.repeat(tabSize) : '\t';
     if (sel) {
-      const sLine = Math.min(sel.start.line, sel.end.line);
-      const eLine = Math.max(sel.start.line, sel.end.line);
+      const isRev =
+        sel.start.line > sel.end.line ||
+        (sel.start.line === sel.end.line && sel.start.column > sel.end.column);
+      const normStart = isRev ? sel.end : sel.start;
+      const normEnd = isRev ? sel.start : sel.end;
+      const sLine = normStart.line;
+      const eLine = normEnd.column === 0 && normEnd.line > sLine ? normEnd.line - 1 : normEnd.line;
       for (let i = sLine; i <= eLine; i++) {
         currentDoc.buffer.insert({ line: i, column: 0 }, tabStr);
       }
@@ -1918,30 +2053,47 @@ export const App: React.FC = () => {
       currentDoc.buffer.insert({ line: currentDoc.cursor.line, column: 0 }, tabStr);
     }
     updateCurrentDoc((d) => ({ ...d, isModified: true }));
-  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro, showStatusNotification]);
 
   // 行逆インデント (字上げ)
   const handleUnindent = useCallback(() => {
-    pushUndoState();
-    if (isRecordingMacro) macroRecorderRef.current.record('S_UnindentTab(0);');
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
     const sel = currentDoc.selection;
     const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
-    const sLine = sel ? Math.min(sel.start.line, sel.end.line) : currentDoc.cursor.line;
-    const eLine = sel ? Math.max(sel.start.line, sel.end.line) : currentDoc.cursor.line;
+    let sLine = currentDoc.cursor.line;
+    let eLine = currentDoc.cursor.line;
+    if (sel) {
+      const isRev =
+        sel.start.line > sel.end.line ||
+        (sel.start.line === sel.end.line && sel.start.column > sel.end.column);
+      const normStart = isRev ? sel.end : sel.start;
+      const normEnd = isRev ? sel.start : sel.end;
+      sLine = normStart.line;
+      eLine = normEnd.column === 0 && normEnd.line > sLine ? normEnd.line - 1 : normEnd.line;
+    }
+    const removals: Array<{ line: number; count: number }> = [];
     for (let i = sLine; i <= eLine; i++) {
       const line = currentDoc.buffer.getLine(i);
       if (line.startsWith('\t')) {
-        currentDoc.buffer.deleteRange({ start: { line: i, column: 0 }, end: { line: i, column: 1 }, isBoxSelect: false });
+        removals.push({ line: i, count: 1 });
       } else {
         const leadingSpaces = line.match(/^ +/)?.[0].length || 0;
         const toRemove = Math.min(tabSize, leadingSpaces);
-        if (toRemove > 0) {
-          currentDoc.buffer.deleteRange({ start: { line: i, column: 0 }, end: { line: i, column: toRemove }, isBoxSelect: false });
-        }
+        if (toRemove > 0) removals.push({ line: i, count: toRemove });
       }
     }
+    if (removals.length === 0) return;
+
+    pushUndoState();
+    if (isRecordingMacro) macroRecorderRef.current.record('S_UnindentTab(0);');
+    for (const r of removals) {
+      currentDoc.buffer.deleteRange({ start: { line: r.line, column: 0 }, end: { line: r.line, column: r.count }, isBoxSelect: false });
+    }
     updateCurrentDoc((d) => ({ ...d, isModified: true }));
-  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeTypeSetting, pushUndoState, updateCurrentDoc, isRecordingMacro, showStatusNotification]);
 
   // 同名 C/C++ ソース/ヘッダーを開く (Shift+Ctrl+C)
   const handleToggleHeaderSource = useCallback(() => {
@@ -2170,23 +2322,26 @@ export const App: React.FC = () => {
       fileName: params.fileName,
       encoding: params.encoding,
       lineEnding: params.lineEnding === 'keep' ? undefined : params.lineEnding,
+      bom: params.bom,
     });
     restoreEditorFocus();
   };
 
-  // タブ強制即時クローズ (自動保存データクリーンアップ & 無題命名統一)
+  // タブ強制即時クローズ (自動保存データ & タブ固有ハンドルクリーンアップ & 無題命名統一)
   const closeTabDirect = (id: string) => {
     const target = tabs.find((t) => t.id === id);
     if (target) {
       PlatformService.removeAutoSave(target.title);
     }
+    void FileHandleStore.removeTabHandle(id);
 
     if (tabs.length === 1) {
       const defEncoding = getDefaultNewDocEncoding();
       const defEol = getDefaultNewDocLineEnding();
+      const freshId = `tab-${Date.now()}`;
       setTabs([
         {
-          id: `tab-${Date.now()}`,
+          id: freshId,
           title: '(無題)1',
           buffer: new TextBuffer('', defEol),
           encoding: defEncoding,
@@ -2199,6 +2354,8 @@ export const App: React.FC = () => {
           typeSettingId: 'type-text',
         },
       ]);
+      setActiveTabId(freshId);
+      setActiveTypeId('type-text');
       return;
     }
 
@@ -2209,8 +2366,8 @@ export const App: React.FC = () => {
     }
   };
 
-  // タブ閉じる (Win32 3択ダイアログ対応 - P1-3)
-  const handleCloseTab = (id: string, force: boolean = false) => {
+  // タブ閉じる (Win32 3択ダイアログ対応・閉鎖後コールバック対応)
+  const handleCloseTab = (id: string, force: boolean = false, afterClose?: () => void) => {
     const target = tabs.find((t) => t.id === id);
     if (!target) return;
 
@@ -2223,11 +2380,13 @@ export const App: React.FC = () => {
           const saved = await saveDocument(target, false);
           if (saved) {
             closeTabDirect(id);
+            afterClose?.();
           }
         },
         onNo: () => {
           setSaveConfirmState(null);
           closeTabDirect(id);
+          afterClose?.();
         },
         onCancel: () => {
           setSaveConfirmState(null);
@@ -2238,6 +2397,7 @@ export const App: React.FC = () => {
     }
 
     closeTabDirect(id);
+    afterClose?.();
   };
 
   // 編集の全終了 (Shift+Alt+F4) - P0-3是正
@@ -2271,24 +2431,31 @@ export const App: React.FC = () => {
       }
     }
 
-    tabs.forEach((t) => PlatformService.removeAutoSave(t.title));
+    tabs.forEach((t) => {
+      PlatformService.removeAutoSave(t.title);
+      void FileHandleStore.removeTabHandle(t.id);
+    });
 
     const newTabId = `tab-${Date.now()}`;
+    const defEncoding = getDefaultNewDocEncoding();
+    const defEol = getDefaultNewDocLineEnding();
     setTabs([
       {
         id: newTabId,
-        title: '無題1.txt',
-        buffer: new TextBuffer('', 'CRLF'),
-        encoding: 'Shift_JIS',
-        lineEnding: 'CRLF',
+        title: '(無題)1',
+        buffer: new TextBuffer('', defEol),
+        encoding: defEncoding,
+        lineEnding: defEol,
         isModified: false,
         cursor: { line: 0, column: 0 },
         selection: null,
         bookmarkManager: new BookmarkManager(),
-        undoManager: new UndoManager(),
+        undoManager: new UndoManager(100, ''),
+        typeSettingId: 'type-text',
       },
     ]);
     setActiveTabId(newTabId);
+    setActiveTypeId('type-text');
     restoreEditorFocus();
   };
 
@@ -2326,7 +2493,10 @@ export const App: React.FC = () => {
       }
     }
 
-    targets.forEach((t) => PlatformService.removeAutoSave(t.title));
+    targets.forEach((t) => {
+      PlatformService.removeAutoSave(t.title);
+      void FileHandleStore.removeTabHandle(t.id);
+    });
 
     setTabs((prev) => prev.filter((t) => t.id === keepId));
     setActiveTabId(keepId);
@@ -2542,42 +2712,259 @@ export const App: React.FC = () => {
     }
   }, [currentDoc.buffer, incSearchQuery, incSearchMatchCase, incSearchIsRegex]);
 
-  const handleReplace = (options: SearchOptions, replaceText: string) => {
+  const handleReplace = (
+    options: SearchOptions,
+    replaceText: string,
+    extra?: ReplaceExtraOptions
+  ) => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため置換できません');
+      return;
+    }
+    const target = extra?.replaceTarget ?? 'selected';
     if (isRecordingMacro) {
       macroRecorderRef.current.record(
         `S_Replace(${formatSakuraMacroString(options.query)}, ${formatSakuraMacroString(replaceText)}, ${encodeSearchMacroFlags(options)});`
       );
     }
+
+    const testRegex = SearchEngine.buildRegex(options);
+    const unescapeReplace = (raw: string) =>
+      options.isRegex
+        ? raw.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r')
+        : raw;
+
+    const applyToSelection = (sel: SelectionRange): boolean => {
+      if (!testRegex) return false;
+      const selText = currentDoc.buffer.getTextInRange(sel);
+      const m = selText.match(testRegex);
+      if (!m || m[0] !== selText) return false;
+
+      pushUndoState();
+      if (target === 'delete') {
+        const sLine = Math.min(sel.start.line, sel.end.line);
+        const eLine = Math.max(sel.start.line, sel.end.line);
+        const indices: number[] = [];
+        for (let l = sLine; l <= eLine; l++) indices.push(l);
+        currentDoc.buffer.deleteLines(indices);
+        const nextLine = Math.min(sLine, Math.max(0, currentDoc.buffer.getLineCount() - 1));
+        updateCurrentDoc((d) => ({
+          ...d,
+          isModified: true,
+          selection: null,
+          cursor: { line: nextLine, column: 0 },
+        }));
+        return true;
+      }
+
+      const rawRepl = unescapeReplace(replaceText);
+      let processedReplaceText: string;
+      if (target === 'head') {
+        const prefix = options.isRegex ? selText.replace(testRegex, rawRepl) : rawRepl;
+        processedReplaceText = prefix + selText;
+      } else if (target === 'tail') {
+        const suffix = options.isRegex ? selText.replace(testRegex, rawRepl) : rawRepl;
+        processedReplaceText = selText + suffix;
+      } else {
+        processedReplaceText = options.isRegex ? selText.replace(testRegex, rawRepl) : rawRepl;
+      }
+
+      const res = currentDoc.buffer.deleteRange(sel);
+      const newPos = currentDoc.buffer.insert(res.newPos, processedReplaceText);
+      updateCurrentDoc((d) => ({
+        ...d,
+        isModified: true,
+        selection: null,
+        cursor: newPos,
+      }));
+      return true;
+    };
+
+    let replaced = false;
     if (currentDoc.selection) {
-      const selText = currentDoc.buffer.getTextInRange(currentDoc.selection);
-      const testRegex = SearchEngine.buildRegex(options);
-      if (testRegex) {
-        const m = selText.match(testRegex);
-        if (m && m[0] === selText) {
-          pushUndoState();
-          let processedReplaceText = replaceText;
-          if (options.isRegex) {
-            processedReplaceText = processedReplaceText
-              .replace(/\\n/g, '\n')
-              .replace(/\\t/g, '\t')
-              .replace(/\\r/g, '\r');
-            processedReplaceText = selText.replace(testRegex, processedReplaceText);
-          }
-          const res = currentDoc.buffer.deleteRange(currentDoc.selection);
-          const newPos = currentDoc.buffer.insert(res.newPos, processedReplaceText);
-          updateCurrentDoc((d) => ({
-            ...d,
-            isModified: true,
-            selection: null,
-            cursor: newPos,
-          }));
-        }
+      replaced = applyToSelection(currentDoc.selection);
+    }
+
+    // 連続置換 ON かつ現在未選択（または未一致）の場合は次を検索して即座に置換する
+    if (!replaced && extra?.consecutiveReplace && testRegex) {
+      const nextHit = SearchEngine.findNext(currentDoc.buffer, options, currentDoc.cursor, false);
+      if (nextHit) {
+        applyToSelection({
+          start: { line: nextHit.line, column: nextHit.startCol },
+          end: { line: nextHit.endLine ?? nextHit.line, column: nextHit.endCol },
+          isBoxSelect: false,
+        });
       }
     }
+
     handleFindNext(options, false);
   };
 
-  const handleReplaceAll = (options: SearchOptions, replaceText: string) => {
+  const handleReplaceAll = (
+    options: SearchOptions,
+    replaceText: string,
+    extra?: ReplaceExtraOptions
+  ) => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため置換できません');
+      return;
+    }
+    const target = extra?.replaceTarget ?? 'selected';
+    const scope = extra?.replaceScope ?? 'file';
+    const regexRes = SearchEngine.buildRegexWithError(options, 'g');
+    if (!regexRes.regex) {
+      if (regexRes.error) alert(regexRes.error);
+      return;
+    }
+
+    const unescapeReplace = (raw: string) =>
+      options.isRegex
+        ? raw.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r')
+        : raw;
+
+    // 選択範囲内すべて置換
+    if (scope === 'selection' && currentDoc.selection) {
+      const sel = currentDoc.selection;
+      if (target === 'delete') {
+        const sLine = Math.min(sel.start.line, sel.end.line);
+        const eLine = Math.max(sel.start.line, sel.end.line);
+        const matchedLines: number[] = [];
+        for (let l = sLine; l <= eLine; l++) {
+          regexRes.regex.lastIndex = 0;
+          if (regexRes.regex.test(currentDoc.buffer.getLine(l))) {
+            matchedLines.push(l);
+          }
+        }
+        if (matchedLines.length === 0) {
+          alert('選択範囲内に置換対象が見つかりませんでした。(0 行削除)');
+          return;
+        }
+        pushUndoState();
+        currentDoc.buffer.deleteLines(matchedLines);
+        const nextLine = Math.min(sLine, Math.max(0, currentDoc.buffer.getLineCount() - 1));
+        updateCurrentDoc((d) => ({
+          ...d,
+          isModified: true,
+          selection: null,
+          cursor: { line: nextLine, column: 0 },
+        }));
+        alert(`選択範囲内の ${matchedLines.length} 行を削除しました。`);
+        return;
+      }
+
+      const selText = currentDoc.buffer.getTextInRange(sel);
+      const lineRegex = SearchEngine.buildRegex(options, 'gm');
+      if (!lineRegex) return;
+      const rawRepl = unescapeReplace(replaceText);
+      const effectiveRepl =
+        target === 'head'
+          ? options.isRegex
+            ? `${rawRepl}$&`
+            : rawRepl
+          : target === 'tail'
+          ? options.isRegex
+            ? `$&${rawRepl}`
+            : rawRepl
+          : rawRepl;
+
+      let count = 0;
+      let replacedText: string;
+      if (options.isRegex) {
+        const grepRes = replaceTextForGrep(selText, options, effectiveRepl);
+        count = grepRes.replacedCount;
+        replacedText = grepRes.newText;
+      } else {
+        replacedText = selText.replace(lineRegex, (matched) => {
+          count++;
+          if (target === 'head') return rawRepl + matched;
+          if (target === 'tail') return matched + rawRepl;
+          return rawRepl;
+        });
+      }
+
+      if (count === 0) {
+        alert('選択範囲内に置換対象が見つかりませんでした。(0 箇所置換)');
+        return;
+      }
+      pushUndoState();
+      const delRes = currentDoc.buffer.deleteRange(sel);
+      const newPos = currentDoc.buffer.insert(delRes.newPos, replacedText);
+      updateCurrentDoc((d) => ({ ...d, isModified: true, selection: null, cursor: newPos }));
+      alert(`選択範囲内の ${count} 箇所を置換しました。`);
+      return;
+    }
+
+    // ファイル全体: 該当行削除
+    if (target === 'delete') {
+      const lineCount = currentDoc.buffer.getLineCount();
+      const matchedLines: number[] = [];
+      for (let l = 0; l < lineCount; l++) {
+        regexRes.regex.lastIndex = 0;
+        if (regexRes.regex.test(currentDoc.buffer.getLine(l))) {
+          matchedLines.push(l);
+        }
+      }
+      if (matchedLines.length === 0) {
+        alert('削除対象が見つかりませんでした。(0 行削除)');
+        return;
+      }
+      pushUndoState();
+      currentDoc.buffer.deleteLines(matchedLines);
+      updateCurrentDoc((d) => ({
+        ...d,
+        isModified: true,
+        selection: null,
+        cursor: {
+          line: Math.min(d.cursor.line, Math.max(0, currentDoc.buffer.getLineCount() - 1)),
+          column: 0,
+        },
+      }));
+      alert(`${matchedLines.length} 行を削除しました。`);
+      return;
+    }
+
+    // ファイル全体: 選択部分の先頭/末尾に挿入
+    if (target === 'head' || target === 'tail') {
+      const rawRepl = unescapeReplace(replaceText);
+      const lineCount = currentDoc.buffer.getLineCount();
+      let totalCount = 0;
+      const updates: Array<{ line: number; text: string }> = [];
+      for (let l = 0; l < lineCount; l++) {
+        const lineText = currentDoc.buffer.getLine(l);
+        if (options.isRegex) {
+          const effRepl = target === 'head' ? `${rawRepl}$&` : `$&${rawRepl}`;
+          const res = replaceTextForGrep(lineText, options, effRepl);
+          if (res.replacedCount > 0) {
+            totalCount += res.replacedCount;
+            updates.push({ line: l, text: res.newText });
+          }
+        } else {
+          regexRes.regex.lastIndex = 0;
+          let lineHits = 0;
+          const nextLine = lineText.replace(regexRes.regex, (matched) => {
+            lineHits++;
+            return target === 'head' ? rawRepl + matched : matched + rawRepl;
+          });
+          if (lineHits > 0) {
+            totalCount += lineHits;
+            updates.push({ line: l, text: nextLine });
+          }
+        }
+      }
+      if (totalCount === 0) {
+        alert('置換対象が見つかりませんでした。(0 箇所置換)');
+        return;
+      }
+      pushUndoState();
+      for (const u of updates) {
+        currentDoc.buffer.replaceLine(u.line, u.text);
+      }
+      updateCurrentDoc((d) => ({ ...d, isModified: true, selection: null }));
+      alert(`${totalCount} 箇所を置換しました。`);
+      return;
+    }
+
+    // ファイル全体: 通常のすべて置換
     const fullText = currentDoc.buffer.getText();
     const matchCount = SearchEngine.countMatches(fullText, options);
     if (matchCount === 0) {
@@ -2595,8 +2982,13 @@ export const App: React.FC = () => {
     alert(`${count} 箇所を置換しました。`);
   };
 
-  // テキスト変換・整形ハンドラ (サクラエディタ仕様: 選択範囲優先)
+  // テキスト変換・整形ハンドラ (サクラエディタ仕様: 選択範囲優先・ビューモード保護・矩形表示桁対応)
   const applyTransform = (transformFn: (text: string) => string) => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
+    const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
     if (currentDoc.selection) {
       pushUndoState();
       if (
@@ -2604,17 +2996,18 @@ export const App: React.FC = () => {
         currentDoc.selection.boxStartCol !== undefined &&
         currentDoc.selection.boxEndCol !== undefined
       ) {
-        // 矩形選択範囲に対する変換
+        // 矩形選択範囲に対する変換（表示桁単位で正確にスライス）
         const sLine = Math.min(currentDoc.selection.start.line, currentDoc.selection.end.line);
         const eLine = Math.max(currentDoc.selection.start.line, currentDoc.selection.end.line);
         const sCol = Math.min(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
         const eCol = Math.max(currentDoc.selection.boxStartCol, currentDoc.selection.boxEndCol);
         for (let l = sLine; l <= eLine; l++) {
           const lineText = currentDoc.buffer.getLine(l);
-          if (sCol < lineText.length) {
-            const left = lineText.substring(0, sCol);
-            const mid = lineText.substring(sCol, Math.min(eCol, lineText.length));
-            const right = lineText.substring(Math.min(eCol, lineText.length));
+          const { startIdx, endIdx } = TextBuffer.visualColsToCharRange(lineText, sCol, eCol, tabSize);
+          if (startIdx < endIdx) {
+            const left = lineText.substring(0, startIdx);
+            const mid = lineText.substring(startIdx, endIdx);
+            const right = lineText.substring(endIdx);
             const transformed = transformFn(mid);
             currentDoc.buffer.replaceLine(l, left + transformed + right);
           }
@@ -2628,7 +3021,7 @@ export const App: React.FC = () => {
           start = end;
           end = tmp;
         }
-        const selText = currentDoc.buffer.getTextInRange(currentDoc.selection);
+        const selText = currentDoc.buffer.getTextInRange(currentDoc.selection, tabSize);
         const transformed = transformFn(selText);
         currentDoc.buffer.deleteRange(currentDoc.selection);
         const newEnd = currentDoc.buffer.insert(start, transformed);
@@ -2650,6 +3043,10 @@ export const App: React.FC = () => {
   };
 
   const applyLineTransform = (lineTransformFn: (lines: string[]) => string[]) => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
     pushUndoState();
     const lineCount = currentDoc.buffer.getLineCount();
     const lines: string[] = [];
@@ -2664,6 +3061,10 @@ export const App: React.FC = () => {
 
   // 行の二重化 (Ctrl+D)
   const duplicateCurrentLine = () => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
     pushUndoState();
     if (isRecordingMacro) macroRecorderRef.current.record('S_DuplicateLine(0);');
     const curLine = currentDoc.buffer.getLine(currentDoc.cursor.line);
@@ -2709,6 +3110,10 @@ export const App: React.FC = () => {
 
   // ブックマーク行の削除 (Delete Bookmarked Lines)
   const handleDeleteBookmarkedLines = () => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
     const bmLines = currentDoc.bookmarkManager.getBookmarkedLines();
     if (bmLines.length === 0) {
       alert('ブックマークが設定されている行はありません。');
@@ -2785,6 +3190,10 @@ export const App: React.FC = () => {
 
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のためマクロ編集は実行できません');
+      return;
+    }
     let clipboardText = '';
     try {
       clipboardText = await navigator.clipboard.readText();
@@ -2825,7 +3234,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       alert(`マクロ実行エラー: ${err.message}`);
     }
-  }, [pushUndoState, currentDoc, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting]);
+  }, [pushUndoState, currentDoc, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, showStatusNotification]);
 
   // キーマクロの直接読み込み (ツール -> キーマクロの読み込み / Ctrl+Shift+L で即実行可能)
   const handleLoadKeyMacroFile = useCallback(() => {
@@ -3011,8 +3420,8 @@ export const App: React.FC = () => {
         break;
       }
       case 'close': handleCloseTab(activeTabId); break;
-      case 'close-untitled': handleCloseTab(activeTabId); handleNew(); break;
-      case 'close-open': handleCloseTab(activeTabId); handleOpen(); break;
+      case 'close-untitled': handleCloseTab(activeTabId, false, () => handleNew()); break;
+      case 'close-open': handleCloseTab(activeTabId, false, () => { void handleOpen(); }); break;
       case 'print': window.print(); break;
       case 'print-prev': setIsPrintPreviewOpen(true); break;
       case 'print-setup': setIsPageSetupOpen(true); break;
@@ -3076,8 +3485,15 @@ export const App: React.FC = () => {
       case 'copy-crlf': handleCopyCrlf(); break;
       case 'copy-wrap-nl': handleCopyWrap(); break;
       case 'box-paste': handleBoxPaste(); break;
-      case 'word-complete': inputBridgeRef.current?.focus(); break;
+      case 'word-complete':
+        inputBridgeRef.current?.focus();
+        window.dispatchEvent(new Event('sakura-trigger-word-complete'));
+        break;
       case 'ins-datetime': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
         pushUndoState();
         const formatStr = commonSettings.format.dateTimeFormat || 'YYYY/MM/DD HH:mm:ss';
         const d = new Date();
@@ -3093,13 +3509,23 @@ export const App: React.FC = () => {
         updateCurrentDoc((d) => ({ ...d, isModified: true }));
         break;
       }
-      case 'ins-num': setIsNumberingOpen(true); break;
+      case 'ins-num':
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        setIsNumberingOpen(true);
+        break;
       case 'ins-quote': {
         const quote = commonSettings.format.quoteString ?? '> ';
         applyLineTransform((lines) => lines.map((l) => quote + l));
         break;
       }
       case 'ins-filename': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
         pushUndoState();
         currentDoc.buffer.insert(currentDoc.cursor, currentDoc.title);
         updateCurrentDoc((d) => ({ ...d, isModified: true }));
@@ -3107,11 +3533,16 @@ export const App: React.FC = () => {
       }
       case 'dup-line': duplicateCurrentLine(); break;
       case 'del-line': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
         pushUndoState();
         if (isRecordingMacro) macroRecorderRef.current.record('S_DeleteLine(0);');
         const l = currentDoc.cursor.line;
-        currentDoc.buffer.deleteRange({ start: { line: l, column: 0 }, end: { line: l + 1, column: 0 }, isBoxSelect: false });
-        updateCurrentDoc((d) => ({ ...d, isModified: true }));
+        currentDoc.buffer.deleteLines([l]);
+        const nextLine = Math.min(l, Math.max(0, currentDoc.buffer.getLineCount() - 1));
+        updateCurrentDoc((d) => ({ ...d, isModified: true, cursor: { line: nextLine, column: 0 }, selection: null }));
         break;
       }
       case 'trim-head': if (isRecordingMacro) macroRecorderRef.current.record('S_LTrim(0);'); applyLineTransform(TextTransform.trimLineStart); break;
@@ -3361,18 +3792,27 @@ export const App: React.FC = () => {
   };
 
   const handleExecuteCommandRef = useRef(handleExecuteCommand);
+  const commonSettingsRef = useRef(commonSettings);
+  const executeRegisteredMacroRef = useRef(executeRegisteredMacro);
   useEffect(() => {
     handleExecuteCommandRef.current = handleExecuteCommand;
+    commonSettingsRef.current = commonSettings;
+    executeRegisteredMacroRef.current = executeRegisteredMacro;
   });
 
-  // グローバルショートカット & マクロ & カスタムキーバインド判定
+  // グローバルショートカット & マクロ & カスタムキーバインド判定 (マウント時1回のみ登録しカーソル移動時の再登録を抑止)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
-      // F5 / Ctrl+F5 によるブラウザ再読み込みの確実な防止 & 再読込(開き直す)実行 (P2-4是正)
-      if (e.key === 'F5') {
+      // F5 / Shift+F5 / Ctrl+F5 によるブラウザ再読み込みの確実な防止
+      // 本家 Ver. 2.4.3.7173 標準: F5 = 再描画、Shift+F5 / Ctrl+F5 = 開き直す
+      if (e.key === 'F5' && !e.altKey) {
         e.preventDefault();
-        handleExecuteCommandRef.current('ro-revert');
+        if (e.shiftKey || e.ctrlKey) {
+          handleExecuteCommandRef.current('ro-revert');
+        } else {
+          handleExecuteCommandRef.current('redraw');
+        }
         return;
       }
       // エディタ入力層 (InputBridge) が処理済みのキーは二重実行しない
@@ -3405,8 +3845,10 @@ export const App: React.FC = () => {
       parts.push(k);
       const pressedCombo = parts.join('+');
 
+      const latestSettings = commonSettingsRef.current;
+
       // 2. 登録マクロの個別ショートカット判定
-      for (const macro of commonSettings.macros) {
+      for (const macro of latestSettings.macros) {
         if (macro.shortcut) {
           const normMacro = macro.shortcut.replace(/ /g, '').toUpperCase();
           if (normMacro === pressedCombo.toUpperCase()) {
@@ -3414,7 +3856,7 @@ export const App: React.FC = () => {
             if (macro.path === '(RecKeyMacro)') handleExecuteCommandRef.current('macro-rec');
             else if (macro.path === '(ExecKeyMacro)') handleExecuteCommandRef.current('macro-play');
             else {
-              executeRegisteredMacro(macro);
+              executeRegisteredMacroRef.current(macro);
             }
             return;
           }
@@ -3422,7 +3864,7 @@ export const App: React.FC = () => {
       }
 
       // 3. 共通設定のカスタムキーバインド (keyBindings) 判定
-      for (const [cmdId, boundKey] of Object.entries(commonSettings.keyBindings)) {
+      for (const [cmdId, boundKey] of Object.entries(latestSettings.keyBindings)) {
         if (boundKey && boundKey.replace(/ /g, '').toUpperCase() === pressedCombo.toUpperCase()) {
           e.preventDefault();
           handleExecuteCommandRef.current(cmdId);
@@ -3430,7 +3872,7 @@ export const App: React.FC = () => {
         }
       }
 
-      // 4. サクラエディタ標準デフォルトショートカット
+      // 4. サクラエディタ Ver. 2.4.3.7173 標準デフォルトショートカット（FunctionKeyBar と完全一致）
       const defaultMap: Record<string, string> = {
         'Ctrl+Z': 'undo',
         'Ctrl+Y': 'redo',
@@ -3442,26 +3884,49 @@ export const App: React.FC = () => {
         'Ctrl+O': 'open',
         'Ctrl+N': 'new',
         'Ctrl+F': 'find',
+        'F1': 'about',
+        'Shift+F1': 'command-list',
+        'Ctrl+F1': 'prop',
+        'F2': 'bm-next',
+        'Shift+F2': 'bm-prev',
+        'Ctrl+F2': 'bm-toggle',
         'F3': 'find-next',
         'Shift+F3': 'find-prev',
-        'Ctrl+R': 'replace',
-        'F5': 'ro-revert',
-        'Ctrl+F5': 'ro-revert',
         'Ctrl+F3': 'toggle-search-mark',
         'Ctrl+Shift+F3': 'search-start-pos',
         'Shift+Ctrl+F3': 'search-start-pos',
-        'Ctrl+G': 'grep',
-        'Ctrl+J': 'jump',
+        'F4': 'split-h-toggle',
+        'Shift+F4': 'split-v-toggle',
+        'Ctrl+F4': 'close',
+        'Alt+F4': 'exit-all-edit',
+        'F5': 'redraw',
+        'Shift+F5': 'ro-revert',
+        'Ctrl+F5': 'ro-revert',
+        'F6': 'select-word',
+        'Shift+F6': 'select-line',
+        'Ctrl+F6': 'to-lower',
+        'F7': 'cut',
+        'Shift+F7': 'diff-prev',
+        'Ctrl+F7': 'to-upper',
+        'F8': 'copy',
+        'Shift+F8': 'copy-crlf',
+        'Ctrl+F8': 'to-half',
+        'F9': 'paste',
+        'Shift+F9': 'copy-wrap-nl',
+        'Ctrl+F9': 'to-kana',
+        'F10': 'to-half-kana',
+        'Shift+F10': 'command-list',
+        'Ctrl+F10': 'to-hira',
         'F11': 'outline',
+        'Shift+F11': 'bm-toggle',
+        'Ctrl+F11': 'to-full-kana',
         'F12': 'tag-jump',
         'Shift+F12': 'tag-jump-back',
-        'Shift+F11': 'bm-toggle',
-        'Ctrl+F2': 'bm-toggle',
-        'F2': 'bm-next',
-        'Shift+F2': 'bm-prev',
+        'Ctrl+F12': 'to-full-hira',
+        'Ctrl+R': 'replace',
+        'Ctrl+G': 'grep',
+        'Ctrl+J': 'jump',
         'Ctrl+Enter': 'diff-cmp',
-        'F7': 'diff-next',
-        'Shift+F7': 'diff-prev',
         'Ctrl+[': 'match-bracket',
         'Ctrl+Shift+M': 'macro-rec',
         'Ctrl+Shift+L': 'macro-play',
@@ -3478,18 +3943,12 @@ export const App: React.FC = () => {
         'Ctrl+B': 'browse',
         'Alt+Enter': 'prop',
         'Ctrl+W': 'close',
-        'Ctrl+F4': 'close',
         'Ctrl+Tab': 'next-tab',
         'Ctrl+Shift+Tab': 'prev-tab',
         'Shift+Ctrl+Tab': 'prev-tab',
         'Ctrl+Alt+F5': 'tab-to-space',
         'Shift+Ctrl+Alt+F5': 'space-to-tab',
         'Ctrl+Shift+Alt+F5': 'space-to-tab',
-        'Ctrl+F6': 'to-lower',
-        'Ctrl+F7': 'to-upper',
-        'Ctrl+F8': 'to-half',
-        'Ctrl+F9': 'to-kana',
-        'Ctrl+F10': 'to-hira',
         'Ctrl+1': 'toggle-toolbar',
         'Ctrl+2': 'toggle-fnkey',
         'Ctrl+3': 'toggle-statusbar',
@@ -3515,12 +3974,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [
-    commonSettings,
-    currentDoc,
-    updateCurrentDoc,
-    executeRegisteredMacro,
-  ]);
+  }, []);
 
   // メニュー構造（サクラエディタ Windows版 画面準拠・完全再現）
   const menuGroups: MenuGroup[] = [
@@ -3537,8 +3991,8 @@ export const App: React.FC = () => {
         { id: 'f-sep1', label: '', separator: true },
         { id: 'save-close', label: '保存して閉じる(E)', icon: <SaveCloseIcon size={16} />, action: () => { saveDocument(currentDoc, false).then((ok) => { if (ok) handleCloseTab(activeTabId, true); }); } },
         { id: 'close', label: '閉じる(C)', shortcut: 'Ctrl+F4', icon: <CloseIcon size={16} />, action: () => handleCloseTab(activeTabId) },
-        { id: 'close-untitled', label: '閉じて(無題)(R)', icon: <CloseUntitledIcon size={16} />, action: () => { handleCloseTab(activeTabId); handleNew(); } },
-        { id: 'close-open', label: '閉じて開く(L)...', shortcut: 'Shift+Ctrl+F4', icon: <CloseOpenIcon size={16} />, action: () => { handleCloseTab(activeTabId); handleOpen(); } },
+        { id: 'close-untitled', label: '閉じて(無題)(R)', icon: <CloseUntitledIcon size={16} />, action: () => { handleCloseTab(activeTabId, false, () => handleNew()); } },
+        { id: 'close-open', label: '閉じて開く(L)...', shortcut: 'Shift+Ctrl+F4', icon: <CloseOpenIcon size={16} />, action: () => { handleCloseTab(activeTabId, false, () => { void handleOpen(); }); } },
         {
           id: 'reopen',
           label: '開き直す(W)',
@@ -4199,8 +4653,16 @@ export const App: React.FC = () => {
       children: it.children ? applyMenuVisualPrefs(it.children) : undefined,
     }));
 
-  const isCustomizedMainMenu =
-    JSON.stringify(commonSettings.mainMenu.tree) !== JSON.stringify(DEFAULT_MAIN_MENU_TREE);
+  const isCustomizedMainMenu = useMemo(
+    () => JSON.stringify(commonSettings.mainMenu.tree) !== JSON.stringify(DEFAULT_MAIN_MENU_TREE),
+    [commonSettings.mainMenu.tree]
+  );
+
+  // ファイルツリー用のブックマーク一覧 (ツリー非表示時・カーソル移動時の毎レンダー再計算を抑止)
+  const fileTreeBookmarks = useMemo(() => {
+    void bookmarkVersion;
+    return isTreeOpen ? currentDoc.bookmarkManager.getBookmarkedLines() : [];
+  }, [isTreeOpen, currentDoc.bookmarkManager, bookmarkVersion]);
 
   let effectiveMenuGroups: MenuGroup[];
   if (!isCustomizedMainMenu) {
@@ -4419,6 +4881,9 @@ export const App: React.FC = () => {
           onNewTab={handleNew}
           showCloseButton={commonSettings.tabbar.showCloseButton}
           showModifiedMarker={commonSettings.tabbar.showModifiedMarker}
+          equalWidth={commonSettings.tabbar.equalWidth}
+          multiLine={commonSettings.tabbar.multiLine}
+          mouseWheelSwitch={commonSettings.tabbar.mouseWheelSwitch}
           position="top"
         />
       )}
@@ -4436,7 +4901,7 @@ export const App: React.FC = () => {
             const doc = tabs.find((t) => t.id === id);
             if (doc) setActiveTypeId(doc.typeSettingId || detectTypeFromFilename(doc.title, doc.buffer.getText()));
           }}
-          bookmarkedLines={currentDoc.bookmarkManager.getBookmarkedLines()}
+          bookmarkedLines={fileTreeBookmarks}
           onJumpToLine={(line) => updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 } }))}
         />
 
@@ -4507,6 +4972,10 @@ export const App: React.FC = () => {
                     onBookmarkChange={notifyBookmarkChanged}
                     customContextMenu={commonSettings.custMenu.menus[1]}
                     onExecuteContextCommand={handleExecuteCommand}
+                    wheelScrollLines={commonSettings.general.scrollLines}
+                    wheelPageModifier={commonSettings.general.wheelPageScrollModifier}
+                    wheelHorizModifier={commonSettings.general.wheelHorizontalScrollModifier}
+                    customKeyBindings={commonSettings.keyBindings}
                     syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.topRowV : undefined}
                     syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.leftColH : undefined}
                     onScrollViewport={(top, left) =>
@@ -4566,6 +5035,10 @@ export const App: React.FC = () => {
                     onBookmarkChange={notifyBookmarkChanged}
                     customContextMenu={commonSettings.custMenu.menus[1]}
                     onExecuteContextCommand={handleExecuteCommand}
+                    wheelScrollLines={commonSettings.general.scrollLines}
+                    wheelPageModifier={commonSettings.general.wheelPageScrollModifier}
+                    wheelHorizModifier={commonSettings.general.wheelHorizontalScrollModifier}
+                    customKeyBindings={commonSettings.keyBindings}
                     syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.topRowV : undefined}
                     syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.rightColH : undefined}
                     onScrollViewport={(top, left) =>
@@ -4631,6 +5104,10 @@ export const App: React.FC = () => {
                     onBookmarkChange={notifyBookmarkChanged}
                     customContextMenu={commonSettings.custMenu.menus[1]}
                     onExecuteContextCommand={handleExecuteCommand}
+                    wheelScrollLines={commonSettings.general.scrollLines}
+                    wheelPageModifier={commonSettings.general.wheelPageScrollModifier}
+                    wheelHorizModifier={commonSettings.general.wheelHorizontalScrollModifier}
+                    customKeyBindings={commonSettings.keyBindings}
                     syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.bottomRowV : undefined}
                     syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.leftColH : undefined}
                     onScrollViewport={(top, left) =>
@@ -4690,6 +5167,10 @@ export const App: React.FC = () => {
                     onBookmarkChange={notifyBookmarkChanged}
                     customContextMenu={commonSettings.custMenu.menus[1]}
                     onExecuteContextCommand={handleExecuteCommand}
+                    wheelScrollLines={commonSettings.general.scrollLines}
+                    wheelPageModifier={commonSettings.general.wheelPageScrollModifier}
+                    wheelHorizModifier={commonSettings.general.wheelHorizontalScrollModifier}
+                    customKeyBindings={commonSettings.keyBindings}
                     syncedScrollTop={commonSettings.window.syncSplitVScroll ? paneScrolls.bottomRowV : undefined}
                     syncedScrollLeft={commonSettings.window.syncSplitHScroll ? paneScrolls.rightColH : undefined}
                     onScrollViewport={(top, left) =>
@@ -4758,6 +5239,10 @@ export const App: React.FC = () => {
                   onBookmarkChange={notifyBookmarkChanged}
                   customContextMenu={commonSettings.custMenu.menus[1]}
                   onExecuteContextCommand={handleExecuteCommand}
+                  wheelScrollLines={commonSettings.general.scrollLines}
+                  wheelPageModifier={commonSettings.general.wheelPageScrollModifier}
+                  wheelHorizModifier={commonSettings.general.wheelHorizontalScrollModifier}
+                  customKeyBindings={commonSettings.keyBindings}
                   syncedScrollTop={
                     splitMode === 'vertical' && commonSettings.window.syncSplitVScroll
                       ? paneScrolls.topRowV
@@ -4851,6 +5336,10 @@ export const App: React.FC = () => {
                       onBookmarkChange={notifyBookmarkChanged}
                       customContextMenu={commonSettings.custMenu.menus[1]}
                       onExecuteContextCommand={handleExecuteCommand}
+                      wheelScrollLines={commonSettings.general.scrollLines}
+                      wheelPageModifier={commonSettings.general.wheelPageScrollModifier}
+                      wheelHorizModifier={commonSettings.general.wheelHorizontalScrollModifier}
+                      customKeyBindings={commonSettings.keyBindings}
                       syncedScrollTop={
                         splitMode === 'vertical' && commonSettings.window.syncSplitVScroll
                           ? paneScrolls.topRowV
@@ -4896,6 +5385,9 @@ export const App: React.FC = () => {
           onNewTab={handleNew}
           showCloseButton={commonSettings.tabbar.showCloseButton}
           showModifiedMarker={commonSettings.tabbar.showModifiedMarker}
+          equalWidth={commonSettings.tabbar.equalWidth}
+          multiLine={commonSettings.tabbar.multiLine}
+          mouseWheelSwitch={commonSettings.tabbar.mouseWheelSwitch}
           position="bottom"
         />
       )}
@@ -5162,15 +5654,22 @@ export const App: React.FC = () => {
               isOpen={isFontOpen}
               currentFontFamily={activeTypeSetting.fontFamily}
               currentFontSize={activeTypeSetting.fontSize}
+              currentBold={!!activeTypeSetting.colorSettings?.text?.bold}
               onClose={() => { setIsFontOpen(false); restoreEditorFocus(); }}
-              onApply={(fontFamily, fontSize) => {
+              onApply={(fontFamily, fontSize, style) => {
                 // 本家サクラエディタ準拠: 共通フォントは「タイプ別フォントを使用しない」全タイプへ単一フォントとして反映
                 setTypeSettingsList((prev) => {
-                  const next = prev.map((t) =>
-                    !t.useTypeFont || t.id === activeTypeId
-                      ? { ...t, fontFamily, fontSize }
-                      : t
-                  );
+                  const next = prev.map((t) => {
+                    if (t.useTypeFont && t.id !== activeTypeId) return t;
+                    const nextColors =
+                      style && t.colorSettings?.text
+                        ? {
+                            ...t.colorSettings,
+                            text: { ...t.colorSettings.text, bold: style.bold },
+                          }
+                        : t.colorSettings;
+                    return { ...t, fontFamily, fontSize, colorSettings: nextColors };
+                  });
                   try {
                     localStorage.setItem('sakura_type_settings', JSON.stringify(next));
                   } catch {}
@@ -5234,10 +5733,37 @@ export const App: React.FC = () => {
               isOpen={isJumpOpen}
               totalLines={currentDoc.buffer.getLineCount()}
               currentLine={currentDoc.cursor.line}
+              buffer={currentDoc.buffer}
               onClose={() => { setIsJumpOpen(false); restoreEditorFocus(); }}
-              onJump={(line) => {
-                if (isRecordingMacro) macroRecorderRef.current.record(`S_Jump(${line}, 1);`);
-                updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 }, selection: null }));
+              onJump={(line, isCRLFLine = true) => {
+                if (isRecordingMacro) {
+                  macroRecorderRef.current.record(`S_Jump(${line}, ${isCRLFLine ? 1 : 0});`);
+                }
+                if (!isCRLFLine) {
+                  // 折り返し単位の行番号ジャンプ
+                  const eng = new LayoutEngine(activeTypeSetting.wrapConfig);
+                  const lm = new LineMap(currentDoc.buffer, eng);
+                  const totalVisual = Math.max(1, lm.getVisualLineCount());
+                  const targetRow = Math.min(Math.max(0, line - 1), totalVisual - 1);
+                  const span = lm.getSpan(targetRow);
+                  if (span) {
+                    updateCurrentDoc((d) => ({
+                      ...d,
+                      cursor: { line: span.logicalLine, column: span.startCharIndex },
+                      selection: null,
+                    }));
+                    return;
+                  }
+                }
+                const clampedLine = Math.min(
+                  Math.max(0, line - 1),
+                  Math.max(0, currentDoc.buffer.getLineCount() - 1)
+                );
+                updateCurrentDoc((d) => ({
+                  ...d,
+                  cursor: { line: clampedLine, column: 0 },
+                  selection: null,
+                }));
               }}
             />
           )}
@@ -5245,11 +5771,17 @@ export const App: React.FC = () => {
           {isNumberingOpen && (
             <NumberingDialog
               isOpen={isNumberingOpen}
-              selectedLineCount={1}
+              selectedLineCount={Math.max(1, selectedInfo.lines)}
               onClose={() => { setIsNumberingOpen(false); restoreEditorFocus(); }}
               onInsert={(seq) => {
                 pushUndoState();
-                const textToInsert = seq.join('\r\n');
+                const eol =
+                  currentDoc.lineEnding === 'LF'
+                    ? '\n'
+                    : currentDoc.lineEnding === 'CR'
+                    ? '\r'
+                    : '\r\n';
+                const textToInsert = seq.join(eol);
                 currentDoc.buffer.insert(currentDoc.cursor, textToInsert);
                 updateCurrentDoc((d) => ({ ...d, isModified: true }));
               }}
@@ -5274,6 +5806,8 @@ export const App: React.FC = () => {
               title={currentDoc.title}
               pageSetup={pageSetup}
               wrapColumn={activeTypeSetting.wrapConfig.wrapColumn}
+              fontFamily={activeTypeSetting.fontFamily}
+              fontSize={activeTypeSetting.fontSize}
             />
           )}
 

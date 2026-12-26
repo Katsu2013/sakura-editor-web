@@ -10,6 +10,104 @@ export interface DecodedResult {
 
 export class CharEncoding {
   /**
+   * 単一 charCodeAt ループで主要な改行コードを高速・正確に判定する
+   * （先頭 '\n' や末尾 '\r' の見落とし・3回の正規表現全走査を排除）
+   */
+  private static detectLineEnding(text: string): LineEnding {
+    let crlfCount = 0;
+    let lfCount = 0;
+    let crCount = 0;
+    const len = text.length;
+    for (let i = 0; i < len; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 13) { // '\r'
+        if (i + 1 < len && text.charCodeAt(i + 1) === 10) {
+          crlfCount++;
+          i++;
+        } else {
+          crCount++;
+        }
+      } else if (code === 10) { // '\n'
+        lfCount++;
+      }
+    }
+    if (lfCount > crlfCount && lfCount > crCount) return 'LF';
+    if (crCount > crlfCount && crCount > lfCount) return 'CR';
+    return 'CRLF';
+  }
+
+  /**
+   * UTF-8 / UTF-16LE / UTF-16BE はブラウザ組み込み TextDecoder で高速・省メモリデコード
+   */
+  private static decodeBytes(
+    buffer: Uint8Array,
+    encoding: CharacterEncoding,
+    stripBom: boolean
+  ): string {
+    let data = buffer;
+    if (stripBom) {
+      if (encoding === 'UTF-8-BOM' && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+        data = buffer.subarray(3);
+      } else if (encoding === 'UTF-16LE' && buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+        data = buffer.subarray(2);
+      } else if (encoding === 'UTF-16BE' && buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+        data = buffer.subarray(2);
+      }
+    }
+
+    if (typeof TextDecoder !== 'undefined') {
+      if (encoding === 'UTF-8' || encoding === 'UTF-8-BOM') {
+        try {
+          return new TextDecoder('utf-8', { fatal: false }).decode(data);
+        } catch {
+          // fallback below
+        }
+      } else if (encoding === 'UTF-16LE') {
+        try {
+          return new TextDecoder('utf-16le', { fatal: false }).decode(data);
+        } catch {
+          // fallback below
+        }
+      } else if (encoding === 'UTF-16BE') {
+        try {
+          return new TextDecoder('utf-16be', { fatal: false }).decode(data);
+        } catch {
+          // fallback below
+        }
+      }
+    }
+
+    let fromEnc: Encoding.Encoding = 'UTF8';
+    switch (encoding) {
+      case 'UTF-8-BOM':
+      case 'UTF-8':
+        fromEnc = 'UTF8';
+        break;
+      case 'Shift_JIS':
+        fromEnc = 'SJIS';
+        break;
+      case 'EUC-JP':
+        fromEnc = 'EUCJP';
+        break;
+      case 'ISO-2022-JP':
+        fromEnc = 'JIS';
+        break;
+      case 'UTF-16LE':
+        fromEnc = 'UTF16LE';
+        break;
+      case 'UTF-16BE':
+        fromEnc = 'UTF16BE';
+        break;
+    }
+
+    const unicodeArray = Encoding.convert(data, {
+      to: 'UNICODE',
+      from: fromEnc,
+    });
+    return Encoding.codeToString(unicodeArray);
+  }
+
+  /**
    * バイナリデータ（Uint8Array / ArrayBuffer）から文字コードと改行コードを自動判定してデコード
    */
   public static decode(buffer: Uint8Array): DecodedResult {
@@ -53,62 +151,8 @@ export class CharEncoding {
       }
     }
 
-    // デコード実行
-    let unicodeArray: number[];
-    if (detectedEncoding === 'UTF-8-BOM') {
-      unicodeArray = Encoding.convert(buffer.subarray(3), {
-        to: 'UNICODE',
-        from: 'UTF8',
-      });
-    } else if (detectedEncoding === 'Shift_JIS') {
-      unicodeArray = Encoding.convert(buffer, {
-        to: 'UNICODE',
-        from: 'SJIS',
-      });
-    } else if (detectedEncoding === 'EUC-JP') {
-      unicodeArray = Encoding.convert(buffer, {
-        to: 'UNICODE',
-        from: 'EUCJP',
-      });
-    } else if (detectedEncoding === 'ISO-2022-JP') {
-      unicodeArray = Encoding.convert(buffer, {
-        to: 'UNICODE',
-        from: 'JIS',
-      });
-    } else if (detectedEncoding === 'UTF-16LE') {
-      const data = hasBom ? buffer.subarray(2) : buffer;
-      unicodeArray = Encoding.convert(data, {
-        to: 'UNICODE',
-        from: 'UTF16LE',
-      });
-    } else if (detectedEncoding === 'UTF-16BE') {
-      const data = hasBom ? buffer.subarray(2) : buffer;
-      unicodeArray = Encoding.convert(data, {
-        to: 'UNICODE',
-        from: 'UTF16BE',
-      });
-    } else {
-      unicodeArray = Encoding.convert(buffer, {
-        to: 'UNICODE',
-        from: 'AUTO',
-      });
-    }
-
-    const text = Encoding.codeToString(unicodeArray);
-
-    // 3. 主要な改行コードの判定
-    let lineEnding: LineEnding = 'CRLF';
-    const crlfCount = (text.match(/\r\n/g) || []).length;
-    const lfCount = (text.match(/[^\r]\n/g) || []).length;
-    const crCount = (text.match(/\r[^\n]/g) || []).length;
-
-    if (lfCount > crlfCount && lfCount > crCount) {
-      lineEnding = 'LF';
-    } else if (crCount > crlfCount && crCount > lfCount) {
-      lineEnding = 'CR';
-    } else {
-      lineEnding = 'CRLF';
-    }
+    const text = CharEncoding.decodeBytes(buffer, detectedEncoding, hasBom);
+    const lineEnding = CharEncoding.detectLineEnding(text);
 
     return {
       text,
@@ -122,81 +166,43 @@ export class CharEncoding {
    * 指定した文字コードで強制デコード
    */
   public static decodeWithEncoding(buffer: Uint8Array, encoding: CharacterEncoding): DecodedResult {
-    let fromEnc: Encoding.Encoding = 'AUTO';
-    let subBuffer = buffer;
+    const hasBom =
+      (encoding === 'UTF-8-BOM' && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) ||
+      (encoding === 'UTF-16LE' && buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) ||
+      (encoding === 'UTF-16BE' && buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff);
 
-    switch (encoding) {
-      case 'UTF-8-BOM':
-        fromEnc = 'UTF8';
-        if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
-          subBuffer = buffer.subarray(3);
-        }
-        break;
-      case 'UTF-8':
-        fromEnc = 'UTF8';
-        break;
-      case 'Shift_JIS':
-        fromEnc = 'SJIS';
-        break;
-      case 'EUC-JP':
-        fromEnc = 'EUCJP';
-        break;
-      case 'ISO-2022-JP':
-        fromEnc = 'JIS';
-        break;
-      case 'UTF-16LE':
-        fromEnc = 'UTF16LE';
-        break;
-      case 'UTF-16BE':
-        fromEnc = 'UTF16BE';
-        break;
-      default:
-        fromEnc = 'AUTO';
-        break;
-    }
-
-    const unicodeArray = Encoding.convert(subBuffer, {
-      to: 'UNICODE',
-      from: fromEnc,
-    });
-    const text = Encoding.codeToString(unicodeArray);
-
-    let lineEnding: LineEnding = 'CRLF';
-    const crlfCount = (text.match(/\r\n/g) || []).length;
-    const lfCount = (text.match(/[^\r]\n/g) || []).length;
-    const crCount = (text.match(/\r[^\n]/g) || []).length;
-
-    if (lfCount > crlfCount && lfCount > crCount) {
-      lineEnding = 'LF';
-    } else if (crCount > crlfCount && crCount > lfCount) {
-      lineEnding = 'CR';
-    } else {
-      lineEnding = 'CRLF';
-    }
+    const text = CharEncoding.decodeBytes(buffer, encoding, hasBom);
+    const lineEnding = CharEncoding.detectLineEnding(text);
 
     return {
       text,
       encoding,
       lineEnding,
-      hasBom: encoding === 'UTF-8-BOM',
+      hasBom: hasBom || encoding === 'UTF-8-BOM',
     };
   }
 
   /**
    * テキストを指定文字コードのバイナリ（Uint8Array）にエンコード
+   * options.bom を明示指定すれば UTF-16LE / UTF-16BE でも BOM 有無を切り替え可能
    */
-  public static encode(text: string, targetEncoding: CharacterEncoding): Uint8Array {
-    let fromEncoding: Encoding.Encoding = 'UNICODE';
+  public static encode(
+    text: string,
+    targetEncoding: CharacterEncoding,
+    options?: { bom?: boolean }
+  ): Uint8Array {
+    const fromEncoding: Encoding.Encoding = 'UNICODE';
     let toEncoding: Encoding.Encoding = 'UTF8';
     let addBom = false;
 
     switch (targetEncoding) {
       case 'UTF-8-BOM':
         toEncoding = 'UTF8';
-        addBom = true;
+        addBom = options?.bom ?? true;
         break;
       case 'UTF-8':
         toEncoding = 'UTF8';
+        addBom = options?.bom ?? false;
         break;
       case 'Shift_JIS':
         toEncoding = 'SJIS';
@@ -209,12 +215,26 @@ export class CharEncoding {
         break;
       case 'UTF-16LE':
         toEncoding = 'UTF16LE';
-        addBom = true;
+        addBom = options?.bom ?? true;
         break;
       case 'UTF-16BE':
         toEncoding = 'UTF16BE';
-        addBom = true;
+        addBom = options?.bom ?? true;
         break;
+    }
+
+    // UTF-8 はブラウザ組み込み TextEncoder で高速エンコード
+    if ((targetEncoding === 'UTF-8' || targetEncoding === 'UTF-8-BOM') && typeof TextEncoder !== 'undefined') {
+      const encoded = new TextEncoder().encode(text);
+      if (addBom) {
+        const result = new Uint8Array(encoded.length + 3);
+        result[0] = 0xef;
+        result[1] = 0xbb;
+        result[2] = 0xbf;
+        result.set(encoded, 3);
+        return result;
+      }
+      return encoded;
     }
 
     const unicodeArray = Encoding.stringToCode(text);
@@ -224,7 +244,7 @@ export class CharEncoding {
     });
 
     if (addBom) {
-      if (targetEncoding === 'UTF-8-BOM') {
+      if (targetEncoding === 'UTF-8-BOM' || targetEncoding === 'UTF-8') {
         const result = new Uint8Array(converted.length + 3);
         result[0] = 0xef;
         result[1] = 0xbb;

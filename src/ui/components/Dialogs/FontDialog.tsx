@@ -4,8 +4,9 @@ interface FontDialogProps {
   isOpen: boolean;
   currentFontFamily: string;
   currentFontSize: number;
+  currentBold?: boolean;
   onClose: () => void;
-  onApply: (fontFamily: string, fontSize: number) => void;
+  onApply: (fontFamily: string, fontSize: number, style?: { bold: boolean; italic: boolean }) => void;
 }
 
 const FONT_FAMILIES = [
@@ -44,31 +45,33 @@ export const FontDialog: React.FC<FontDialogProps> = ({
   isOpen,
   currentFontFamily,
   currentFontSize,
+  currentBold = false,
   onClose,
   onApply,
 }) => {
   const initialFont = matchFontEntry(currentFontFamily);
   const [selectedFont, setSelectedFont] = useState(initialFont);
-  const [selectedStyle, setSelectedStyle] = useState('標準');
+  const [selectedStyle, setSelectedStyle] = useState(currentBold ? '太字' : '標準');
   const [selectedSize, setSelectedSize] = useState(currentFontSize || 14);
 
   useEffect(() => {
     if (!isOpen) return;
     const matched = matchFontEntry(currentFontFamily);
     setSelectedFont(matched);
+    setSelectedStyle(currentBold ? '太字' : '標準');
     setSelectedSize(currentFontSize || 14);
-  }, [isOpen, currentFontFamily, currentFontSize]);
+  }, [isOpen, currentFontFamily, currentFontSize, currentBold]);
 
   if (!isOpen) return null;
 
-  const handleOk = () => {
-    // 本家サクラエディタ同様、設定値には単一フォント名1種類のみを保存する
-    onApply(selectedFont.name, selectedSize);
-    onClose();
-  };
-
   const isBold = selectedStyle.includes('太字');
   const isItalic = selectedStyle.includes('斜体');
+
+  const handleOk = () => {
+    // 本家サクラエディタ同様、設定値には単一フォント名1種類のみを保存し、スタイルも反映
+    onApply(selectedFont.name, selectedSize, { bold: isBold, italic: isItalic });
+    onClose();
+  };
 
   return (
     <div className="sakura-dialog-overlay" onClick={onClose}>

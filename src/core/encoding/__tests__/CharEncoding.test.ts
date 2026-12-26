@@ -64,4 +64,21 @@ describe('CharEncoding', () => {
     expect(CharEncoding.canEncodeLosslessly('🌸絵文字テスト', 'Shift_JIS')).toBe(false);
     expect(CharEncoding.canEncodeLosslessly('🌸絵文字テスト', 'UTF-8')).toBe(true);
   });
+
+  it('detects leading LF and trailing CR line endings accurately', () => {
+    expect(CharEncoding.decode(CharEncoding.encode('\nleading', 'UTF-8')).lineEnding).toBe('LF');
+    expect(CharEncoding.decode(CharEncoding.encode('trailing\r', 'UTF-8')).lineEnding).toBe('CR');
+    expect(CharEncoding.decode(CharEncoding.encode('a\r\nb', 'UTF-8')).lineEnding).toBe('CRLF');
+  });
+
+  it('supports encoding UTF-16LE and UTF-16BE without BOM when bom: false is passed', () => {
+    const leNoBom = CharEncoding.encode('AB', 'UTF-16LE', { bom: false });
+    expect(Array.from(leNoBom)).toEqual([0x41, 0x00, 0x42, 0x00]);
+
+    const beNoBom = CharEncoding.encode('AB', 'UTF-16BE', { bom: false });
+    expect(Array.from(beNoBom)).toEqual([0x00, 0x41, 0x00, 0x42]);
+
+    const leWithBom = CharEncoding.encode('AB', 'UTF-16LE', { bom: true });
+    expect(Array.from(leWithBom.slice(0, 2))).toEqual([0xff, 0xfe]);
+  });
 });

@@ -77,6 +77,47 @@ export function searchLinesForGrep(
 }
 
 /**
+ * 正規表現置換文字列中の $$, $&, $`, $', $1..$99, $<name> をキャプチャ引数から直接展開する。
+ * matchStr に正規表現を再適用しないため、^ / $ / 先読み・後読みを含むパターンでも正確に動作する。
+ */
+function expandRegexReplacement(
+  template: string,
+  matchStr: string,
+  captures: Array<string | undefined>,
+  offset: number,
+  wholeText: string,
+  namedGroups?: Record<string, string | undefined>
+): string {
+  return template.replace(/\$(?:\$|&|`|'|<([^>]+)>|(\d{1,2}))/g, (token, groupName?: string, digits?: string) => {
+    if (token === '$$') return '$';
+    if (token === '$&') return matchStr;
+    if (token === '$`') return wholeText.slice(0, offset);
+    if (token === "$'") return wholeText.slice(offset + matchStr.length);
+    if (groupName !== undefined) {
+      if (namedGroups && Object.prototype.hasOwnProperty.call(namedGroups, groupName)) {
+        return namedGroups[groupName] ?? '';
+      }
+      return '';
+    }
+    if (digits !== undefined) {
+      const idx = parseInt(digits, 10);
+      if (idx >= 1 && idx <= captures.length) {
+        return captures[idx - 1] ?? '';
+      }
+      // 2桁でグループ数を超える場合、1桁目のみ有効グループなら1桁目＋2桁目文字として展開 (ECMA-262準拠)
+      if (digits.length === 2) {
+        const firstIdx = parseInt(digits[0], 10);
+        if (firstIdx >= 1 && firstIdx <= captures.length) {
+          return (captures[firstIdx - 1] ?? '') + digits[1];
+        }
+      }
+      return token;
+    }
+    return token;
+  });
+}
+
+/**
  * テキスト全体に対して Grep 置換を実行する（単語一致・大文字小文字・正規表現・ReDoS 検証すべて適用）
  */
 export function replaceTextForGrep(
@@ -90,7 +131,7 @@ export function replaceTextForGrep(
     return { newText: text, replacedCount: 0, matches: [], error: lineErr };
   }
 
-  const { regex: globalRegex, error: globalErr } = SearchEngine.buildRegexWithError(options, 'g');
+  const { regex: globalRegex, error: globalErr } = SearchEngine.buildRegexWithError(options, 'gm');
   if (!globalRegex) {
     return { newText: text, replacedCount: 0, matches: [], error: globalErr };
   }
@@ -123,9 +164,16 @@ export function replaceTextForGrep(
     if (!options.isRegex) {
       return processedReplace;
     }
-    // 正規表現の置換パターン ($1, $&, $$ 等) を標準仕様どおり適用
     const matchStr = args[0] as string;
-    return matchStr.replace(lineRegex, processedReplace);
+    const lastArg = args[args.length - 1];
+    const hasNamedGroups = typeof lastArg === 'object' && lastArg !== null;
+    const namedGroups = hasNamedGroups ? (lastArg as Record<string, string | undefined>) : undefined;
+    const wholeIdx = hasNamedGroups ? args.length - 2 : args.length - 1;
+    const offsetIdx = wholeIdx - 1;
+    const offset = args[offsetIdx] as number;
+    const whole = args[wholeIdx] as string;
+    const captures = args.slice(1, offsetIdx) as Array<string | undefined>;
+    return expandRegexReplacement(processedReplace, matchStr, captures, offset, whole, namedGroups);
   });
 
   return { newText, replacedCount, matches };

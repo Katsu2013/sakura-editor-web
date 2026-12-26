@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { extractAccessKeyFromText, getEventAccessKey } from '../utils/AccessKeyManager';
 
 export interface ContextMenuItem {
   id: string;
@@ -26,9 +27,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setHighlightedIdx(-1);
+      return;
+    }
 
     const handleMouseDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -38,7 +43,54 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         onClose();
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        const actionable = items
+          .map((it, idx) => (!it.separator && !it.disabled ? idx : -1))
+          .filter((idx) => idx >= 0);
+        if (actionable.length === 0) return;
+        setHighlightedIdx((prev) => {
+          const pos = actionable.indexOf(prev);
+          if (e.key === 'ArrowDown') {
+            return actionable[(pos + 1) % actionable.length];
+          }
+          return actionable[(pos - 1 + actionable.length) % actionable.length];
+        });
+        return;
+      }
+
+      if (e.key === 'Enter' && highlightedIdx >= 0) {
+        const target = items[highlightedIdx];
+        if (target && !target.separator && !target.disabled && target.action) {
+          e.preventDefault();
+          e.stopPropagation();
+          target.action();
+          onClose();
+        }
+        return;
+      }
+
+      // 単キーアクセスキー (例: U=元に戻す, C=コピー, P=貼り付け 等)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const key = getEventAccessKey(e);
+        if (key) {
+          const matched = items.find(
+            (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
+          );
+          if (matched && matched.action) {
+            e.preventDefault();
+            e.stopPropagation();
+            matched.action();
+            onClose();
+          }
+        }
       }
     };
 
@@ -48,7 +100,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       window.removeEventListener('mousedown', handleMouseDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, items, highlightedIdx, onClose]);
 
   if (!isOpen) return null;
 
@@ -91,6 +143,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           );
         }
 
+        const isHi = highlightedIdx === idx && !item.disabled;
         return (
           <div
             key={item.id}
@@ -105,21 +158,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               alignItems: 'center',
               padding: '3px 8px',
               cursor: item.disabled ? 'default' : 'pointer',
-              color: item.disabled ? '#888888' : '#000000',
-              backgroundColor: 'transparent',
+              color: item.disabled ? '#888888' : isHi ? '#ffffff' : '#000000',
+              backgroundColor: isHi ? '#316ac5' : 'transparent',
               borderRadius: '2px',
             }}
-            onMouseEnter={(e) => {
-              if (!item.disabled) {
-                e.currentTarget.style.backgroundColor = '#3399ff';
-                e.currentTarget.style.color = '#ffffff';
-              }
+            onMouseEnter={() => {
+              if (!item.disabled) setHighlightedIdx(idx);
             }}
-            onMouseLeave={(e) => {
-              if (!item.disabled) {
-                e.currentTarget.style.backgroundColor = 'transparent';
-                e.currentTarget.style.color = '#000000';
-              }
+            onMouseLeave={() => {
+              if (!item.disabled) setHighlightedIdx(-1);
             }}
           >
             {/* アイコン */}
@@ -132,7 +179,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
             {/* ショートカット */}
             {item.shortcut && (
-              <span style={{ color: item.disabled ? '#aaaaaa' : '#666666', marginLeft: '12px', fontSize: '11px' }}>
+              <span style={{ color: item.disabled ? '#aaaaaa' : isHi ? '#e0e0e0' : '#666666', marginLeft: '12px', fontSize: '11px' }}>
                 {item.shortcut}
               </span>
             )}

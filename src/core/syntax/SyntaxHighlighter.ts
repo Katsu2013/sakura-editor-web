@@ -71,6 +71,15 @@ export interface SyntaxRule {
   blockComments?: BlockCommentRule[];
   stringDelimiters?: string[];
   multilineStrings?: string[];
+  /** 文字列エスケープ方式: 'backslash' (C/C++風 \), 'double' (PL/SQL風 "" / ''), 'none' (なし) */
+  stringEscapeMode?: 'backslash' | 'double' | 'none';
+  /** 文字列は行内のみ (bStringLineOnly) */
+  stringLineOnly?: boolean;
+  /** 終了文字がない場合行末まで色分け (bStringEndLine) */
+  stringEndLine?: boolean;
+  /** buildRuleForType 時に事前計算する最適化キャッシュ */
+  allowHyphenInWord?: boolean;
+  hasNonWordKeywords?: boolean;
   preprocessorPrefix?: string;
   variablePrefixes?: string[];
   // Backwards compatibility with previous simple rule structure
@@ -663,6 +672,14 @@ export class SyntaxHighlighter {
       return undefined;
     }
 
+    // 文字列エスケープ方式・行内のみ・行末まで色分け (タイプ別設定のカラータブ連動)
+    const stringEscapeMode: 'backslash' | 'double' | 'none' =
+      typeItem.stringEscape === 'なし'
+        ? 'none'
+        : typeItem.stringEscape?.includes('""') || typeItem.stringEscape?.includes("''")
+        ? 'double'
+        : 'backslash';
+
     // 強調キーワード・正規表現キーワードは明示的に設定されたもののみを正とする
     const rule: SyntaxRule = {
       name: base?.name || typeItem.syntaxName || typeItem.name,
@@ -673,6 +690,9 @@ export class SyntaxHighlighter {
       blockComments,
       stringDelimiters,
       multilineStrings,
+      stringEscapeMode,
+      stringLineOnly: typeItem.stringLineOnly !== undefined ? typeItem.stringLineOnly : true,
+      stringEndLine: typeItem.stringEndLine !== undefined ? typeItem.stringEndLine : true,
       highlightNumbers,
       keywordSets: [],
       regexKeywords: [],
@@ -778,6 +798,21 @@ export class SyntaxHighlighter {
       }
     }
 
+    // 6. 毎行のソート・ハイフン判定・非ASCII有無判定を事前計算してキャッシュ
+    if (rule.keywordSets && rule.keywordSets.length > 1) {
+      rule.keywordSets.sort((a, b) => a.index - b.index);
+    }
+    rule.hasNonWordKeywords =
+      rule.keywordSets?.some((ks) => ks.nonWordKeywords && ks.nonWordKeywords.length > 0) ?? false;
+    rule.allowHyphenInWord =
+      rule.name === 'CSS' ||
+      (rule.keywordSets?.some((ks) => {
+        for (const w of ks.keywords) {
+          if (w.includes('-')) return true;
+        }
+        return false;
+      }) ?? false);
+
     return rule;
   }
 
@@ -808,13 +843,36 @@ export class SyntaxHighlighter {
     // 2. 継続している複数行文字列リテラル / Markdownコードブロックの処理
     if (nextState.multilineStringDelimiter) {
       const delim = nextState.multilineStringDelimiter;
-      const endIdx = text.indexOf(delim, i);
-      if (endIdx === -1) {
-        tokens.push({ type: 'string', start: i, end: len });
+      const escMode = rule?.stringEscapeMode ?? 'backslash';
+      const tokenType: TokenType = delim === '"' ? 'doubleString' : 'string';
+      let scan = i;
+      let foundEnd = -1;
+      if (delim.length === 1) {
+        while (scan < len) {
+          if (escMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
+            scan += 2;
+            continue;
+          }
+          if (text[scan] === delim) {
+            if (escMode === 'double' && scan + 1 < len && text[scan + 1] === delim) {
+              scan += 2;
+              continue;
+            }
+            foundEnd = scan;
+            break;
+          }
+          scan++;
+        }
+      } else {
+        foundEnd = text.indexOf(delim, i);
+      }
+
+      if (foundEnd === -1) {
+        tokens.push({ type: tokenType, start: i, end: len });
         return { tokens, nextState };
       } else {
-        const strEnd = endIdx + delim.length;
-        tokens.push({ type: 'string', start: i, end: strEnd });
+        const strEnd = foundEnd + delim.length;
+        tokens.push({ type: tokenType, start: i, end: strEnd });
         delete nextState.multilineStringDelimiter;
         i = strEnd;
       }
@@ -825,15 +883,19 @@ export class SyntaxHighlighter {
     const blockComments = rule?.blockComments || (rule?.blockCommentStart && rule?.blockCommentEnd ? [{ start: rule.blockCommentStart, end: rule.blockCommentEnd }] : []);
     const stringDelims = rule?.stringDelimiters !== undefined ? rule.stringDelimiters : [];
     const multilineDelims = rule?.multilineStrings || [];
+    const stringEscapeMode = rule?.stringEscapeMode ?? 'backslash';
+    const stringLineOnly = rule?.stringLineOnly ?? true;
+    const stringEndLine = rule?.stringEndLine ?? true;
     const isCaseSensitive = rule?.caseSensitive ?? true;
     const highlightNumbers = rule?.highlightNumbers !== false;
 
-    // 正規表現キーワードの行内マッチ区間を事前収集（リスト上位ルール優先・重複除外）
+    // 正規表現キーワードの行内マッチ区間を事前収集（コンパイル済み RegExp を lastIndex=0 で再利用）
     const regexMatchByStart = new Map<number, { end: number; tokenType: TokenType }>();
     if (rule?.regexKeywords && rule.regexKeywords.length > 0 && text.length > 0) {
       const occupied: Array<{ start: number; end: number }> = [];
       for (const rk of rule.regexKeywords) {
-        const rx = new RegExp(rk.regex.source, rk.regex.flags);
+        const rx = rk.regex;
+        rx.lastIndex = 0;
         let match: RegExpExecArray | null;
         let guard = 0;
         while ((match = rx.exec(text)) !== null && guard < 1000) {
@@ -850,17 +912,24 @@ export class SyntaxHighlighter {
             regexMatchByStart.set(mStart, { end: mEnd, tokenType: rk.tokenType });
           }
         }
+        rx.lastIndex = 0;
       }
     }
 
     const allowHyphenInWord =
-      rule?.name === 'CSS' ||
-      (rule?.keywordSets?.some((ks) => {
-        for (const w of ks.keywords) {
-          if (w.includes('-')) return true;
-        }
-        return false;
-      }) ?? false);
+      rule?.allowHyphenInWord ??
+      (rule?.name === 'CSS' ||
+        (rule?.keywordSets?.some((ks) => {
+          for (const w of ks.keywords) {
+            if (w.includes('-')) return true;
+          }
+          return false;
+        }) ?? false));
+
+    const hasNonWordKeywords =
+      rule?.hasNonWordKeywords ??
+      (rule?.keywordSets?.some((ks) => ks.nonWordKeywords && ks.nonWordKeywords.length > 0) ?? false);
+    const textLower = hasNonWordKeywords ? text.toLowerCase() : '';
 
     // 3. 行内トークン解析ループ
     while (i < len) {
@@ -945,20 +1014,49 @@ export class SyntaxHighlighter {
       }
       if (matchedMultiline) continue;
 
-      // 3.4. 単一行文字列リテラル
+      // 3.4. 単一行／行跨ぎ文字列リテラル (stringEscapeMode / stringLineOnly / stringEndLine 準拠)
       if (stringDelims.includes(text[i])) {
         const quote = text[i];
         const start = i;
-        i++;
-        while (i < len && text[i] !== quote) {
-          if (text[i] === '\\' && i + 1 < len) {
-            i += 2;
-          } else {
-            i++;
+        let scan = i + 1;
+        let closed = false;
+        while (scan < len) {
+          if (stringEscapeMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
+            scan += 2;
+            continue;
           }
+          if (text[scan] === quote) {
+            if (stringEscapeMode === 'double' && scan + 1 < len && text[scan + 1] === quote) {
+              scan += 2;
+              continue;
+            }
+            scan++; // 閉じクォートを消費
+            closed = true;
+            break;
+          }
+          scan++;
         }
-        if (i < len) i++; // 閉じクォート
-        tokens.push({ type: quote === '"' ? 'doubleString' : 'string', start, end: i });
+        const tokType: TokenType = quote === '"' ? 'doubleString' : 'string';
+        if (closed) {
+          tokens.push({ type: tokType, start, end: scan });
+          i = scan;
+          continue;
+        }
+        // 未閉じの場合の挙動
+        if (!stringLineOnly) {
+          // 複数行継続モード: 行末まで色分けし次行へ継続
+          tokens.push({ type: tokType, start, end: len });
+          nextState.multilineStringDelimiter = quote;
+          return { tokens, nextState };
+        }
+        if (stringEndLine) {
+          // 終了文字がない場合行末まで色分け
+          tokens.push({ type: tokType, start, end: len });
+          return { tokens, nextState };
+        }
+        // 終了文字がない場合は色分けしない (開始クォートのみ通常文字として進める)
+        tokens.push({ type: 'text', start, end: start + 1 });
+        i = start + 1;
         continue;
       }
 
@@ -980,15 +1078,14 @@ export class SyntaxHighlighter {
         continue;
       }
 
-      // 3.7. 記号・日本語・非ASCIIを含む強調キーワード 1〜10 の判定
-      if (rule.keywordSets && rule.keywordSets.length > 0) {
+      // 3.7. 記号・日本語・非ASCIIを含む強調キーワード 1〜10 の判定 (substring 割り当てなし)
+      if (hasNonWordKeywords && rule.keywordSets && rule.keywordSets.length > 0) {
         let matchedNonWord: { end: number; type: TokenType } | null = null;
-        const orderedSets = [...rule.keywordSets].sort((a, b) => a.index - b.index);
-        for (const ks of orderedSets) {
+        for (const ks of rule.keywordSets) {
           if (!ks.nonWordKeywords || ks.nonWordKeywords.length === 0) continue;
-          const remaining = ks.caseSensitive ? text.substring(i) : text.substring(i).toLowerCase();
+          const haystack = ks.caseSensitive ? text : textLower;
           for (const kw of ks.nonWordKeywords) {
-            if (remaining.startsWith(kw)) {
+            if (haystack.startsWith(kw, i)) {
               const endPos = i + kw.length;
               // キーワード端が英数字なら単語境界を確認
               const startsWord = /[a-zA-Z0-9_]/.test(kw[0]);
@@ -1034,10 +1131,9 @@ export class SyntaxHighlighter {
 
         let matchedType: TokenType = 'text';
 
-        // 1. 強調キーワードセット（buildRuleForType 経由の場合は設定されたセットのみ照合）
+        // 1. 強調キーワードセット（buildRuleForType 時に事前ソート済み）
         if (rule.keywordSets !== undefined) {
-          const orderedSets = [...rule.keywordSets].sort((a, b) => a.index - b.index);
-          for (const ks of orderedSets) {
+          for (const ks of rule.keywordSets) {
             const wordToTest = ks.caseSensitive ? rawWord : rawWord.toLowerCase();
             if (ks.keywords.has(wordToTest)) {
               matchedType = ks.index === 1 ? 'keyword' : (`keyword${ks.index}` as TokenType);

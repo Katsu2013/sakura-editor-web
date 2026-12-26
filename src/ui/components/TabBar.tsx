@@ -23,6 +23,9 @@ interface TabBarProps {
   showCloseButton?: boolean;
   showModifiedMarker?: boolean;
   position?: 'top' | 'bottom';
+  equalWidth?: boolean;
+  multiLine?: boolean;
+  mouseWheelSwitch?: boolean;
 }
 
 export const TabBar: React.FC<TabBarProps> = React.memo(({
@@ -38,6 +41,9 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   showCloseButton = true,
   showModifiedMarker = true,
   position = 'top',
+  equalWidth = false,
+  multiLine = false,
+  mouseWheelSwitch = false,
 }) => {
   const [isTabMenuOpen, setIsTabMenuOpen] = useState(false);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
@@ -95,6 +101,13 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   return (
     <div
       className="sakura-tabbar"
+      onWheel={(e) => {
+        if (!mouseWheelSwitch || tabs.length <= 1) return;
+        const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+        if (curIdx < 0) return;
+        const nextIdx = e.deltaY > 0 ? (curIdx + 1) % tabs.length : (curIdx - 1 + tabs.length) % tabs.length;
+        onSelectTab(tabs[nextIdx].id);
+      }}
       style={{
         display: 'flex',
         alignItems: isBottom ? 'flex-start' : 'flex-end',
@@ -104,12 +117,21 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
         borderBottom: isBottom ? 'none' : '1px solid #b0b0b0',
         padding: isBottom ? '0 4px 2px 4px' : '2px 4px 0 4px',
         position: 'relative',
-        height: '26px',
+        minHeight: '26px',
+        height: multiLine ? 'auto' : '26px',
         boxSizing: 'border-box',
       }}
     >
       {/* 左側: タブ一覧 */}
-      <div style={{ display: 'flex', alignItems: isBottom ? 'flex-start' : 'flex-end', overflowX: 'auto', flexGrow: 1 }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: multiLine ? 'wrap' : 'nowrap',
+          alignItems: isBottom ? 'flex-start' : 'flex-end',
+          overflowX: multiLine ? 'visible' : 'auto',
+          flexGrow: 1,
+        }}
+      >
         {tabs.map((tab, idx) => {
           const isActive = tab.id === activeTabId;
           const marker = (tab.isModified && showModifiedMarker) ? ' *' : '';
@@ -172,10 +194,11 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
                 display: 'flex',
                 alignItems: 'center',
                 padding: '2px 8px',
-                background: isOver ? '#d8e8ff' : isActive ? '#ffffef' : '#e0e0e0',
+                ...(equalWidth ? { width: '120px', flexShrink: 0 } : {}),
+                background: isOver ? '#d8e8ff' : isActive ? '#fffbf0' : '#e0e0e0',
                 border: isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
-                borderTop: isBottom && isActive ? '1px solid #ffffef' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
-                borderBottom: !isBottom && isActive ? '1px solid #ffffef' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
+                borderTop: isBottom && isActive ? '1px solid #fffbf0' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
+                borderBottom: !isBottom && isActive ? '1px solid #fffbf0' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
                 borderTopLeftRadius: isBottom ? '0px' : '3px',
                 borderTopRightRadius: isBottom ? '0px' : '3px',
                 borderBottomLeftRadius: isBottom ? '3px' : '0px',

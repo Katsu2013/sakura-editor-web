@@ -64,6 +64,24 @@ describe('GrepEngine & ReDoS guard', () => {
     expect(res2.replacedCount).toBe(2);
   });
 
+  it('preserves ^/$ anchors and lookbehind/lookahead assertions during regex replacement', () => {
+    const resAnchor = replaceTextForGrep(
+      'foo bar\nfoo baz\nbar foo',
+      { query: '^(foo)\\s+(\\w+)$', isRegex: true, matchCase: false, matchWholeWord: false },
+      '[$2:$1]'
+    );
+    expect(resAnchor.newText).toBe('[bar:foo]\n[baz:foo]\nbar foo');
+    expect(resAnchor.replacedCount).toBe(2);
+
+    const resLook = replaceTextForGrep(
+      'price=100, count=200',
+      { query: '(?<=price=)(\\d+)', isRegex: true, matchCase: true, matchWholeWord: false },
+      '$$$1'
+    );
+    expect(resLook.newText).toBe('price=$100, count=200');
+    expect(resLook.replacedCount).toBe(1);
+  });
+
   it('blocks ReDoS-prone regex patterns (nested, adjacent overlapping, backrefs) while allowing safe patterns', () => {
     expect(SearchEngine.validateRegexSafety('(a+)+$').safe).toBe(false);
     expect(SearchEngine.validateRegexSafety('(a*)*b').safe).toBe(false);

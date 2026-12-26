@@ -1,14 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import type { SearchOptions } from '../../../core/search/SearchEngine';
 
+export interface ReplaceExtraOptions {
+  replaceTarget: 'selected' | 'head' | 'tail' | 'delete';
+  replaceScope: 'file' | 'selection';
+  consecutiveReplace: boolean;
+}
+
 interface SearchDialogProps {
   isOpen: boolean;
   isReplaceMode: boolean;
   onClose: () => void;
   onFindNext: (options: SearchOptions) => void;
   onFindPrevious: (options: SearchOptions) => void;
-  onReplace: (options: SearchOptions, replaceText: string) => void;
-  onReplaceAll: (options: SearchOptions, replaceText: string) => void;
+  onReplace: (options: SearchOptions, replaceText: string, extra?: ReplaceExtraOptions) => void;
+  onReplaceAll: (options: SearchOptions, replaceText: string, extra?: ReplaceExtraOptions) => void;
   onMarkAll?: (options: SearchOptions) => void;
 }
 
@@ -111,17 +117,23 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
     if (autoClose) onClose();
   };
 
+  const replaceExtra: ReplaceExtraOptions = {
+    replaceTarget,
+    replaceScope,
+    consecutiveReplace,
+  };
+
   const handleDoReplace = () => {
     if (!query) return;
     saveHistory(query, replaceText);
-    onReplace(currentOptions, replaceText);
+    onReplace(currentOptions, replaceText, replaceExtra);
     if (autoClose) onClose();
   };
 
   const handleDoReplaceAll = () => {
     if (!query) return;
     saveHistory(query, replaceText);
-    onReplaceAll(currentOptions, replaceText);
+    onReplaceAll(currentOptions, replaceText, replaceExtra);
     if (autoClose) onClose();
   };
 

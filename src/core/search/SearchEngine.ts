@@ -448,58 +448,74 @@ export class SearchEngine {
 
     const lineCount = buffer.getLineCount();
 
+    /**
+     * 行全体に対して exec ループを回し、開始位置・終端位置条件を満たす最後の 1 件だけを返す。
+     * (substring 切り出しによる ^ / $ アンカー誤マッチおよび matchAll 配列割り当てを排除)
+     */
+    const findLastInLine = (
+      lineText: string,
+      minStart: number,
+      maxEnd: number
+    ): { start: number; end: number; text: string } | null => {
+      regex.lastIndex = 0;
+      let lastHit: { start: number; end: number; text: string } | null = null;
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(lineText)) !== null) {
+        const start = m.index;
+        const end = start + m[0].length;
+        if (start >= minStart && end <= maxEnd) {
+          lastHit = { start, end, text: m[0] };
+        }
+        if (start > maxEnd) break;
+        if (m[0].length === 0) {
+          if (regex.lastIndex >= lineText.length) break;
+          regex.lastIndex++;
+        }
+      }
+      return lastHit;
+    };
+
     // 現在行のカーソル以前
     const currentLine = buffer.getLine(fromPos.line);
-    const beforeText = currentLine.substring(0, fromPos.column);
-    const matchesBefore = [...beforeText.matchAll(regex)];
-    if (matchesBefore.length > 0) {
-      const last = matchesBefore[matchesBefore.length - 1];
-      if (last.index !== undefined) {
-        return {
-          line: fromPos.line,
-          startCol: last.index,
-          endCol: last.index + last[0].length,
-          matchedText: last[0],
-        };
-      }
+    const hitBefore = findLastInLine(currentLine, 0, fromPos.column);
+    if (hitBefore) {
+      return {
+        line: fromPos.line,
+        startCol: hitBefore.start,
+        endCol: hitBefore.end,
+        matchedText: hitBefore.text,
+      };
     }
 
     // 前の行から先頭まで
     for (let l = fromPos.line - 1; l >= 0; l--) {
       const lineText = buffer.getLine(l);
-      const matches = [...lineText.matchAll(regex)];
-      if (matches.length > 0) {
-        const last = matches[matches.length - 1];
-        if (last.index !== undefined) {
-          return {
-            line: l,
-            startCol: last.index,
-            endCol: last.index + last[0].length,
-            matchedText: last[0],
-          };
-        }
+      const hit = findLastInLine(lineText, 0, lineText.length);
+      if (hit) {
+        return {
+          line: l,
+          startCol: hit.start,
+          endCol: hit.end,
+          matchedText: hit.text,
+        };
       }
     }
 
     if (!shouldWrap) return null;
 
-    // 末尾から現在行までループ
+    // 末尾から現在行までループ（現在行でも元テキスト全体に対して判定し ^ 誤マッチを防止）
     for (let l = lineCount - 1; l >= fromPos.line; l--) {
       const lineText = buffer.getLine(l);
       const minCol = l === fromPos.line ? fromPos.column : 0;
-      const sub = lineText.substring(minCol);
-      const matches = [...sub.matchAll(regex)];
-      if (matches.length > 0) {
-        const last = matches[matches.length - 1];
-        if (last.index !== undefined) {
-          return {
-            line: l,
-            startCol: minCol + last.index,
-            endCol: minCol + last.index + last[0].length,
-            matchedText: last[0],
-            wrapped: true,
-          };
-        }
+      const hit = findLastInLine(lineText, minCol, lineText.length);
+      if (hit) {
+        return {
+          line: l,
+          startCol: hit.start,
+          endCol: hit.end,
+          matchedText: hit.text,
+          wrapped: true,
+        };
       }
     }
 

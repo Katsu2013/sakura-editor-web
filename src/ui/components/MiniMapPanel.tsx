@@ -8,13 +8,22 @@ interface MiniMapPanelProps {
   onNavigate: (line: number) => void;
 }
 
-export const MiniMapPanel: React.FC<MiniMapPanelProps> = ({
+export const MiniMapPanel: React.FC<MiniMapPanelProps> = React.memo(({
   buffer,
   cursor,
   onNavigate,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // テキスト行レイヤーをオフスクリーンキャンバスへ (buffer, version) 単位でキャッシュし、
+  // カーソル移動時はキャッシュ画像を転送してカーソル枠のみ重ね描きする
+  const layerCacheRef = useRef<{
+    canvas: HTMLCanvasElement | null;
+    buffer: TextBuffer | null;
+    version: number;
+  }>({ canvas: null, buffer: null, version: -1 });
+
   const totalLines = buffer.getLineCount();
+  const bufferVersion = buffer.getVersion();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -25,23 +34,37 @@ export const MiniMapPanel: React.FC<MiniMapPanelProps> = ({
     const width = canvas.width;
     const height = canvas.height;
 
-    // 背景描画
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 0, width, height);
+    const cache = layerCacheRef.current;
+    if (!cache.canvas || cache.buffer !== buffer || cache.version !== bufferVersion) {
+      const offscreen = cache.canvas || document.createElement('canvas');
+      offscreen.width = width;
+      offscreen.height = height;
+      const offCtx = offscreen.getContext('2d');
+      if (offCtx) {
+        offCtx.fillStyle = '#f8fafc';
+        offCtx.fillRect(0, 0, width, height);
 
-    // 行描画 (縮小表示)
-    const lineHeight = Math.max(1, Math.min(3, height / Math.max(totalLines, 1)));
-    const maxVisibleLines = Math.floor(height / lineHeight);
-    const step = Math.max(1, Math.ceil(totalLines / maxVisibleLines));
+        const lineHeight = Math.max(1, Math.min(3, height / Math.max(totalLines, 1)));
+        const maxVisibleLines = Math.floor(height / lineHeight);
+        const step = Math.max(1, Math.ceil(totalLines / maxVisibleLines));
 
-    ctx.fillStyle = '#94a3b8';
-    for (let i = 0; i < totalLines; i += step) {
-      const line = buffer.getLine(i);
-      if (!line || !line.trim()) continue;
+        offCtx.fillStyle = '#94a3b8';
+        for (let i = 0; i < totalLines; i += step) {
+          const line = buffer.getLine(i);
+          if (!line || !line.trim()) continue;
+          const y = (i / totalLines) * height;
+          const lineWidth = Math.min(width - 8, Math.max(4, line.length * 1.2));
+          offCtx.fillRect(4, y, lineWidth, Math.max(1, lineHeight - 0.5));
+        }
+      }
+      layerCacheRef.current = { canvas: offscreen, buffer, version: bufferVersion };
+    }
 
-      const y = (i / totalLines) * height;
-      const lineWidth = Math.min(width - 8, Math.max(4, line.length * 1.2));
-      ctx.fillRect(4, y, lineWidth, Math.max(1, lineHeight - 0.5));
+    if (layerCacheRef.current.canvas) {
+      ctx.drawImage(layerCacheRef.current.canvas, 0, 0);
+    } else {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, width, height);
     }
 
     // カーソル位置インジケーター (赤いライン + 半透明ボックス)
@@ -54,7 +77,7 @@ export const MiniMapPanel: React.FC<MiniMapPanelProps> = ({
 
     ctx.fillStyle = '#ef4444';
     ctx.fillRect(0, cursorY, width, 1.5);
-  }, [buffer, cursor, totalLines]);
+  }, [buffer, bufferVersion, cursor.line, totalLines]);
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -91,4 +114,4 @@ export const MiniMapPanel: React.FC<MiniMapPanelProps> = ({
       />
     </div>
   );
-};
+});

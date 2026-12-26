@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TextTransform } from '../../../core/transform/TextTransform';
 
 interface NumberingDialogProps {
@@ -19,10 +19,16 @@ export const NumberingDialog: React.FC<NumberingDialogProps> = ({
   const [count, setCount] = useState(Math.max(1, selectedLineCount));
   const [zeroPad, setZeroPad] = useState(0);
 
+  useEffect(() => {
+    if (isOpen) {
+      setCount(Math.max(1, selectedLineCount));
+    }
+  }, [isOpen, selectedLineCount]);
+
   if (!isOpen) return null;
 
   const handleApply = () => {
-    const seq = TextTransform.generateSequence(count, startNum, stepNum, zeroPad);
+    const seq = TextTransform.generateSequence(Math.max(1, Math.min(10000, count)), startNum, stepNum, zeroPad);
     onInsert(seq);
     onClose();
   };
@@ -41,7 +47,10 @@ export const NumberingDialog: React.FC<NumberingDialogProps> = ({
             <input
               type="number"
               value={startNum}
-              onChange={(e) => setStartNum(parseInt(e.target.value, 10) || 1)}
+              onChange={(e) => {
+                const v = parseInt(e.target.value, 10);
+                setStartNum(Number.isNaN(v) ? 0 : v);
+              }}
               style={{ padding: '2px 4px' }}
             />
 
@@ -49,7 +58,10 @@ export const NumberingDialog: React.FC<NumberingDialogProps> = ({
             <input
               type="number"
               value={stepNum}
-              onChange={(e) => setStepNum(parseInt(e.target.value, 10) || 1)}
+              onChange={(e) => {
+                const v = parseInt(e.target.value, 10);
+                setStepNum(Number.isNaN(v) ? 0 : v);
+              }}
               style={{ padding: '2px 4px' }}
             />
 
@@ -59,7 +71,10 @@ export const NumberingDialog: React.FC<NumberingDialogProps> = ({
               min={1}
               max={10000}
               value={count}
-              onChange={(e) => setCount(parseInt(e.target.value, 10) || 1)}
+              onChange={(e) => {
+                const v = parseInt(e.target.value, 10);
+                setCount(Number.isNaN(v) ? 1 : Math.max(1, Math.min(10000, v)));
+              }}
               style={{ padding: '2px 4px' }}
             />
 

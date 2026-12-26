@@ -73,31 +73,56 @@ export function getLineWidth(text: string): number {
   return w;
 }
 
+const PRINT_HEAD_KINSOKU = '、。，．)）]｝」』】〕’”）ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー・：；？！';
+const PRINT_TAIL_KINSOKU = '(（[｛「『【〔‘“';
+
 /**
- * 表示桁数（半角換算）に応じた行の自動折り返し
+ * 表示桁数（半角換算）に応じた行の自動折り返し（本家準拠の行頭・行末禁則処理付き）
  */
 export function wrapLineByWidth(text: string, maxWidth: number): string[] {
   if (getLineWidth(text) <= maxWidth) return [text];
   const chunks: string[] = [];
-  let cur = '';
+  let curChars: string[] = [];
+  let curWidths: number[] = [];
   let curW = 0;
+
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
     const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
     const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
     const cw = getCharWidth(ch);
-    if (curW + cw > maxWidth && cur.length > 0) {
-      chunks.push(cur);
-      cur = ch;
-      curW = cw;
+    if (curW + cw > maxWidth && curChars.length > 0) {
+      // 行頭禁則: 次の行の先頭が禁則文字なら1文字手前から次行へ送る
+      if (PRINT_HEAD_KINSOKU.includes(ch) && curChars.length > 1) {
+        const movedChar = curChars.pop()!;
+        const movedW = curWidths.pop()!;
+        chunks.push(curChars.join(''));
+        curChars = [movedChar, ch];
+        curWidths = [movedW, cw];
+        curW = movedW + cw;
+      } else if (curChars.length > 1 && PRINT_TAIL_KINSOKU.includes(curChars[curChars.length - 1])) {
+        // 行末禁則: 行末文字が開き括弧等なら次行先頭へ送る
+        const movedChar = curChars.pop()!;
+        const movedW = curWidths.pop()!;
+        chunks.push(curChars.join(''));
+        curChars = [movedChar, ch];
+        curWidths = [movedW, cw];
+        curW = movedW + cw;
+      } else {
+        chunks.push(curChars.join(''));
+        curChars = [ch];
+        curWidths = [cw];
+        curW = cw;
+      }
     } else {
-      cur += ch;
+      curChars.push(ch);
+      curWidths.push(cw);
       curW += cw;
     }
     if (isSurrogate) i++;
   }
-  if (cur.length > 0) {
-    chunks.push(cur);
+  if (curChars.length > 0) {
+    chunks.push(curChars.join(''));
   }
   return chunks;
 }

@@ -161,10 +161,12 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div
           className="sakura-status-panel"
           style={{
-            width: '78px',
+            minWidth: '96px',
+            padding: '0 4px',
             textAlign: 'center',
             color: '#000000',
             fontSize: '10px',
+            whiteSpace: 'nowrap',
           }}
           title="文字コード値"
         >

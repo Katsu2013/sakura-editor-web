@@ -213,4 +213,40 @@ describe('SyntaxHighlighter', () => {
       { id: 'r1', pattern: '^# .+$', colorName: '正規表現キーワード1' },
     ]);
   });
+
+  it('respects stringEscape modes (PL/SQL double-quote & none) and stringLineOnly multiline strings', () => {
+    const sqlBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-plsql')!;
+    const plsqlRule = SyntaxHighlighter.buildRuleForType(
+      { ...sqlBase, stringEscape: 'PL/SQL言語風 ""', stringLineOnly: true },
+      []
+    );
+    const sqlLine = "SELECT 'it''s ok' FROM t";
+    const sqlTokens = SyntaxHighlighter.tokenizeLine(sqlLine, plsqlRule).tokens;
+    const strTok = sqlTokens.find((t) => t.type === 'string');
+    expect(strTok).toBeDefined();
+    expect(sqlLine.slice(strTok!.start, strTok!.end)).toBe("'it''s ok'");
+
+    // stringEscape === 'なし' では \" でエスケープされない
+    const jsBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-js')!;
+    const noEscRule = SyntaxHighlighter.buildRuleForType(
+      { ...jsBase, stringEscape: 'なし', stringLineOnly: true },
+      []
+    );
+    const noEscLine = '"abc\\" def';
+    const noEscStr = SyntaxHighlighter.tokenizeLine(noEscLine, noEscRule).tokens.find(
+      (t) => t.type === 'doubleString'
+    );
+    expect(noEscLine.slice(noEscStr!.start, noEscStr!.end)).toBe('"abc\\"');
+
+    // stringLineOnly === false で複数行文字列状態を次行へ引き継ぐ
+    const multiRule = SyntaxHighlighter.buildRuleForType(
+      { ...jsBase, stringLineOnly: false },
+      []
+    );
+    const line1Res = SyntaxHighlighter.tokenizeLine('"hello', multiRule);
+    expect(line1Res.nextState.multilineStringDelimiter).toBe('"');
+    const line2Res = SyntaxHighlighter.tokenizeLine('world" + 1', multiRule, line1Res.nextState);
+    expect(line2Res.nextState.multilineStringDelimiter).toBeUndefined();
+    expect(line2Res.tokens[0]).toEqual({ type: 'doubleString', start: 0, end: 6 });
+  });
 });
