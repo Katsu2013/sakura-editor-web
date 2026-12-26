@@ -23,5 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 
-# Local-only audit notes (do not push to GitHub)
-docs/remaining_issues_and_audit.md
+# Local-only audit notes & reference exports (do not push to GitHub)
+local-docs/
+Web版設定ファイル/
+本家設定ファイル/
