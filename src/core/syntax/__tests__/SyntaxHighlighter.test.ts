@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SyntaxHighlighter } from '../SyntaxHighlighter';
+import { SyntaxHighlighter, DocumentSyntaxStateTracker } from '../SyntaxHighlighter';
 import { DEFAULT_TYPE_SETTINGS, DEFAULT_MARKDOWN_REGEX_KEYWORDS } from '../../config/TypeSettingsModel';
 import { validateTypeSettingItem } from '../../config/SettingsValidator';
 
@@ -248,5 +248,275 @@ describe('SyntaxHighlighter', () => {
     const line2Res = SyntaxHighlighter.tokenizeLine('world" + 1', multiRule, line1Res.nextState);
     expect(line2Res.nextState.multilineStringDelimiter).toBeUndefined();
     expect(line2Res.tokens[0]).toEqual({ type: 'doubleString', start: 0, end: 6 });
+  });
+
+  it('preserves regex keyword priority and non-overlapping matches across many patterns and hits (P12)', () => {
+    const baseText = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const regexRule = SyntaxHighlighter.buildRuleForType(
+      {
+        ...baseText,
+        useRegexKeywords: true,
+        regexKeywords: [
+          { id: 'r1', pattern: '/aa/k', colorName: '正規表現キーワード1' },
+          { id: 'r2', pattern: '/ab/k', colorName: '正規表現キーワード2' },
+          { id: 'r3', pattern: '/bb/k', colorName: '正規表現キーワード3' },
+          { id: 'r4', pattern: '/cc/k', colorName: '正規表現キーワード4' },
+          { id: 'r5', pattern: '/dd/k', colorName: '正規表現キーワード5' },
+          { id: 'r6', pattern: '/ee/k', colorName: '正規表現キーワード6' },
+          { id: 'r7', pattern: '/ff/k', colorName: '正規表現キーワード7' },
+          { id: 'r8', pattern: '/gg/k', colorName: '正規表現キーワード8' },
+        ],
+      },
+      []
+    );
+
+    // "aab" では先勝ちで regex1 ("aa") が採用され、重なる regex2 ("ab") はスキップされる
+    const overlapRes = SyntaxHighlighter.tokenizeLine('aab cc dd ee ff gg', regexRule);
+    expect(overlapRes.tokens.filter((t) => t.type.startsWith('regex'))).toEqual([
+      { type: 'regex1', start: 0, end: 2 },
+      { type: 'regex4', start: 4, end: 6 },
+      { type: 'regex5', start: 7, end: 9 },
+      { type: 'regex6', start: 10, end: 12 },
+      { type: 'regex7', start: 13, end: 15 },
+      { type: 'regex8', start: 16, end: 18 },
+    ]);
+
+    // 高密度な 8 パターン混在行でもソートマージで全区間を正確に色分けできる
+    const denseLine = 'aa bb cc dd ee ff gg '.repeat(200);
+    const denseRes = SyntaxHighlighter.tokenizeLine(denseLine, regexRule);
+    const r1Count = denseRes.tokens.filter((t) => t.type === 'regex1').length;
+    const r8Count = denseRes.tokens.filter((t) => t.type === 'regex8').length;
+    expect(r1Count).toBe(200);
+    expect(r8Count).toBe(200);
+  });
+
+  it('matches Batch REM comments only at word boundaries followed by whitespace/EOL and avoids O(N^2) slowdown (C25 + P16)', () => {
+    const batType = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-bat')!;
+    const batRule = SyntaxHighlighter.buildRuleForType(batType, []);
+
+    // echo remove_file.txt must NOT treat "remove_file.txt" as a REM comment
+    const nonCommentLine = 'echo remove_file.txt';
+    const nonCommentTokens = SyntaxHighlighter.tokenizeLine(nonCommentLine, batRule).tokens;
+    expect(nonCommentTokens.filter((t) => t.type === 'comment')).toHaveLength(0);
+
+    // Identifiers ending with rem (e.g., myrem foo) must NOT be treated as REM comment
+    expect(
+      SyntaxHighlighter.tokenizeLine('myrem foo', batRule).tokens.filter((t) => t.type === 'comment')
+    ).toHaveLength(0);
+
+    // True REM comments (uppercase/lowercase, leading spaces, tab, bare EOL REM, ::)
+    for (const commentLine of ['REM comment text', '  rem\tindented comment', 'REM', ':: label comment']) {
+      const commentToks = SyntaxHighlighter.tokenizeLine(commentLine, batRule).tokens.filter(
+        (t) => t.type === 'comment'
+      );
+      expect(commentToks).toHaveLength(1);
+    }
+
+    // Performance check: 10,000 Japanese chars on Batch rule must finish fast (well under 50ms)
+    const longJpLine = 'あ'.repeat(10000);
+    const t0 = performance.now();
+    const longRes = SyntaxHighlighter.tokenizeLine(longJpLine, batRule);
+    const elapsed = performance.now() - t0;
+    expect(longRes.tokens.filter((t) => t.type === 'comment')).toHaveLength(0);
+    expect(elapsed).toBeLessThan(100);
+  });
+
+  it('supports column-restricted line comments via lineCommentColumn1..3 (C25)', () => {
+    const cobolBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-cobol')!;
+    const cobolCol7 = {
+      ...cobolBase,
+      commentStyle: { line1: '*' },
+      lineCommentColumn1: 6, // 0-based column 6 (COBOL column 7)
+    };
+    const rule = SyntaxHighlighter.buildRuleForType(cobolCol7, []);
+
+    // '*' at column 6 -> comment from col 6 to EOL
+    const commentLine = '000100* COMMENT LINE';
+    const cToks = SyntaxHighlighter.tokenizeLine(commentLine, rule).tokens.filter((t) => t.type === 'comment');
+    expect(cToks).toEqual([{ type: 'comment', start: 6, end: commentLine.length }]);
+
+    // '*' at column 10 -> NOT a comment
+    const exprLine = '000200    COMPUTE A = B * C.';
+    const eToks = SyntaxHighlighter.tokenizeLine(exprLine, rule).tokens.filter((t) => t.type === 'comment');
+    expect(eToks).toHaveLength(0);
+  });
+
+  it('invalidates DocumentSyntaxStateTracker cache when string/comment rule options change (C26)', () => {
+    const jsBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-js')!;
+    const lines = ['const s = "unclosed string', 'still string?"'];
+    const tracker = new DocumentSyntaxStateTracker();
+
+    const ruleLineOnly = SyntaxHighlighter.buildRuleForType({ ...jsBase, stringLineOnly: true }, []);
+    expect(tracker.getInState(1, (i) => lines[i], lines.length, ruleLineOnly)).toEqual({});
+
+    // Toggle stringLineOnly to false on the same tracker instance -> cache MUST invalidate immediately
+    const ruleMultiLine = SyntaxHighlighter.buildRuleForType({ ...jsBase, stringLineOnly: false }, []);
+    expect(tracker.getInState(1, (i) => lines[i], lines.length, ruleMultiLine)).toEqual({
+      multilineStringDelimiter: '"',
+    });
+
+    // Toggling stringEscapeMode must also invalidate cache
+    const escLines = ['"abc\\"', 'next line'];
+    const ruleBackslash = SyntaxHighlighter.buildRuleForType(
+      { ...jsBase, stringLineOnly: false, stringEscape: 'C/C++言語風 \\' },
+      []
+    );
+    expect(tracker.getInState(1, (i) => escLines[i], escLines.length, ruleBackslash)).toEqual({
+      multilineStringDelimiter: '"',
+    });
+
+    const ruleNoEsc = SyntaxHighlighter.buildRuleForType(
+      { ...jsBase, stringLineOnly: false, stringEscape: 'なし' },
+      []
+    );
+    expect(tracker.getInState(1, (i) => escLines[i], escLines.length, ruleNoEsc)).toEqual({});
+  });
+
+  it('reuses cached downstream states on convergence and tracks state without token allocation (P09)', () => {
+    const jsBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-js')!;
+    const rule = SyntaxHighlighter.buildRuleForType(jsBase, []);
+    const lines = Array.from({ length: 1000 }, (_, idx) => `const x${idx} = ${idx};`);
+    const tracker = new DocumentSyntaxStateTracker();
+
+    // Initial full scan
+    expect(tracker.getInState(999, (i) => lines[i], lines.length, rule)).toEqual({});
+
+    // Single-line edit that does NOT change line-end state -> only line 1 should be rescanned
+    lines[1] = 'const x1 = 999;';
+    tracker.invalidateFrom(1);
+    let readCount = 0;
+    const stateAfterBenignEdit = tracker.getInState(
+      999,
+      (i) => {
+        readCount++;
+        return lines[i];
+      },
+      lines.length,
+      rule
+    );
+    expect(stateAfterBenignEdit).toEqual({});
+    expect(readCount).toBe(1);
+
+    // Edit opening a block comment on line 1 that closes on line 4 -> converges at line 4, skips lines 5..998
+    lines[1] = '/* open comment';
+    lines[4] = 'close comment */ const x4 = 4;';
+    tracker.invalidateFrom(1, 4);
+    readCount = 0;
+    const stateAt2 = tracker.getInState(
+      2,
+      (i) => {
+        readCount++;
+        return lines[i];
+      },
+      lines.length,
+      rule
+    );
+    expect(stateAt2).toEqual({ blockCommentEnd: '*/' });
+
+    const stateAt999 = tracker.getInState(
+      999,
+      (i) => {
+        readCount++;
+        return lines[i];
+      },
+      lines.length,
+      rule
+    );
+    expect(stateAt999).toEqual({});
+    expect(readCount).toBe(4); // lines 1, 2, 3, 4 only!
+
+    // Unclosed comment propagates all the way to line 999
+    lines[4] = 'still in comment';
+    tracker.invalidateFrom(4);
+    expect(tracker.getInState(999, (i) => lines[i], lines.length, rule)).toEqual({
+      blockCommentEnd: '*/',
+    });
+
+    // scanLineStateOnly matches tokenizeLine nextState directly
+    expect(SyntaxHighlighter.scanLineStateOnly('/* start', rule, {})).toEqual({
+      blockCommentEnd: '*/',
+    });
+    expect(SyntaxHighlighter.scanLineStateOnly('end */ // /* ignored', rule, { blockCommentEnd: '*/' })).toEqual({});
+  });
+
+  it('parses numeric literals strictly with hex/binary/decimal/exponent rules and rejects invalid suffixes (C27)', () => {
+    const jsBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-js')!;
+    const rule = SyntaxHighlighter.buildRuleForType(
+      { ...jsBase, keywordSet1: '', keywordSets2to10: Array(9).fill('') },
+      []
+    );
+    const getNums = (line: string) =>
+      SyntaxHighlighter.tokenizeLine(line, rule).tokens
+        .filter((t) => t.type === 'number')
+        .map((t) => line.slice(t.start, t.end));
+
+    // Valid numbers
+    expect(getNums('0x1A2F 0Xff_00 0b1010 42 3.14 1e+5 2.5E-3 100UL 3.5f')).toEqual([
+      '0x1A2F',
+      '0Xff_00',
+      '0b1010',
+      '42',
+      '3.14',
+      '1e+5',
+      '2.5E-3',
+      '100UL',
+      '3.5f',
+    ]);
+
+    // Invalid numeric-like tokens must NOT highlight invalid suffix as number
+    expect(getNums('123abcdef 10em 0x10g 0b102')).toEqual([]);
+
+    // Multiple dots: 1.2.3 must NOT be treated as a single number token
+    const dottedNums = getNums('1.2.3');
+    expect(dottedNums).not.toContain('1.2.3');
+    expect(dottedNums).toEqual(['1.2', '3']);
+  });
+
+  it('compiles Sakura/bregonig m<delim>...<delim>[flags] regex keyword patterns accurately (C28)', () => {
+    const hashRx = SyntaxHighlighter.compileRegexKeywordPattern('m#https?://example\\.com#k');
+    expect(hashRx).not.toBeNull();
+    expect(hashRx!.flags).toBe('g');
+    expect('visit https://example.com now'.match(hashRx!)).toEqual(['https://example.com']);
+
+    const slashMRx = SyntaxHighlighter.compileRegexKeywordPattern('m/foo/ki');
+    expect(slashMRx).not.toBeNull();
+    expect(slashMRx!.flags).toContain('i');
+    expect(slashMRx!.flags).not.toContain('k');
+    expect('FOO bar foo'.match(slashMRx!)).toEqual(['FOO', 'foo']);
+
+    const bangEscRx = SyntaxHighlighter.compileRegexKeywordPattern('m!a\\!b!kis');
+    expect(bangEscRx).not.toBeNull();
+    expect(bangEscRx!.flags).toContain('i');
+    expect(bangEscRx!.flags).toContain('s');
+    expect('A!B'.match(bangEscRx!)).toEqual(['A!B']);
+
+    const pipeRx = SyntaxHighlighter.compileRegexKeywordPattern('m|foo\\|bar|k');
+    expect(pipeRx).not.toBeNull();
+    expect('foo|bar foo'.match(pipeRx!)).toEqual(['foo|bar']);
+
+    // Empty m##k must return null
+    expect(SyntaxHighlighter.compileRegexKeywordPattern('m##k')).toBeNull();
+
+    // End-to-end highlight with m#...#k
+    const baseText = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const rule = SyntaxHighlighter.buildRuleForType(
+      {
+        ...baseText,
+        useRegexKeywords: true,
+        regexKeywords: [
+          { id: 'r1', pattern: 'm#https?://example\\.com#k', colorName: '正規表現キーワード1' },
+          { id: 'r2', pattern: 'm/TODO/ki', colorName: '正規表現キーワード2' },
+        ],
+      },
+      []
+    );
+    const line = 'todo: https://example.com';
+    const hits = SyntaxHighlighter.tokenizeLine(line, rule).tokens
+      .filter((t) => t.type !== 'text')
+      .map((t) => ({ text: line.slice(t.start, t.end), type: t.type }));
+    expect(hits).toEqual([
+      { text: 'todo', type: 'regex2' },
+      { text: 'https://example.com', type: 'regex1' },
+    ]);
   });
 });

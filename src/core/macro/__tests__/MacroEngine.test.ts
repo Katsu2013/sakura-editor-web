@@ -476,4 +476,843 @@ describe('MacroEngine', () => {
     expect(buffer.getLine(0)).toBe('alpha ');
     expect(copied).toBe('alpha \r\nsecond line');
   });
+
+  it('preserves UTF-16 surrogate pairs on Delete, DeleteBack, Left, and Right in both .mac and Worker JS modes (S13)', async () => {
+    // 1. 直接コマンド実行 (.mac)
+    const bufDel = new TextBuffer('😀Z', 'LF');
+    const ctxDel: MacroContext = {
+      buffer: bufDel,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    };
+    await MacroEngine.executeMacro('S_Delete(0);', ctxDel);
+    expect(bufDel.getLine(0)).toBe('Z');
+
+    const bufMoveAndBack = new TextBuffer('😀Z', 'LF');
+    const ctxMove: MacroContext = {
+      buffer: bufMoveAndBack,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    };
+    await MacroEngine.executeMacro('S_Right(0);\r\nS_DeleteBack(0);', ctxMove);
+    expect(bufMoveAndBack.getLine(0)).toBe('Z');
+    expect(ctxMove.cursor).toEqual({ line: 0, column: 0 });
+
+    // Left もサロゲートペア 1 文字分 (2 UTF-16 units) 戻る
+    const bufLeft = new TextBuffer('A😀Z', 'LF');
+    const ctxLeft: MacroContext = {
+      buffer: bufLeft,
+      cursor: { line: 0, column: 3 }, // 'Z' の直前
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    };
+    await MacroEngine.executeMacro('S_Left(0);\r\nS_Delete(0);', ctxLeft);
+    expect(bufLeft.getLine(0)).toBe('AZ');
+
+    // 2. Worker JS ランタイムでもサロゲートペア分断が発生せず、UTF-16BE の GetCharCode() が 6 を返す (S13 / C16)
+    const workerSrc = buildMacroWorkerSource();
+    const posted: any[] = [];
+    const fakeSelf: Record<string, any> = {
+      postMessage: (msg: any) => posted.push(msg),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage({
+      data: {
+        script: `
+          Editor.Right();
+          Editor.DeleteBack();
+          Editor.GoLineEnd();
+          Editor.InsText(":" + Editor.GetCharCode());
+        `,
+        snapshot: {
+          lines: ['😀Z'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          bookmarks: [],
+          fileName: 'emoji.txt',
+          encoding: 'UTF-16BE',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        maxOps: 100,
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    const bufWorker = new TextBuffer('😀Z', 'LF');
+    const ctxWorker: MacroContext = {
+      buffer: bufWorker,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      encoding: 'UTF-16BE',
+      lineEnding: 'LF',
+    };
+    replayMacroOps(validateMacroOps(posted[0].ops), ctxWorker);
+    expect(bufWorker.getLine(0)).toBe('Z:6');
+  });
+
+  it('prevents MoveCursor/Jump/vertical moves from landing mid-surrogate and keeps Delete/DeleteBack pair-safe in both replayMacroOps and Worker (S13)', () => {
+    const runWorker = (script: string, lines: string[], cursor: { line: number; column: number }) => {
+      const workerSrc = buildMacroWorkerSource();
+      const posted: Array<{ ok: boolean; ops?: unknown; error?: string }> = [];
+      const fakeSelf: Record<string, unknown> = {
+        postMessage: (msg: { ok: boolean; ops?: unknown; error?: string }) => posted.push(msg),
+      };
+      new Function('self', workerSrc)(fakeSelf);
+      (fakeSelf.onmessage as (ev: { data: unknown }) => void)({
+        data: {
+          script,
+          snapshot: {
+            lines,
+            cursor,
+            selection: null,
+            bookmarks: [],
+            fileName: 'emoji.txt',
+            encoding: 'UTF-8',
+            lineEnding: 'LF',
+            tabSize: 4,
+            clipboardText: '',
+          },
+          maxOps: 100,
+        },
+      });
+      expect(posted[0]?.ok).toBe(true);
+      return validateMacroOps(posted[0]?.ops);
+    };
+
+    const makeCtx = (text: string, cursor: { line: number; column: number }): MacroContext => ({
+      buffer: new TextBuffer(text, 'LF'),
+      cursor: { ...cursor },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    });
+
+    const hasLoneSurrogate = (text: string): boolean => {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            i++;
+            continue;
+          }
+          return true;
+        }
+        if (code >= 0xdc00 && code <= 0xdfff) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    // 1. replayMacroOps: 本文 "😀Z" に MoveCursor(1, 2, 0) -> Delete で孤立サロゲートが残らない
+    const ctxMoveDel = makeCtx('😀Z', { line: 0, column: 0 });
+    replayMacroOps(
+      [
+        { type: 'MoveCursor', row: 1, col: 2, sel: 0 },
+        { type: 'Delete' },
+      ],
+      ctxMoveDel
+    );
+    expect(ctxMoveDel.buffer.getLine(0)).toBe('Z');
+    expect(ctxMoveDel.cursor).toEqual({ line: 0, column: 0 });
+    expect(hasLoneSurrogate(ctxMoveDel.buffer.getLine(0))).toBe(false);
+
+    // 2. Worker でも MoveCursor(1, 2, 0) -> Delete が仮想状態・リプレイ結果ともに一致して破損しない
+    const opsWorkerMoveDel = runWorker(
+      `
+        Editor.MoveCursor(1, 2, 0);
+        const colAfterMove = Editor.ExpandParameter("$x");
+        Editor.Delete();
+        const afterDel = Editor.GetLineData(1);
+        Editor.GoLineEnd();
+        Editor.InsText("|" + colAfterMove + "|" + afterDel);
+      `,
+      ['😀Z'],
+      { line: 0, column: 0 }
+    );
+    const ctxWorkerMoveDel = makeCtx('😀Z', { line: 0, column: 0 });
+    replayMacroOps(opsWorkerMoveDel, ctxWorkerMoveDel);
+    expect(ctxWorkerMoveDel.buffer.getLine(0)).toBe('Z|1|Z');
+    expect(hasLoneSurrogate(ctxWorkerMoveDel.buffer.getLine(0))).toBe(false);
+
+    // 3. Jump(1, 2) および縦移動 (Down) でもペア途中に入らず Delete で分断されない
+    const ctxJumpDel = makeCtx('😀Z', { line: 0, column: 0 });
+    replayMacroOps(
+      [
+        { type: 'Jump', line: 1, col: 2 },
+        { type: 'Delete' },
+      ],
+      ctxJumpDel
+    );
+    expect(ctxJumpDel.buffer.getLine(0)).toBe('Z');
+    expect(ctxJumpDel.cursor).toEqual({ line: 0, column: 0 });
+
+    const opsWorkerJumpDel = runWorker(
+      `
+        Editor.Jump(1, 2);
+        Editor.Delete();
+        Editor.GoLineEnd();
+        Editor.InsText("|" + Editor.GetLineData(1));
+      `,
+      ['😀Z'],
+      { line: 0, column: 0 }
+    );
+    const ctxWorkerJumpDel = makeCtx('😀Z', { line: 0, column: 0 });
+    replayMacroOps(opsWorkerJumpDel, ctxWorkerJumpDel);
+    expect(ctxWorkerJumpDel.buffer.getLine(0)).toBe('Z|Z');
+
+    const ctxDownDel = makeCtx('aX\n😀Z', { line: 0, column: 1 });
+    replayMacroOps([{ type: 'Down' }, { type: 'Delete' }], ctxDownDel);
+    expect(ctxDownDel.buffer.getLine(1)).toBe('Z');
+    expect(ctxDownDel.cursor).toEqual({ line: 1, column: 0 });
+
+    const opsWorkerDownDel = runWorker(
+      `
+        Editor.Down();
+        Editor.Delete();
+        Editor.GoLineEnd();
+        Editor.InsText("|" + Editor.GetLineData(2));
+      `,
+      ['aX', '😀Z'],
+      { line: 0, column: 1 }
+    );
+    const ctxWorkerDownDel = makeCtx('aX\n😀Z', { line: 0, column: 1 });
+    replayMacroOps(opsWorkerDownDel, ctxWorkerDownDel);
+    expect(ctxWorkerDownDel.buffer.getLine(1)).toBe('Z|Z');
+
+    // 4. MoveCursor でペア途中を指定した直後の DeleteBack (Backspace) でもペアを分断しない
+    const ctxMoveBack = makeCtx('A😀Z', { line: 0, column: 0 });
+    replayMacroOps(
+      [
+        { type: 'MoveCursor', row: 1, col: 3, sel: 0 },
+        { type: 'DeleteBack' },
+      ],
+      ctxMoveBack
+    );
+    expect(ctxMoveBack.buffer.getLine(0)).toBe('😀Z');
+    expect(ctxMoveBack.cursor).toEqual({ line: 0, column: 0 });
+    expect(hasLoneSurrogate(ctxMoveBack.buffer.getLine(0))).toBe(false);
+
+    const opsWorkerMoveBack = runWorker(
+      `
+        Editor.MoveCursor(1, 3, 0);
+        Editor.DeleteBack();
+        Editor.GoLineEnd();
+        Editor.InsText("|" + Editor.GetLineData(1));
+      `,
+      ['A😀Z'],
+      { line: 0, column: 0 }
+    );
+    const ctxWorkerMoveBack = makeCtx('A😀Z', { line: 0, column: 0 });
+    replayMacroOps(opsWorkerMoveBack, ctxWorkerMoveBack);
+    expect(ctxWorkerMoveBack.buffer.getLine(0)).toBe('😀Z|😀Z');
+    expect(hasLoneSurrogate(ctxWorkerMoveBack.buffer.getLine(0))).toBe(false);
+
+    // 5. 初期カーソルが直接ペア途中 (col=1) に置かれていても Delete / DeleteBack がペアを丸ごと削除し孤立サロゲートを残さない
+    const ctxMidDel = makeCtx('😀Z', { line: 0, column: 1 });
+    replayMacroOps([{ type: 'Delete' }], ctxMidDel);
+    expect(ctxMidDel.buffer.getLine(0)).toBe('Z');
+    expect(ctxMidDel.cursor).toEqual({ line: 0, column: 0 });
+    expect(hasLoneSurrogate(ctxMidDel.buffer.getLine(0))).toBe(false);
+
+    const ctxMidBack = makeCtx('😀Z', { line: 0, column: 1 });
+    replayMacroOps([{ type: 'DeleteBack' }], ctxMidBack);
+    expect(ctxMidBack.buffer.getLine(0)).toBe('Z');
+    expect(ctxMidBack.cursor).toEqual({ line: 0, column: 0 });
+    expect(hasLoneSurrogate(ctxMidBack.buffer.getLine(0))).toBe(false);
+
+    const opsWorkerMidDel = runWorker(
+      `
+        Editor.Delete();
+        Editor.GoLineEnd();
+        Editor.InsText("|" + Editor.GetLineData(1));
+      `,
+      ['😀Z'],
+      { line: 0, column: 1 }
+    );
+    const ctxWorkerMidDel = makeCtx('😀Z', { line: 0, column: 1 });
+    replayMacroOps(opsWorkerMidDel, ctxWorkerMidDel);
+    expect(ctxWorkerMidDel.buffer.getLine(0)).toBe('Z|Z');
+    expect(hasLoneSurrogate(ctxWorkerMidDel.buffer.getLine(0))).toBe(false);
+
+    const opsWorkerMidBack = runWorker(
+      `
+        Editor.DeleteBack();
+        Editor.GoLineEnd();
+        Editor.InsText("|" + Editor.GetLineData(1));
+      `,
+      ['😀Z'],
+      { line: 0, column: 1 }
+    );
+    const ctxWorkerMidBack = makeCtx('😀Z', { line: 0, column: 1 });
+    replayMacroOps(opsWorkerMidBack, ctxWorkerMidBack);
+    expect(ctxWorkerMidBack.buffer.getLine(0)).toBe('Z|Z');
+    expect(hasLoneSurrogate(ctxWorkerMidBack.buffer.getLine(0))).toBe(false);
+  });
+
+  it('converts TABToSPACE and SPACEToTAB using visual tab stops in macros (C22)', async () => {
+    const buffer = new TextBuffer('A\tB\r\nA   C', 'CRLF');
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+    };
+    await MacroEngine.executeMacro('S_TABToSPACE(0);', context);
+    expect(buffer.getLine(0)).toBe('A   B');
+    expect(buffer.getLine(1)).toBe('A   C');
+
+    await MacroEngine.executeMacro('S_SPACEToTAB(0);', context);
+    expect(buffer.getLine(0)).toBe('A\tB');
+    expect(buffer.getLine(1)).toBe('A\tC');
+  });
+
+  it('preserves mixed line endings, unselected regions, and visual tab stops on multi-line stream selection and unselected text in replayMacroOps (C22)', () => {
+    // 1. 混在改行本文 (CRLF / LF / CR) の先頭行列1〜最終行列2の通常複数行選択
+    const mixed = 'A\tB\r\nC\tD\nE\tF\rG\tH';
+    const buffer = new TextBuffer(mixed, 'CRLF');
+    const context: MacroContext = {
+      buffer,
+      cursor: { line: 3, column: 2 },
+      selection: {
+        start: { line: 0, column: 1 },
+        end: { line: 3, column: 2 },
+        isBoxSelect: false,
+      },
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+    };
+
+    replayMacroOps([{ type: 'TABToSPACE' }], context);
+    expect(buffer.getText()).toBe('A   B\r\nC   D\nE   F\rG   H');
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('LF');
+    expect(buffer.getLineEnding(2)).toBe('CR');
+    expect(context.selection).toEqual({
+      start: { line: 0, column: 1 },
+      end: { line: 3, column: 4 },
+      isBoxSelect: false,
+    });
+    expect(context.cursor).toEqual({ line: 3, column: 4 });
+
+    replayMacroOps([{ type: 'SPACEToTAB' }], context);
+    expect(buffer.getText()).toBe(mixed);
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('LF');
+    expect(buffer.getLineEnding(2)).toBe('CR');
+    expect(context.selection).toEqual({
+      start: { line: 0, column: 1 },
+      end: { line: 3, column: 2 },
+      isBoxSelect: false,
+    });
+    expect(context.cursor).toEqual({ line: 3, column: 2 });
+
+    // 2. 選択外行・選択外前後・全角/記号/絵文字の表示桁を保持
+    const richMixed = 'P\tQ\r\nあ\tB\tC\n※\tD\r😀\tE\tF\nZ\tW';
+    const richBuf = new TextBuffer(richMixed, 'CRLF');
+    const richCtx: MacroContext = {
+      buffer: richBuf,
+      cursor: { line: 3, column: 4 },
+      selection: {
+        start: { line: 1, column: 1 },
+        end: { line: 3, column: 4 },
+        isBoxSelect: false,
+      },
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+    };
+
+    replayMacroOps([{ type: 'TABToSPACE' }], richCtx);
+    expect(richBuf.getText()).toBe('P\tQ\r\nあ  B   C\n※  D\r😀  E\tF\nZ\tW');
+    expect(richBuf.getLineEnding(0)).toBe('CRLF');
+    expect(richBuf.getLineEnding(1)).toBe('LF');
+    expect(richBuf.getLineEnding(2)).toBe('CR');
+    expect(richBuf.getLineEnding(3)).toBe('LF');
+    expect(richCtx.selection).toEqual({
+      start: { line: 1, column: 1 },
+      end: { line: 3, column: 5 },
+      isBoxSelect: false,
+    });
+    expect(richCtx.cursor).toEqual({ line: 3, column: 5 });
+
+    replayMacroOps([{ type: 'SPACEToTAB' }], richCtx);
+    expect(richBuf.getText()).toBe(richMixed);
+    expect(richCtx.selection).toEqual({
+      start: { line: 1, column: 1 },
+      end: { line: 3, column: 4 },
+      isBoxSelect: false,
+    });
+    expect(richCtx.cursor).toEqual({ line: 3, column: 4 });
+
+    // 3. 未選択時の混在改行・表示桁保持・カーソルクランプ
+    const fullMixed = 'A\tB\r\nあ\tC\n※\tD\r😀\tE';
+    const fullBuf = new TextBuffer(fullMixed, 'CRLF');
+    const fullCtx: MacroContext = {
+      buffer: fullBuf,
+      cursor: { line: 0, column: 3 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+    };
+
+    replayMacroOps([{ type: 'TABToSPACE' }], fullCtx);
+    expect(fullBuf.getText()).toBe('A   B\r\nあ  C\n※  D\r😀  E');
+    expect(fullBuf.getLineEnding(0)).toBe('CRLF');
+    expect(fullBuf.getLineEnding(1)).toBe('LF');
+    expect(fullBuf.getLineEnding(2)).toBe('CR');
+
+    fullCtx.cursor = { line: 0, column: 5 };
+    replayMacroOps([{ type: 'SPACEToTAB' }], fullCtx);
+    expect(fullBuf.getText()).toBe(fullMixed);
+    expect(fullBuf.getLineEnding(0)).toBe('CRLF');
+    expect(fullBuf.getLineEnding(1)).toBe('LF');
+    expect(fullBuf.getLineEnding(2)).toBe('CR');
+    expect(fullCtx.cursor).toEqual({ line: 0, column: 3 });
+  });
+
+  it('keeps Worker virtual TABToSPACE/SPACEToTAB aligned with replayMacroOps across mixed line endings, unselected regions, visual columns, and S13 surrogate boundaries (C22)', () => {
+    const runWorker = (
+      script: string,
+      snapshot: {
+        lines: string[];
+        lineEndings?: Array<'CRLF' | 'LF' | 'CR'>;
+        cursor: { line: number; column: number };
+        selection: {
+          start: { line: number; column: number };
+          end: { line: number; column: number };
+          isBoxSelect: boolean;
+        } | null;
+        lineEnding?: 'CRLF' | 'LF' | 'CR';
+        tabSize?: number;
+      }
+    ) => {
+      const workerSrc = buildMacroWorkerSource();
+      const posted: Array<{ ok: boolean; ops?: unknown; error?: string }> = [];
+      const fakeSelf: Record<string, unknown> = {
+        postMessage: (msg: { ok: boolean; ops?: unknown; error?: string }) => posted.push(msg),
+      };
+      new Function('self', workerSrc)(fakeSelf);
+      (fakeSelf.onmessage as (ev: { data: unknown }) => void)({
+        data: {
+          script,
+          snapshot: {
+            bookmarks: [],
+            fileName: 'mixed.txt',
+            encoding: 'UTF-8',
+            lineEnding: 'CRLF',
+            tabSize: 4,
+            clipboardText: '',
+            ...snapshot,
+          },
+          maxOps: 100,
+        },
+      });
+      expect(posted[0]?.ok).toBe(true);
+      return validateMacroOps(posted[0]?.ops);
+    };
+
+    // 1. 通常複数行選択 + 混在改行 (CRLF / LF / CR)
+    const mixed = 'A\tB\r\nC\tD\nE\tF\rG\tH';
+    const opsMixed = runWorker(
+      `
+        Editor.TABToSPACE();
+        const tabPos = Editor.ExpandParameter("$y:$x");
+        const tabSel = Editor.GetSelectedString();
+        const tabStrs = [Editor.GetLineStr(1), Editor.GetLineStr(2), Editor.GetLineStr(3), Editor.GetLineStr(4)];
+        Editor.SPACEToTAB();
+        const spPos = Editor.ExpandParameter("$y:$x");
+        const spSel = Editor.GetSelectedString();
+        const spStrs = [Editor.GetLineStr(1), Editor.GetLineStr(2), Editor.GetLineStr(3), Editor.GetLineStr(4)];
+        Editor.MessageBox(JSON.stringify({ tabPos, tabSel, tabStrs, spPos, spSel, spStrs }));
+      `,
+      {
+        lines: ['A\tB', 'C\tD', 'E\tF', 'G\tH'],
+        lineEndings: ['CRLF', 'LF', 'CR'],
+        cursor: { line: 3, column: 2 },
+        selection: {
+          start: { line: 0, column: 1 },
+          end: { line: 3, column: 2 },
+          isBoxSelect: false,
+        },
+      }
+    );
+
+    const messages1: string[] = [];
+    const buf1 = new TextBuffer(mixed, 'CRLF');
+    const ctx1: MacroContext = {
+      buffer: buf1,
+      cursor: { line: 3, column: 2 },
+      selection: {
+        start: { line: 0, column: 1 },
+        end: { line: 3, column: 2 },
+        isBoxSelect: false,
+      },
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+      onMessage: (m) => messages1.push(m),
+    };
+    replayMacroOps(opsMixed, ctx1);
+
+    expect(JSON.parse(messages1[0])).toEqual({
+      tabPos: '4:5',
+      tabSel: '   B\nC   D\nE   F\nG   ',
+      tabStrs: ['A   B\r\n', 'C   D\n', 'E   F\r', 'G   H'],
+      spPos: '4:3',
+      spSel: '\tB\nC\tD\nE\tF\nG\t',
+      spStrs: ['A\tB\r\n', 'C\tD\n', 'E\tF\r', 'G\tH'],
+    });
+    expect(buf1.getText()).toBe(mixed);
+    expect(buf1.getLineEnding(0)).toBe('CRLF');
+    expect(buf1.getLineEnding(1)).toBe('LF');
+    expect(buf1.getLineEnding(2)).toBe('CR');
+    expect(ctx1.selection).toEqual({
+      start: { line: 0, column: 1 },
+      end: { line: 3, column: 2 },
+      isBoxSelect: false,
+    });
+    expect(ctx1.cursor).toEqual({ line: 3, column: 2 });
+
+    // 2. 全角・記号 (※)・絵文字 (😀)・選択外保持の表示桁一致
+    const richMixed = 'P\tQ\r\nあ\tB\tC\n※\tD\r😀\tE\tF\nZ\tW';
+    const opsRich = runWorker(
+      `
+        Editor.TABToSPACE();
+        Editor.MessageBox(JSON.stringify({
+          lines: [
+            Editor.GetLineData(1),
+            Editor.GetLineData(2),
+            Editor.GetLineData(3),
+            Editor.GetLineData(4),
+            Editor.GetLineData(5),
+          ],
+          pos: Editor.ExpandParameter("$y:$x"),
+        }));
+      `,
+      {
+        lines: ['P\tQ', 'あ\tB\tC', '※\tD', '😀\tE\tF', 'Z\tW'],
+        lineEndings: ['CRLF', 'LF', 'CR', 'LF'],
+        cursor: { line: 3, column: 4 },
+        selection: {
+          start: { line: 1, column: 1 },
+          end: { line: 3, column: 4 },
+          isBoxSelect: false,
+        },
+      }
+    );
+
+    const messages2: string[] = [];
+    const buf2 = new TextBuffer(richMixed, 'CRLF');
+    const ctx2: MacroContext = {
+      buffer: buf2,
+      cursor: { line: 3, column: 4 },
+      selection: {
+        start: { line: 1, column: 1 },
+        end: { line: 3, column: 4 },
+        isBoxSelect: false,
+      },
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+      onMessage: (m) => messages2.push(m),
+    };
+    replayMacroOps(opsRich, ctx2);
+
+    expect(JSON.parse(messages2[0])).toEqual({
+      lines: ['P\tQ', 'あ  B   C', '※  D', '😀  E\tF', 'Z\tW'],
+      pos: '4:6',
+    });
+    expect(buf2.getText()).toBe('P\tQ\r\nあ  B   C\n※  D\r😀  E\tF\nZ\tW');
+    expect(ctx2.selection).toEqual({
+      start: { line: 1, column: 1 },
+      end: { line: 3, column: 5 },
+      isBoxSelect: false,
+    });
+    expect(ctx2.cursor).toEqual({ line: 3, column: 5 });
+
+    // 3. 未選択時の混在改行保持とカーソルクランプ
+    const opsUnselected = runWorker(
+      `
+        Editor.SPACEToTAB();
+        Editor.MessageBox(JSON.stringify({
+          strs: [Editor.GetLineStr(1), Editor.GetLineStr(2), Editor.GetLineStr(3), Editor.GetLineStr(4)],
+          pos: Editor.ExpandParameter("$y:$x"),
+        }));
+      `,
+      {
+        lines: ['A   B', 'あ  C', '※  D', '😀  E'],
+        lineEndings: ['CRLF', 'LF', 'CR'],
+        cursor: { line: 0, column: 5 },
+        selection: null,
+      }
+    );
+
+    const messages3: string[] = [];
+    const buf3 = new TextBuffer('A   B\r\nあ  C\n※  D\r😀  E', 'CRLF');
+    const ctx3: MacroContext = {
+      buffer: buf3,
+      cursor: { line: 0, column: 5 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+      onMessage: (m) => messages3.push(m),
+    };
+    replayMacroOps(opsUnselected, ctx3);
+
+    expect(JSON.parse(messages3[0])).toEqual({
+      strs: ['A\tB\r\n', 'あ\tC\n', '※\tD\r', '😀\tE'],
+      pos: '1:4',
+    });
+    expect(buf3.getText()).toBe('A\tB\r\nあ\tC\n※\tD\r😀\tE');
+    expect(ctx3.cursor).toEqual({ line: 0, column: 3 });
+
+    // 4. S13 維持: サロゲートペア途中の選択開始/終了でも分断・孤立サロゲートが発生しない
+    const opsSurrogate = runWorker(
+      `
+        Editor.TABToSPACE();
+        Editor.MessageBox(JSON.stringify({
+          lines: [Editor.GetLineData(1), Editor.GetLineData(2)],
+          pos: Editor.ExpandParameter("$y:$x"),
+        }));
+      `,
+      {
+        lines: ['😀\tB', 'C\t😀'],
+        lineEndings: ['LF'],
+        cursor: { line: 1, column: 3 },
+        selection: {
+          start: { line: 0, column: 1 },
+          end: { line: 1, column: 3 },
+          isBoxSelect: false,
+        },
+      }
+    );
+
+    const messages4: string[] = [];
+    const buf4 = new TextBuffer('😀\tB\nC\t😀', 'CRLF');
+    const ctx4: MacroContext = {
+      buffer: buf4,
+      cursor: { line: 1, column: 3 },
+      selection: {
+        start: { line: 0, column: 1 },
+        end: { line: 1, column: 3 },
+        isBoxSelect: false,
+      },
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+      tabSize: 4,
+      onMessage: (m) => messages4.push(m),
+    };
+    replayMacroOps(opsSurrogate, ctx4);
+
+    expect(JSON.parse(messages4[0])).toEqual({
+      lines: ['😀  B', 'C   😀'],
+      pos: '2:7',
+    });
+    expect(buf4.getText()).toBe('😀  B\nC   😀');
+    expect(buf4.getLineEnding(0)).toBe('LF');
+    expect(ctx4.selection).toEqual({
+      start: { line: 0, column: 0 },
+      end: { line: 1, column: 6 },
+      isBoxSelect: false,
+    });
+    expect(ctx4.cursor).toEqual({ line: 1, column: 6 });
+  });
+
+  it('supports overlapping SearchNext in macros (C20), authentic GetLineCount/GetLineStr on trailing EOL (C12), abort cleanup in sandbox HTML (S15), and DuplicateLine/# handling (C32)', async () => {
+    // 1. C20 マクロ側: 本文 aaa、列 1 から S_SearchNext('aa', 0) で列 1..3 に一致
+    const bufSearch = new TextBuffer('aaa', 'LF');
+    const ctxSearch: MacroContext = {
+      buffer: bufSearch,
+      cursor: { line: 0, column: 1 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    };
+    await MacroEngine.executeMacro("S_SearchNext('aa', 0);", ctxSearch);
+    expect(ctxSearch.selection).toEqual({
+      start: { line: 0, column: 1 },
+      end: { line: 0, column: 3 },
+      isBoxSelect: false,
+    });
+
+    // 2. C12: Worker の GetLineCount(0) は EOF 表示専用空行を数えず、GetLineStr は行ごとの改行を返す
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; ops?: unknown }> = [];
+    const fakeSelf: Record<string, unknown> = {
+      postMessage: (msg: { ok: boolean; ops?: unknown }) => posted.push(msg),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+    (fakeSelf.onmessage as (ev: { data: unknown }) => void)({
+      data: {
+        script: `
+          const count = Editor.GetLineCount(0);
+          const l1 = Editor.GetLineStr(1);
+          const l2 = Editor.GetLineStr(2);
+          Editor.SearchNext("aa", 0);
+          const sel = Editor.GetSelectedString();
+          Editor.MessageBox(JSON.stringify({ count, l1, l2, sel }));
+        `,
+        snapshot: {
+          lines: ['A', 'B', ''],
+          lineEndings: ['CRLF', 'LF'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          bookmarks: [],
+          fileName: 'eol.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'CRLF',
+        },
+        maxOps: 100,
+      },
+    });
+    expect(posted[0]?.ok).toBe(true);
+    const msgs: string[] = [];
+    replayMacroOps(validateMacroOps(posted[0]?.ops), {
+      buffer: new TextBuffer('A\r\nB\n', 'CRLF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onMessage: (m) => msgs.push(m),
+    });
+    expect(JSON.parse(msgs[0])).toEqual({ count: 2, l1: 'A\r\n', l2: 'B\n', sel: '' });
+
+    // 空文書は GetLineCount(0) === 0
+    posted.length = 0;
+    (fakeSelf.onmessage as (ev: { data: unknown }) => void)({
+      data: {
+        script: 'Editor.MessageBox(String(Editor.GetLineCount(0)));',
+        snapshot: { lines: [''], lineEndings: [], cursor: { line: 0, column: 0 }, selection: null, bookmarks: [] },
+        maxOps: 10,
+      },
+    });
+    const emptyMsgs: string[] = [];
+    replayMacroOps(validateMacroOps(posted[0]?.ops), {
+      buffer: new TextBuffer('', 'CRLF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onMessage: (m) => emptyMsgs.push(m),
+    });
+    expect(emptyMsgs[0]).toBe('0');
+
+    // 3. S15: サンドボックス iframe HTML に abort ハンドラと terminate/revokeObjectURL が含まれる
+    const html = buildMacroSandboxIframeHtml('tok');
+    expect(html).toContain("data.kind === 'abort'");
+    expect(html).toContain('activeWorker.terminate()');
+    expect(html).toContain('URL.revokeObjectURL(activeUrl)');
+
+    // 4. C32: # 始まり行をコメントとして無視しない、および DuplicateLine で混在改行を保持
+    expect(parseSafeCommandMacro('# not a comment\nS_Down(0);')).toBeNull();
+    const bufDup = new TextBuffer('first\nsecond\r\nthird', 'CRLF');
+    await MacroEngine.executeMacro('S_DuplicateLine(0);', {
+      buffer: bufDup,
+      cursor: { line: 0, column: 2 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'CRLF',
+    });
+    expect(bufDup.getText()).toBe('first\nfirst\nsecond\r\nthird');
+    expect(bufDup.getLineEnding(0)).toBe('LF');
+    expect(bufDup.getLineEnding(1)).toBe('LF');
+    expect(bufDup.getLineEnding(2)).toBe('CRLF');
+  });
+
+  it('honors context.tabSize for box-selection Copy and Delete/Cut in replayMacroOps (§5.4.5)', () => {
+    // With tabSize=8: '\tA' occupies visual cols 0..8 ('\t') and 8..9 ('A').
+    // Box selection [8, 9) selects 'A' at tabSize=8, whereas at default tabSize=4 it would be past EOL!
+    const buffer = new TextBuffer('\tA\n\tB', 'LF');
+    let copied = '';
+    const boxSel = {
+      start: { line: 0, column: 0 },
+      end: { line: 1, column: 0 },
+      isBoxSelect: true,
+      boxStartCol: 8,
+      boxEndCol: 9,
+    };
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: boxSel,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+      tabSize: 8,
+      setClipboardText: (t) => {
+        copied = t;
+      },
+    };
+
+    replayMacroOps([{ type: 'Copy' }, { type: 'Delete' }], ctx);
+    expect(copied).toBe('A\nB');
+    expect(buffer.getLine(0)).toBe('\t');
+    expect(buffer.getLine(1)).toBe('\t');
+  });
 });

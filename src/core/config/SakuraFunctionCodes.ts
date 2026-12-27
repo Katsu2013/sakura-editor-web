@@ -5,6 +5,7 @@
 
 export interface SakuraFunctionEntry {
   webId: string;
+  aliases?: ReadonlyArray<string>;
   code: number;       // 本家 EFunctionCode 数値 (例: 30101 = F_FILENEW)
   enumName: string;   // 例: 'F_FILENEW'
   macroName: string;  // 例: 'FileNew' (.key ファイル Ver2 の機能名)
@@ -13,74 +14,150 @@ export interface SakuraFunctionEntry {
 
 export const SAKURA_FUNCTION_TABLE: ReadonlyArray<SakuraFunctionEntry> = [
   // ファイル操作系 (301xx)
-  { webId: 'new', code: 30101, enumName: 'F_FILENEW', macroName: 'FileNew', defaultLabel: '新規作成(N)' },
-  { webId: 'new-win', code: 30110, enumName: 'F_FILENEW_NEWWINDOW', macroName: 'FileNewNewWindow', defaultLabel: '新規ウインドウを開く(M)' },
-  { webId: 'open', code: 30102, enumName: 'F_FILEOPEN', macroName: 'FileOpen', defaultLabel: '開く(O)...' },
-  { webId: 'save', code: 30103, enumName: 'F_FILESAVE', macroName: 'FileSave', defaultLabel: '上書き保存(S)' },
-  { webId: 'save-as', code: 30104, enumName: 'F_FILESAVEAS_DIALOG', macroName: 'FileSaveAsDialog', defaultLabel: '名前を付けて保存(A)...' },
-  { webId: 'save-all', code: 30117, enumName: 'F_FILESAVEALL', macroName: 'FileSaveAll', defaultLabel: 'すべて上書き保存(Z)' },
+  { webId: 'new', aliases: ['file-new'], code: 30101, enumName: 'F_FILENEW', macroName: 'FileNew', defaultLabel: '新規作成(N)' },
+  { webId: 'open', aliases: ['file-open'], code: 30102, enumName: 'F_FILEOPEN', macroName: 'FileOpen', defaultLabel: '開く(O)...' },
+  { webId: 'save', aliases: ['file-save'], code: 30103, enumName: 'F_FILESAVE', macroName: 'FileSave', defaultLabel: '上書き保存(S)' },
+  { webId: 'save-as', aliases: ['file-save-as'], code: 30104, enumName: 'F_FILESAVEAS_DIALOG', macroName: 'FileSaveAsDialog', defaultLabel: '名前を付けて保存(A)...' },
   { webId: 'close', code: 30105, enumName: 'F_FILECLOSE', macroName: 'FileClose', defaultLabel: '閉じる(C)' },
+  { webId: 'close-open', code: 30106, enumName: 'F_FILECLOSE_OPEN', macroName: 'FileCloseOpen', defaultLabel: '閉じて開く(L)...' },
   { webId: 'print', code: 30107, enumName: 'F_PRINT', macroName: 'Print', defaultLabel: '印刷(P)...' },
   { webId: 'print-prev', code: 30108, enumName: 'F_PRINT_PREVIEW', macroName: 'PrintPreview', defaultLabel: '印刷プレビュー(V)' },
   { webId: 'print-setup', code: 30109, enumName: 'F_PRINT_PAGESETUP', macroName: 'PrintPageSetup', defaultLabel: '印刷ページ設定(U)...' },
+  { webId: 'new-win', code: 30110, enumName: 'F_FILENEW_NEWWINDOW', macroName: 'FileNewNewWindow', defaultLabel: '新規ウインドウを開く(M)' },
+  { webId: 'ro-revert', code: 30111, enumName: 'F_FILEREOPEN', macroName: 'FileReopen', defaultLabel: '開き直す(W)' },
   { webId: 'prop', code: 30112, enumName: 'F_PROPERTY_FILE', macroName: 'PropertyFile', defaultLabel: 'ファイルのプロパティ(T)' },
-  { webId: 'browse', code: 30116, enumName: 'F_BROWSE', macroName: 'Browse', defaultLabel: 'ブラウズ(B)' },
   { webId: 'exit-app', code: 30113, enumName: 'F_EXITALL', macroName: 'ExitAll', defaultLabel: 'サクラエディタの全終了(X)' },
+  { webId: 'exit-all-edit', code: 30114, enumName: 'F_WIN_CLOSEALL', macroName: 'WinCloseAll', defaultLabel: '編集の全終了(Q)' },
+  { webId: 'toggle-viewmode', code: 30115, enumName: 'F_CHGMOD_READONLY', macroName: 'ChgmodReadOnly', defaultLabel: 'ビューモード(R)' },
+  { webId: 'browse', code: 30116, enumName: 'F_BROWSE', macroName: 'Browse', defaultLabel: 'ブラウズ(B)' },
+  { webId: 'save-all', code: 30117, enumName: 'F_FILESAVEALL', macroName: 'FileSaveAll', defaultLabel: 'すべて上書き保存(Z)' },
+  { webId: 'save-close', code: 30118, enumName: 'F_FILESAVECLOSE', macroName: 'FileSaveClose', defaultLabel: '保存して閉じる' },
+  { webId: 'close-untitled', code: 30119, enumName: 'F_FILECLOSE_UNTITLED', macroName: 'FileCloseUntitled', defaultLabel: '閉じて(無題)' },
 
   // 編集操作系 (302xx)
-  { webId: 'undo', code: 30201, enumName: 'F_UNDO', macroName: 'Undo', defaultLabel: '元に戻す(U)' },
-  { webId: 'redo', code: 30202, enumName: 'F_REDO', macroName: 'Redo', defaultLabel: 'やり直し(R)' },
-  { webId: 'del', code: 30204, enumName: 'F_DELETE', macroName: 'Delete', defaultLabel: '削除(D)' },
-  { webId: 'cut', code: 30211, enumName: 'F_CUT', macroName: 'Cut', defaultLabel: '切り取り(T)' },
-  { webId: 'copy', code: 30212, enumName: 'F_COPY', macroName: 'Copy', defaultLabel: 'コピー(C)' },
-  { webId: 'paste', code: 30213, enumName: 'F_PASTE', macroName: 'Paste', defaultLabel: '貼り付け(P)' },
+  { webId: 'undo', aliases: ['edit-undo'], code: 30201, enumName: 'F_UNDO', macroName: 'Undo', defaultLabel: '元に戻す(U)' },
+  { webId: 'redo', aliases: ['edit-redo'], code: 30202, enumName: 'F_REDO', macroName: 'Redo', defaultLabel: 'やり直し(R)' },
+  { webId: 'del-back', code: 30203, enumName: 'F_DELETE_BACK', macroName: 'DeleteBack', defaultLabel: 'カーソル前を削除' },
+  { webId: 'del', aliases: ['delete'], code: 30204, enumName: 'F_DELETE', macroName: 'Delete', defaultLabel: '削除(D)' },
+  { webId: 'word-del-start', code: 30205, enumName: 'F_WordDeleteToStart', macroName: 'WordDeleteToStart', defaultLabel: '単語の左端まで削除' },
+  { webId: 'word-del-end', code: 30206, enumName: 'F_WordDeleteToEnd', macroName: 'WordDeleteToEnd', defaultLabel: '単語の右端まで削除' },
+  { webId: 'word-del', code: 30207, enumName: 'F_WordDelete', macroName: 'WordDelete', defaultLabel: '単語削除' },
+  { webId: 'del-to-end', code: 30208, enumName: 'F_LineDeleteToEnd', macroName: 'LineDeleteToEnd', defaultLabel: '行末まで削除' },
+  { webId: 'del-line', code: 30209, enumName: 'F_DELETE_LINE', macroName: 'DeleteLine', defaultLabel: '行削除(折り返し単位)' },
+  { webId: 'cut-to-end', code: 30210, enumName: 'F_LineCutToEnd', macroName: 'LineCutToEnd', defaultLabel: '行末まで切り取り' },
+  { webId: 'cut', aliases: ['edit-cut'], code: 30211, enumName: 'F_CUT', macroName: 'Cut', defaultLabel: '切り取り(T)' },
+  { webId: 'copy', aliases: ['edit-copy'], code: 30212, enumName: 'F_COPY', macroName: 'Copy', defaultLabel: 'コピー(C)' },
+  { webId: 'paste', aliases: ['edit-paste'], code: 30213, enumName: 'F_PASTE', macroName: 'Paste', defaultLabel: '貼り付け(P)' },
+  { webId: 'copy-crlf', code: 30214, enumName: 'F_COPY_CRLF', macroName: 'CopyCRLF', defaultLabel: 'CRLF改行でコピー' },
+  { webId: 'copy-wrap-nl', code: 30215, enumName: 'F_COPY_ADDCRLF', macroName: 'CopyAddCRLF', defaultLabel: '折り返し位置に改行をつけてコピー' },
   { webId: 'select-all', code: 30216, enumName: 'F_SELECTALL', macroName: 'SelectAll', defaultLabel: 'すべて選択(A)' },
+  { webId: 'box-paste', code: 30217, enumName: 'F_PASTEBOX', macroName: 'PasteBox', defaultLabel: '矩形貼り付け' },
+  { webId: 'indent-right', code: 30221, enumName: 'F_INDENT_TAB', macroName: 'IndentTab', defaultLabel: 'TABインデント' },
+  { webId: 'indent-left', code: 30222, enumName: 'F_UNINDENT_TAB', macroName: 'UnindentTab', defaultLabel: '逆TABインデント' },
+  { webId: 'reconvert', code: 30230, enumName: 'F_RECONVERT', macroName: 'Reconvert', defaultLabel: '再変換' },
+  { webId: 'word-complete', code: 30231, enumName: 'F_HOKAN', macroName: 'Hokan', defaultLabel: '入力補完' },
+  { webId: 'toggle-overstrike', code: 30232, enumName: 'F_CHGMOD_INS', macroName: 'ChgmodINS', defaultLabel: '挿入／上書きモード切り替え' },
+  { webId: 'ltrim', aliases: ['trim-head'], code: 30250, enumName: 'F_LTRIM', macroName: 'LTrim', defaultLabel: '左(先頭)の空白を削除' },
+  { webId: 'rtrim', aliases: ['trim-tail'], code: 30251, enumName: 'F_RTRIM', macroName: 'RTrim', defaultLabel: '右(末尾)の空白を削除' },
   { webId: 'dup-line', code: 30256, enumName: 'F_DUPLICATELINE', macroName: 'DuplicateLine', defaultLabel: '行の二重化' },
   { webId: 'sort-asc', code: 30260, enumName: 'F_SORT_ASC', macroName: 'SortAsc', defaultLabel: '行の昇順ソート' },
   { webId: 'sort-desc', code: 30261, enumName: 'F_SORT_DESC', macroName: 'SortDesc', defaultLabel: '行の降順ソート' },
+  { webId: 'merge-dup', aliases: ['remove-dup'], code: 30262, enumName: 'F_MERGE', macroName: 'Merge', defaultLabel: '選択行のマージ' },
+  { webId: 'remove-empty', code: 30263, enumName: 'F_DELETE_EMPTYLINE', macroName: 'DeleteEmptyLine', defaultLabel: '空行の削除' },
   { webId: 'ins-datetime', code: 30270, enumName: 'F_INS_DATE', macroName: 'InsertDate', defaultLabel: '現在日時を挿入' },
+  { webId: 'ins-filename', code: 30271, enumName: 'F_INS_FILENAME', macroName: 'InsFileName', defaultLabel: 'ファイル名を挿入' },
   { webId: 'ins-num', code: 30272, enumName: 'F_INS_SEQNUM', macroName: 'InsertSeqNum', defaultLabel: '連番挿入' },
   { webId: 'ins-quote', code: 30273, enumName: 'F_ADDTAIL_W', macroName: 'AddQuote', defaultLabel: '引用符を付加' },
+  { webId: 'line-ending-crlf', code: 30280, enumName: 'F_CHGMOD_EOL_CRLF', macroName: 'ChgmodEOL_CRLF', defaultLabel: '入力改行コード指定(CRLF)' },
+  { webId: 'line-ending-lf', code: 30281, enumName: 'F_CHGMOD_EOL_LF', macroName: 'ChgmodEOL_LF', defaultLabel: '入力改行コード指定(LF)' },
+  { webId: 'line-ending-cr', code: 30282, enumName: 'F_CHGMOD_EOL_CR', macroName: 'ChgmodEOL_CR', defaultLabel: '入力改行コード指定(CR)' },
+
+  // カーソル移動・選択系 (303xx / 304xx)
+  { webId: 'go-top', aliases: ['mv-top'], code: 30301, enumName: 'F_GOFILETOP', macroName: 'GoFileTop', defaultLabel: 'ファイルの先頭に移動' },
+  { webId: 'go-end', aliases: ['mv-bot'], code: 30302, enumName: 'F_GOFILEEND', macroName: 'GoFileEnd', defaultLabel: 'ファイルの最後に移動' },
+  { webId: 'mv-head', code: 30303, enumName: 'F_GOLINETOP', macroName: 'GoLineTop', defaultLabel: '行頭に移動' },
+  { webId: 'mv-tail', code: 30304, enumName: 'F_GOLINEEND', macroName: 'GoLineEnd', defaultLabel: '行末に移動' },
+  { webId: 'select-word', aliases: ['sel-word'], code: 30401, enumName: 'F_SELECTWORD', macroName: 'SelectWord', defaultLabel: '現在位置の単語選択' },
+  { webId: 'select-line', aliases: ['sel-line'], code: 30402, enumName: 'F_SELECTLINE', macroName: 'SelectLine', defaultLabel: '1行選択' },
+  { webId: 'cancel-mode', code: 30409, enumName: 'F_CANCEL_MODE', macroName: 'CancelMode', defaultLabel: '各種モードの取り消し' },
 
   // 変換系 (306xx)
   { webId: 'to-lower', code: 30601, enumName: 'F_TOLOWER', macroName: 'ToLower', defaultLabel: '小文字に変換(L)' },
   { webId: 'to-upper', code: 30602, enumName: 'F_TOUPPER', macroName: 'ToUpper', defaultLabel: '大文字に変換(U)' },
   { webId: 'to-half', code: 30603, enumName: 'F_TOHANKAKU', macroName: 'ToHankaku', defaultLabel: '全角→半角(F)' },
-  { webId: 'to-hira', code: 30606, enumName: 'F_TOZENHIRA', macroName: 'ToZenkakuHira', defaultLabel: '半角カタカナ→全角ひらがな(H)' },
-  { webId: 'to-kana', code: 30607, enumName: 'F_TOZENKATA', macroName: 'ToZenkakuKata', defaultLabel: '半角カタカナ→全角カタカナ(K)' },
+  { webId: 'to-half-alnum', code: 30604, enumName: 'F_TOHANKAKUEI', macroName: 'ToHankakuEi', defaultLabel: '全角英数→半角英数' },
+  { webId: 'to-full-alnum', code: 30605, enumName: 'F_TOZENKAKUEI', macroName: 'ToZenkakuEi', defaultLabel: '半角英数→全角英数' },
+  { webId: 'to-hira', aliases: ['to-full-hira'], code: 30606, enumName: 'F_TOZENHIRA', macroName: 'ToZenkakuHira', defaultLabel: '半角カタカナ→全角ひらがな(H)' },
+  { webId: 'to-kana', aliases: ['to-full-kana'], code: 30607, enumName: 'F_TOZENKATA', macroName: 'ToZenkakuKata', defaultLabel: '半角カタカナ→全角カタカナ(K)' },
+  { webId: 'to-half-kana', code: 30608, enumName: 'F_TOHANKATA', macroName: 'ToHanKata', defaultLabel: '全角カタカナ→半角カタカナ' },
   { webId: 'tab-to-space', code: 30610, enumName: 'F_TABTOSPACE', macroName: 'TABToSPACE', defaultLabel: 'TAB→空白(S)' },
   { webId: 'space-to-tab', code: 30611, enumName: 'F_SPACETOTAB', macroName: 'SPACEToTAB', defaultLabel: '空白→TAB(T)' },
+  { webId: 'code-change', code: 30620, enumName: 'F_CODECNV_DIALOG', macroName: 'CodeCnvDialog', defaultLabel: '文字コード・改行指定' },
 
   // 検索・移動系 (307xx)
-  { webId: 'find', code: 30701, enumName: 'F_SEARCH_DIALOG', macroName: 'SearchDialog', defaultLabel: '検索(F)...' },
+  { webId: 'find', aliases: ['search-find'], code: 30701, enumName: 'F_SEARCH_DIALOG', macroName: 'SearchDialog', defaultLabel: '検索(F)...' },
   { webId: 'find-next', code: 30702, enumName: 'F_SEARCH_NEXT', macroName: 'SearchNext', defaultLabel: '次を検索(N)' },
   { webId: 'find-prev', code: 30703, enumName: 'F_SEARCH_PREV', macroName: 'SearchPrev', defaultLabel: '前を検索(P)' },
-  { webId: 'replace', code: 30704, enumName: 'F_REPLACE_DIALOG', macroName: 'ReplaceDialog', defaultLabel: '置換(R)...' },
-  { webId: 'search-clear', code: 30705, enumName: 'F_SEARCH_CLEARMARK', macroName: 'SearchClearMark', defaultLabel: '検索マークの切替え(C)' },
-  { webId: 'grep', code: 30706, enumName: 'F_GREP_DIALOG', macroName: 'GrepDialog', defaultLabel: 'Grep(G)...' },
-  { webId: 'jump', code: 30707, enumName: 'F_JUMP_DIALOG', macroName: 'JumpDialog', defaultLabel: '指定行へジャンプ(J)...' },
+  { webId: 'replace', aliases: ['search-replace'], code: 30704, enumName: 'F_REPLACE_DIALOG', macroName: 'ReplaceDialog', defaultLabel: '置換(R)...' },
+  { webId: 'search-clear', aliases: ['toggle-search-mark'], code: 30705, enumName: 'F_SEARCH_CLEARMARK', macroName: 'SearchClearMark', defaultLabel: '検索マークの切替え(C)' },
+  { webId: 'grep', aliases: ['search-grep'], code: 30706, enumName: 'F_GREP_DIALOG', macroName: 'GrepDialog', defaultLabel: 'Grep(G)...' },
+  { webId: 'jump', aliases: ['search-jump'], code: 30707, enumName: 'F_JUMP_DIALOG', macroName: 'JumpDialog', defaultLabel: '指定行へジャンプ(J)...' },
   { webId: 'outline', code: 30708, enumName: 'F_OUTLINE', macroName: 'Outline', defaultLabel: 'アウトライン解析(L)...' },
-  { webId: 'diff', code: 30709, enumName: 'F_DIFF_DIALOG', macroName: 'DiffDialog', defaultLabel: 'DIFF差分表示(D)...' },
-  { webId: 'bookmark-toggle', code: 30710, enumName: 'F_BOOKMARK_SET', macroName: 'BookmarkSet', defaultLabel: 'ブックマーク設定・解除(M)' },
-  { webId: 'bookmark-next', code: 30711, enumName: 'F_BOOKMARK_NEXT', macroName: 'BookmarkNext', defaultLabel: '次のブックマーク(A)' },
-  { webId: 'bookmark-prev', code: 30712, enumName: 'F_BOOKMARK_PREV', macroName: 'BookmarkPrev', defaultLabel: '前のブックマーク(Z)' },
-  { webId: 'bookmark-clear', code: 30713, enumName: 'F_BOOKMARK_RESET', macroName: 'BookmarkReset', defaultLabel: 'ブックマークの全解除(X)' },
-  { webId: 'bracket-pair', code: 30715, enumName: 'F_BRACKETPAIR', macroName: 'BracketPair', defaultLabel: '対括弧の検索(B)' },
+  { webId: 'diff', aliases: ['diff-cmp'], code: 30709, enumName: 'F_DIFF_DIALOG', macroName: 'DiffDialog', defaultLabel: 'DIFF差分表示(D)...' },
+  { webId: 'bookmark-toggle', aliases: ['bm-toggle'], code: 30710, enumName: 'F_BOOKMARK_SET', macroName: 'BookmarkSet', defaultLabel: 'ブックマーク設定・解除(M)' },
+  { webId: 'bookmark-next', aliases: ['bm-next'], code: 30711, enumName: 'F_BOOKMARK_NEXT', macroName: 'BookmarkNext', defaultLabel: '次のブックマーク(A)' },
+  { webId: 'bookmark-prev', aliases: ['bm-prev'], code: 30712, enumName: 'F_BOOKMARK_PREV', macroName: 'BookmarkPrev', defaultLabel: '前のブックマーク(Z)' },
+  { webId: 'bookmark-clear', aliases: ['bm-clear'], code: 30713, enumName: 'F_BOOKMARK_RESET', macroName: 'BookmarkReset', defaultLabel: 'ブックマークの全解除(X)' },
+  { webId: 'search-start-pos', code: 30714, enumName: 'F_SEARCH_STARTPOS', macroName: 'SearchStartPos', defaultLabel: '検索開始位置へ戻る' },
+  { webId: 'bracket-pair', aliases: ['match-bracket'], code: 30715, enumName: 'F_BRACKETPAIR', macroName: 'BracketPair', defaultLabel: '対括弧の検索(B)' },
+  { webId: 'inc-search', code: 30716, enumName: 'F_ISEARCH_NEXT', macroName: 'ISearchNext', defaultLabel: '前方インクリメンタルサーチ' },
+  { webId: 'tag-jump', code: 30717, enumName: 'F_TAGJUMP', macroName: 'TagJump', defaultLabel: 'タグジャンプ' },
+  { webId: 'tag-jump-back', code: 30718, enumName: 'F_TAGJUMPBACK', macroName: 'TagJumpBack', defaultLabel: 'タグジャンプバック' },
+  { webId: 'tag-file-create', code: 30719, enumName: 'F_TAGS_MAKE', macroName: 'TagsMake', defaultLabel: 'タグファイルの作成' },
+  { webId: 'toggle-header', code: 30720, enumName: 'F_OPEN_HfromtoC', macroName: 'OpenHfromtoC', defaultLabel: '同名のC/C++ヘッダー(ソース)を開く' },
+  { webId: 'diff-next', code: 30721, enumName: 'F_DIFF_NEXT', macroName: 'DiffNext', defaultLabel: '次の差分へ' },
+  { webId: 'diff-prev', code: 30722, enumName: 'F_DIFF_PREV', macroName: 'DiffPrev', defaultLabel: '前の差分へ' },
+  { webId: 'diff-clear', code: 30723, enumName: 'F_DIFF_RESET', macroName: 'DiffReset', defaultLabel: '差分表示の全解除' },
+  { webId: 'bm-extract', code: 30724, enumName: 'F_BOOKMARK_PATTERN', macroName: 'BookmarkPattern', defaultLabel: 'ブックマーク行の抽出' },
+  { webId: 'bm-delete', code: 30725, enumName: 'F_BOOKMARK_DELETE', macroName: 'BookmarkDelete', defaultLabel: 'ブックマーク行を削除' },
+  { webId: 'bm-invert', code: 30726, enumName: 'F_BOOKMARK_INVERT', macroName: 'BookmarkInvert', defaultLabel: 'ブックマークを反転' },
+  { webId: 'file-tree', code: 30727, enumName: 'F_FILETREE', macroName: 'FileTree', defaultLabel: 'ファイルツリー表示' },
 
-  // 設定・ウィンドウ系 (308xx / 309xx / 310xx)
+  // 設定・マクロ・ウィンドウ・ヘルプ系 (308xx / 309xx / 310xx / 311xx)
   { webId: 'type-list', code: 30801, enumName: 'F_TYPE_LIST', macroName: 'TypeList', defaultLabel: 'タイプ別設定一覧(L)...' },
-  { webId: 'type-setting', code: 30802, enumName: 'F_OPTION_TYPE', macroName: 'OptionType', defaultLabel: 'タイプ別設定(Y)...' },
-  { webId: 'common-setting', code: 30803, enumName: 'F_OPTION', macroName: 'OptionCommon', defaultLabel: '共通設定(C)...' },
-  { webId: 'font-setting', code: 30804, enumName: 'F_FONT', macroName: 'SelectFont', defaultLabel: 'フォント設定(F)...' },
+  { webId: 'type-setting', aliases: ['type-settings'], code: 30802, enumName: 'F_OPTION_TYPE', macroName: 'OptionType', defaultLabel: 'タイプ別設定(Y)...' },
+  { webId: 'common-setting', aliases: ['common-settings'], code: 30803, enumName: 'F_OPTION', macroName: 'OptionCommon', defaultLabel: '共通設定(C)...' },
+  { webId: 'font-setting', aliases: ['font-dialog'], code: 30804, enumName: 'F_FONT', macroName: 'SelectFont', defaultLabel: 'フォント設定(F)...' },
   { webId: 'wrap-toggle', code: 30805, enumName: 'F_WRAPWINDOWWIDTH', macroName: 'WrapWindowWidth', defaultLabel: '現在のウィンドウ幅で折り返し(W)' },
+  { webId: 'color-settings', code: 30806, enumName: 'F_OPTION_COLOR', macroName: 'OptionColor', defaultLabel: 'カラー設定' },
+  { webId: 'wrap-none', code: 30807, enumName: 'F_WRAPNONE', macroName: 'WrapNone', defaultLabel: '折り返さない' },
+  { webId: 'wrap-col', aliases: ['wrap-column-count'], code: 30808, enumName: 'F_WRAPCOLUMN', macroName: 'WrapColumn', defaultLabel: '指定桁で折り返す' },
+  { webId: 'wrap-right', code: 30809, enumName: 'F_WRAPRIGHT', macroName: 'WrapRight', defaultLabel: '右端で折り返す' },
+  { webId: 'toggle-toolbar', code: 30810, enumName: 'F_SHOWTOOLBAR', macroName: 'ShowToolbar', defaultLabel: 'ツールバーの表示' },
+  { webId: 'toggle-fnkey', code: 30811, enumName: 'F_SHOWFUNCKEY', macroName: 'ShowFunckey', defaultLabel: 'ファンクションキーの表示' },
+  { webId: 'toggle-tabbar', code: 30812, enumName: 'F_SHOWTAB', macroName: 'ShowTab', defaultLabel: 'タブバーの表示' },
+  { webId: 'toggle-statusbar', code: 30813, enumName: 'F_SHOWSTATUSBAR', macroName: 'ShowStatusbar', defaultLabel: 'ステータスバーの表示' },
+  { webId: 'toggle-minimap', code: 30814, enumName: 'F_SHOWMINIMAP', macroName: 'ShowMiniMap', defaultLabel: 'ミニマップの表示' },
+  { webId: 'toggle-keyword-help', code: 30815, enumName: 'F_SHOWKEYHELP', macroName: 'ShowKeyHelp', defaultLabel: 'キーワードヘルプの表示' },
+  { webId: 'export-ini', code: 30816, enumName: 'F_EXPORT_INI', macroName: 'ExportIni', defaultLabel: '設定エクスポート' },
+  { webId: 'import-ini', code: 30817, enumName: 'F_IMPORT_INI', macroName: 'ImportIni', defaultLabel: '設定インポート' },
+  { webId: 'history-manage', code: 30818, enumName: 'F_FAVORITE', macroName: 'Favorite', defaultLabel: '履歴とお気に入りの管理' },
   { webId: 'macro-rec', code: 30901, enumName: 'F_RECKEYMACRO', macroName: 'RecKeyMacro', defaultLabel: 'キーマクロの記録開始/終了(R)' },
-  { webId: 'macro-exec', code: 30903, enumName: 'F_EXECKEYMACRO', macroName: 'ExecKeyMacro', defaultLabel: 'キーマクロの実行(E)' },
-  { webId: 'macro-dialog', code: 30904, enumName: 'F_LOADKEYMACRO', macroName: 'LoadKeyMacro', defaultLabel: 'キーマクロの読み込み(L)...' },
-  { webId: 'split-v', code: 31004, enumName: 'F_SPLIT_V', macroName: 'SplitWinV', defaultLabel: '上下に分割(H)' },
-  { webId: 'split-h', code: 31005, enumName: 'F_SPLIT_H', macroName: 'SplitWinH', defaultLabel: '左右に分割(V)' },
-  { webId: 'split-vh', code: 31006, enumName: 'F_SPLIT_VH', macroName: 'SplitWinVH', defaultLabel: '縦横に分割(T)' },
+  { webId: 'macro-save', code: 30902, enumName: 'F_SAVEKEYMACRO', macroName: 'SaveKeyMacro', defaultLabel: 'キーマクロの保存(S)...' },
+  { webId: 'macro-exec', aliases: ['macro-play'], code: 30903, enumName: 'F_EXECKEYMACRO', macroName: 'ExecKeyMacro', defaultLabel: 'キーマクロの実行(E)' },
+  { webId: 'macro-dialog', aliases: ['macro-load'], code: 30904, enumName: 'F_LOADKEYMACRO', macroName: 'LoadKeyMacro', defaultLabel: 'キーマクロの読み込み(L)...' },
+  { webId: 'macro-manage', code: 30905, enumName: 'F_EXECEXTMACRO', macroName: 'ExecExtMacro', defaultLabel: '名前を指定してマクロ実行' },
+  { webId: 'macro-register', code: 30906, enumName: 'F_OPTION_MACRO', macroName: 'OptionMacro', defaultLabel: 'マクロ登録' },
+  { webId: 'external-tool', code: 30907, enumName: 'F_EXECMD_DIALOG', macroName: 'ExecCommandDialog', defaultLabel: '外部コマンド実行' },
+  { webId: 'redraw', code: 31001, enumName: 'F_REDRAW', macroName: 'ReDraw', defaultLabel: '再描画' },
   { webId: 'next-tab', code: 31002, enumName: 'F_NEXTWINDOW', macroName: 'NextWindow', defaultLabel: '次のウィンドウ(N)' },
   { webId: 'prev-tab', code: 31003, enumName: 'F_PREVWINDOW', macroName: 'PrevWindow', defaultLabel: '前のウィンドウ(P)' },
+  { webId: 'split-v', aliases: ['win-vsplit', 'split-v-toggle'], code: 31004, enumName: 'F_SPLIT_V', macroName: 'SplitWinV', defaultLabel: '上下に分割(H)' },
+  { webId: 'split-h', aliases: ['win-hsplit', 'split-h-toggle'], code: 31005, enumName: 'F_SPLIT_H', macroName: 'SplitWinH', defaultLabel: '左右に分割(V)' },
+  { webId: 'split-vh', aliases: ['split-quad'], code: 31006, enumName: 'F_SPLIT_VH', macroName: 'SplitWinVH', defaultLabel: '縦横に分割(T)' },
+  { webId: 'split-clear', aliases: ['win-close-split'], code: 31007, enumName: 'F_SPLIT_CLEAR', macroName: 'SplitClear', defaultLabel: '分割解除' },
+  { webId: 'command-list', code: 31101, enumName: 'F_COMMANDLIST', macroName: 'CommandList', defaultLabel: 'コマンド一覧' },
+  { webId: 'about', code: 31102, enumName: 'F_ABOUT', macroName: 'About', defaultLabel: 'バージョン情報' },
 ];
 
 const BY_WEB_ID = new Map<string, SakuraFunctionEntry>();
@@ -90,6 +167,11 @@ const BY_MACRO_LOWER = new Map<string, SakuraFunctionEntry>();
 
 for (const entry of SAKURA_FUNCTION_TABLE) {
   BY_WEB_ID.set(entry.webId.toLowerCase(), entry);
+  if (entry.aliases) {
+    for (const alias of entry.aliases) {
+      BY_WEB_ID.set(alias.toLowerCase(), entry);
+    }
+  }
   BY_CODE.set(entry.code, entry);
   BY_ENUM_UPPER.set(entry.enumName.toUpperCase(), entry);
   BY_MACRO_LOWER.set(entry.macroName.toLowerCase(), entry);
@@ -155,8 +237,28 @@ const VK_NAME_TO_CODE: Record<string, number> = {
   F1: 0x0070, F2: 0x0071, F3: 0x0072, F4: 0x0073,
   F5: 0x0074, F6: 0x0075, F7: 0x0076, F8: 0x0077,
   F9: 0x0078, F10: 0x0079, F11: 0x007a, F12: 0x007b,
-  ';': 0x00bb, '=': 0x00bd, ',': 0x00bc, '-': 0x00bd, '.': 0x00be, '/': 0x00bf,
-  '[': 0x00db, '\\': 0x00dc, ']': 0x00dd,
+  // 日本語 106/109 キーボード配列準拠の Win32 OEM 仮想キーコード
+  ':': 0x00ba,
+  ';': 0x00bb,
+  ',': 0x00bc,
+  '-': 0x00bd,
+  '.': 0x00be,
+  '/': 0x00bf,
+  '@': 0x00c0,
+  '[': 0x00db,
+  '\\': 0x00dc,
+  ']': 0x00dd,
+  '^': 0x00de,
+  '\\_': 0x00e2,
+};
+
+/**
+ * 日本語 106/109 キーボードで Shift と組み合わせて入力される記号（'-' 等との 0x00BD 衝突を防止）
+ */
+const SHIFTED_OEM_KEY_TO_VK: Record<string, number> = {
+  '=': 0x00bd, // Shift + '-'
+  '~': 0x00de, // Shift + '^'
+  '`': 0x00c0, // Shift + '@'
 };
 
 const VK_CODE_TO_LABEL: Record<number, string> = {
@@ -178,6 +280,19 @@ const VK_CODE_TO_LABEL: Record<number, string> = {
   0x0070: 'F1', 0x0071: 'F2', 0x0072: 'F3', 0x0073: 'F4',
   0x0074: 'F5', 0x0075: 'F6', 0x0076: 'F7', 0x0077: 'F8',
   0x0078: 'F9', 0x0079: 'F10', 0x007a: 'F11', 0x007b: 'F12',
+  // 日本語 106/109 OEM 記号キー
+  0x00ba: ':',
+  0x00bb: ';',
+  0x00bc: ',',
+  0x00bd: '-',
+  0x00be: '.',
+  0x00bf: '/',
+  0x00c0: '@',
+  0x00db: '[',
+  0x00dc: '\\',
+  0x00dd: ']',
+  0x00de: '^',
+  0x00e2: '\\_',
 };
 
 export interface ParsedShortcut {
@@ -219,6 +334,10 @@ export function parseShortcutToSakuraVk(shortcut: string): ParsedShortcut | null
   } else if (VK_NAME_TO_CODE[upKey] !== undefined) {
     vkCode = VK_NAME_TO_CODE[upKey];
     keyLabel = VK_CODE_TO_LABEL[vkCode] || keyToken;
+  } else if (SHIFTED_OEM_KEY_TO_VK[keyToken] !== undefined) {
+    vkCode = SHIFTED_OEM_KEY_TO_VK[keyToken];
+    shift = true;
+    keyLabel = VK_CODE_TO_LABEL[vkCode] || keyToken;
   }
 
   if (vkCode === undefined) return null;
@@ -241,4 +360,34 @@ export function sakuraVkToShortcutString(vkCode: number, modIndex: number, fallb
   if (modIndex & 4) mods.push('Alt');
   mods.push(keyName);
   return mods.join('+');
+}
+
+/**
+ * ショートカット表記の修飾キー順（Shift+Ctrl+S vs Ctrl+Shift+S 等）を正規化して比較可能にする
+ */
+export function normalizeShortcutCombo(shortcut: string): string {
+  const parts = (shortcut || '')
+    .split('+')
+    .map((p) => p.trim().toUpperCase())
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  let ctrl = false;
+  let alt = false;
+  let shift = false;
+  let key = '';
+  for (const p of parts) {
+    if (p === 'CTRL' || p === 'CONTROL') ctrl = true;
+    else if (p === 'ALT') alt = true;
+    else if (p === 'SHIFT') shift = true;
+    else if (p === 'ESCAPE') key = 'ESC';
+    else if (p === 'INS') key = 'INSERT';
+    else if (p === 'DEL') key = 'DELETE';
+    else key = p;
+  }
+  const out: string[] = [];
+  if (ctrl) out.push('CTRL');
+  if (alt) out.push('ALT');
+  if (shift) out.push('SHIFT');
+  if (key) out.push(key);
+  return out.join('+');
 }

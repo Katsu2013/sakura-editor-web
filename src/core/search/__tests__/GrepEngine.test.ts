@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { SearchEngine } from '../SearchEngine';
 import {
+  compileGrepFileFilter,
   matchesWildcardPattern,
   replaceTextForGrep,
   searchLinesForGrep,
@@ -108,5 +109,26 @@ describe('GrepEngine & ReDoS guard', () => {
     });
     expect(blocked.regex).toBeNull();
     expect(blocked.error).toBeTruthy();
+  });
+
+  it('supports Sakura ! file exclusions, # folder exclusions, whitespace/quoted separators, and pre-compiled matcher (C09 / P10)', () => {
+    // C09: 除外指定が優先される
+    expect(matchesWildcardPattern('same.gen.cpp', '*.cpp,!*.gen.cpp')).toBe(false);
+    expect(matchesWildcardPattern('main.cpp', '*.cpp,!*.gen.cpp')).toBe(true);
+    // 空白区切り
+    expect(matchesWildcardPattern('main.cpp', '*.cpp *.h')).toBe(true);
+    expect(matchesWildcardPattern('main.h', '*.cpp *.h')).toBe(true);
+    expect(matchesWildcardPattern('main.txt', '*.cpp *.h')).toBe(false);
+    // クォート付き空白ファイル名
+    expect(matchesWildcardPattern('my doc.txt', '"my doc.txt" *.md')).toBe(true);
+    // # フォルダー除外とコンパイル済みマッチャー再利用 (P10)
+    const filter = compileGrepFileFilter('*.ts;*.tsx;README.* !*.d.ts #node_modules #dist');
+    expect(filter.isFolderExcluded('node_modules')).toBe(true);
+    expect(filter.isFolderExcluded('src/dist')).toBe(true);
+    expect(filter.isFolderExcluded('src/core')).toBe(false);
+    expect(filter.matchesFile('src/App.tsx')).toBe(true);
+    expect(filter.matchesFile('src/types.d.ts')).toBe(false);
+    expect(filter.matchesFile('node_modules/pkg/index.ts')).toBe(false);
+    expect(filter.matchesFile('README.md')).toBe(true);
   });
 });

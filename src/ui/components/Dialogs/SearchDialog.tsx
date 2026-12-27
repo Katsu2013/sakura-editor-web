@@ -10,6 +10,13 @@ export interface ReplaceExtraOptions {
 interface SearchDialogProps {
   isOpen: boolean;
   isReplaceMode: boolean;
+  initialQuery?: string;
+  defaultMatchCase?: boolean;
+  defaultMatchWholeWord?: boolean;
+  defaultIsRegex?: boolean;
+  defaultAutoClose?: boolean;
+  searchHistoryMax?: number;
+  replaceHistoryMax?: number;
   onClose: () => void;
   onFindNext: (options: SearchOptions) => void;
   onFindPrevious: (options: SearchOptions) => void;
@@ -24,6 +31,13 @@ const REPLACE_HISTORY_KEY = 'sakura_replace_history';
 export const SearchDialog: React.FC<SearchDialogProps> = ({
   isOpen,
   isReplaceMode,
+  initialQuery,
+  defaultMatchCase = false,
+  defaultMatchWholeWord = false,
+  defaultIsRegex = false,
+  defaultAutoClose = false,
+  searchHistoryMax = 20,
+  replaceHistoryMax = 20,
   onClose,
   onFindNext,
   onFindPrevious,
@@ -33,11 +47,11 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [replaceText, setReplaceText] = useState('');
-  const [matchCase, setMatchCase] = useState(false);
-  const [matchWholeWord, setMatchWholeWord] = useState(false);
-  const [isRegex, setIsRegex] = useState(false);
+  const [matchCase, setMatchCase] = useState(defaultMatchCase);
+  const [matchWholeWord, setMatchWholeWord] = useState(defaultMatchWholeWord);
+  const [isRegex, setIsRegex] = useState(defaultIsRegex);
   const [notifyNotFound, setNotifyNotFound] = useState(true);
-  const [autoClose, setAutoClose] = useState(false);
+  const [autoClose, setAutoClose] = useState(defaultAutoClose);
   const [searchAll, setSearchAll] = useState(true); // 先頭(末尾)から再検索する
   const [consecutiveReplace, setConsecutiveReplace] = useState(false);
   const [replaceTarget, setReplaceTarget] = useState<'selected' | 'head' | 'tail' | 'delete'>('selected');
@@ -48,27 +62,35 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
   const [replaceHistory, setReplaceHistory] = useState<string[]>([]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    setIsHelpOpen(false);
+    // §5.5.3: 選択文字列またはカーソル単語を検索欄へ自動セット
+    if (initialQuery) {
+      setQuery(initialQuery);
+    }
+    // §5.3: 共通設定の検索既定オプションを同期
+    setMatchCase(defaultMatchCase);
+    setMatchWholeWord(defaultMatchWholeWord);
+    setIsRegex(defaultIsRegex);
+    setAutoClose(defaultAutoClose);
+    // C34: 履歴管理ダイアログからの削除・編集を次回オープン時に即時反映
     try {
       const sh = localStorage.getItem(SEARCH_HISTORY_KEY);
-      if (sh) setSearchHistory(JSON.parse(sh));
+      setSearchHistory(sh ? JSON.parse(sh) : []);
       const rh = localStorage.getItem(REPLACE_HISTORY_KEY);
-      if (rh) setReplaceHistory(JSON.parse(rh));
+      setReplaceHistory(rh ? JSON.parse(rh) : []);
     } catch {
       // ignore
     }
-  }, []);
-
-  useEffect(() => {
-    if (isOpen) {
-      setIsHelpOpen(false);
-    }
-  }, [isOpen]);
+  }, [isOpen, initialQuery, defaultMatchCase, defaultMatchWholeWord, defaultIsRegex, defaultAutoClose]);
 
   if (!isOpen) return null;
 
   const saveHistory = (q: string, r?: string) => {
+    const shMax = Math.max(1, searchHistoryMax || 20);
+    const rhMax = Math.max(1, replaceHistoryMax || 20);
     if (q) {
-      const nextSh = [q, ...searchHistory.filter((item) => item !== q)].slice(0, 20);
+      const nextSh = [q, ...searchHistory.filter((item) => item !== q)].slice(0, shMax);
       setSearchHistory(nextSh);
       try {
         localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(nextSh));
@@ -77,7 +99,7 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
       }
     }
     if (r !== undefined && r !== '') {
-      const nextRh = [r, ...replaceHistory.filter((item) => item !== r)].slice(0, 20);
+      const nextRh = [r, ...replaceHistory.filter((item) => item !== r)].slice(0, rhMax);
       setReplaceHistory(nextRh);
       try {
         localStorage.setItem(REPLACE_HISTORY_KEY, JSON.stringify(nextRh));
@@ -194,6 +216,7 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
+                    onFocus={(e) => e.currentTarget.select()}
                     autoFocus
                     list="sakura-search-history-list"
                     style={{

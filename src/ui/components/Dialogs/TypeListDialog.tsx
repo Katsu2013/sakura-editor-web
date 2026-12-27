@@ -14,6 +14,10 @@ interface TypeListDialogProps {
   onSelectType: (id: string) => void;
   onEditType: (typeItem: TypeSettingItem) => void;
   onUpdateList: (newList: TypeSettingItem[]) => void;
+  /** タイプ別設定インポート時に同時選択された関連 .kwd ファイルを共通設定の強調キーワードへ反映 */
+  onImportKeywordSets?: (
+    importedSets: Array<{ name: string; caseSensitive: boolean; keywords: string[] }>
+  ) => void;
 }
 
 export const TypeListDialog: React.FC<TypeListDialogProps> = ({
@@ -25,6 +29,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
   onSelectType,
   onEditType,
   onUpdateList,
+  onImportKeywordSets,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(activeTypeId);
   const [openOnDoubleClick, setOpenOnDoubleClick] = useState(true);
@@ -225,29 +230,92 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
     }
   };
 
-  // インポート (本家 .ini 形式・Shift_JIS/UTF-8 自動判別)
+  // インポート (本家 HLP000072 準拠: 選択中のタイプ設定へ上書き適用＋同時選択の関連 .kwd / .rule 取込)
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!checkConfigFileSize(file)) {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
+    const fileList = Array.from(e.target.files || []);
+    if (fileList.length === 0) return;
+    for (const f of fileList) {
+      if (!checkConfigFileSize(f)) {
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
+      }
     }
     try {
-      const text = await SakuraIni.readConfigFileText(file);
-      const validated = SakuraIni.parseTypeSettingFromIni(text);
-      if (validated) {
-        const importedItem: TypeSettingItem = {
-          ...validated,
-          id: `type-${Date.now()}`,
-        };
-        const newList = [...typeSettingsList, importedItem];
-        onUpdateList(newList);
-        setSelectedId(importedItem.id);
-        alert(`タイプ別設定「${importedItem.name}」を正常にインポートしました。`);
-      } else {
+      const iniFile =
+        fileList.find((f) => /\.ini$/i.test(f.name)) ||
+        fileList.find((f) => /\.txt$/i.test(f.name)) ||
+        fileList[0];
+      const kwdFiles = fileList.filter((f) => /\.kwd$/i.test(f.name));
+      const ruleFile = fileList.find((f) => /\.rul(e)?$/i.test(f.name));
+
+      const text = await SakuraIni.readConfigFileText(iniFile);
+      const validated = SakuraIni.parseTypeSettingFromIni(text, selectedItem);
+      if (!validated) {
         alert('有効なサクラエディタ タイプ別設定ファイル (.ini) ではありません。');
+        return;
       }
+
+      const typeExMeta = SakuraIni.parseTypeExKeywordMetadata(text);
+      let importedRuleContent = validated.outlineRuleContent;
+      let importedRuleFilename = validated.outlineRuleFilename;
+      if (ruleFile) {
+        importedRuleContent = await SakuraIni.readConfigFileText(ruleFile);
+        if (!importedRuleFilename) {
+          importedRuleFilename = ruleFile.name;
+        }
+      }
+
+      // 同時選択された関連 .kwd ファイルを [TypeEx] のメタデータ（CASE 含む）と紐付けて取り込む
+      const importedKeywordSets: Array<{ name: string; caseSensitive: boolean; keywords: string[] }> = [];
+      for (const kf of kwdFiles) {
+        const kwdText = await SakuraIni.readConfigFileText(kf);
+        const parsedKwd = SakuraIni.parseKwdFile(kwdText);
+        const matchedMeta = typeExMeta.find(
+          (m) =>
+            (m.fileName && m.fileName.toLowerCase() === kf.name.toLowerCase()) ||
+            SakuraIni.sanitizeConfigFileName(m.name).toLowerCase() ===
+              kf.name.replace(/\.kwd$/i, '').toLowerCase()
+        );
+        const setName = matchedMeta?.name || kf.name.replace(/\.kwd$/i, '');
+        const caseSensitive =
+          parsedKwd.caseSensitive !== undefined
+            ? parsedKwd.caseSensitive
+            : matchedMeta?.caseSensitive ?? true;
+        importedKeywordSets.push({
+          name: setName,
+          caseSensitive,
+          keywords: parsedKwd.keywords,
+        });
+      }
+
+      if (importedKeywordSets.length > 0 && onImportKeywordSets) {
+        onImportKeywordSets(importedKeywordSets);
+      }
+
+      // 選択中タイプへ上書き適用（同一 ID を維持し既存タイプより後方に埋もれるのを防止）
+      const importedItem: TypeSettingItem = {
+        ...validated,
+        id: selectedItem.id,
+        outlineRuleFilename: importedRuleFilename,
+        outlineRuleContent: importedRuleContent,
+      };
+      const newList = typeSettingsList.map((t) => (t.id === selectedItem.id ? importedItem : t));
+      onUpdateList(newList);
+      setSelectedId(importedItem.id);
+
+      const extraNotes: string[] = [];
+      if (importedKeywordSets.length > 0) {
+        extraNotes.push(`関連キーワードファイル (.kwd): ${importedKeywordSets.length}件を取り込みました。`);
+      } else if (typeExMeta.length > 0) {
+        extraNotes.push(
+          `※[TypeEx] に記載された関連 .kwd（${typeExMeta.map((m) => m.fileName || m.name).join(', ')}）も同時に複数選択すると強調キーワードを取り込めます。`
+        );
+      }
+      if (ruleFile) {
+        extraNotes.push(`アウトラインルールファイル (${ruleFile.name}) を取り込みました。`);
+      }
+      const noteText = extraNotes.length > 0 ? `\n\n${extraNotes.join('\n')}` : '';
+      alert(`タイプ別設定「${importedItem.name}」を選択中の設定へ適用しました。${noteText}`);
     } catch (err: any) {
       alert('ファイルの読み込みに失敗しました: ' + err.message);
     } finally {
@@ -391,7 +459,8 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".ini,.txt"
+                accept=".ini,.kwd,.rule,.rul,.txt"
+                multiple
                 style={{ display: 'none' }}
                 onChange={handleImportFile}
               />

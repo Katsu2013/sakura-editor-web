@@ -5,6 +5,14 @@ import {
   type RegexKeywordEntry,
   type TypeSettingItem,
 } from './TypeSettingsModel';
+
+declare module './TypeSettingsModel' {
+  interface TypeSettingItem {
+    lineCommentColumn1?: number;
+    lineCommentColumn2?: number;
+    lineCommentColumn3?: number;
+  }
+}
 import {
   DEFAULT_COMMON_SETTINGS,
   type CommonSettingsModel,
@@ -17,11 +25,24 @@ import type { CharacterEncoding } from '../buffer/types';
 import { SAKURA_OUTLINE_TYPES, outlineIdToKey } from '../outline/OutlineAnalyzer';
 import {
   extractMenuAccessKey,
+  normalizeShortcutCombo,
   parseShortcutToSakuraVk,
   sakuraTokenToWebEntry,
   sakuraVkToShortcutString,
   webIdToSakuraEntry,
 } from './SakuraFunctionCodes';
+
+export interface KeyBindingsState {
+  keyBindings: Record<string, string>;
+  multiKeyBindings?: Record<string, string[]>;
+  unboundKeys?: string[];
+}
+
+export interface ParsedKeyBindingsDetail {
+  keyBindings: Record<string, string>;
+  multiKeyBindings: Record<string, string[]>;
+  unboundKeys: string[];
+}
 
 /**
  * サクラエディタ内部カラーキー <-> 本家 Ver. 2.4.3 .col / .ini の C[XXX] 識別子マッピング
@@ -74,10 +95,10 @@ const SAKURA_CODE_TO_INTERNAL: Record<string, string> = Object.fromEntries(
   SAKURA_COLOR_CODE_MAP.map(({ internalKey, sakuraCode }) => [sakuraCode, internalKey])
 );
 // 本家サクラエディタの各種別名・旧識別子
+// 注意: 本家 Ver. 2.4.3.7173 の C[UND]（カーソル行アンダーライン）と C[EBK]（偶数行背景色）は
+// C[CBK]（カーソル行背景色）・C[LNO]（行番号）とは別要素のため上書きマッピングしない
 SAKURA_CODE_TO_INTERNAL['COM'] = 'comment';
 SAKURA_CODE_TO_INTERNAL['GYO'] = 'lineNumber';
-SAKURA_CODE_TO_INTERNAL['EBK'] = 'lineNumber';
-SAKURA_CODE_TO_INTERNAL['UND'] = 'currentLine';
 SAKURA_CODE_TO_INTERNAL['CUR'] = 'currentLine';
 SAKURA_CODE_TO_INTERNAL['CRL'] = 'lineEnd';
 SAKURA_CODE_TO_INTERNAL['BRK'] = 'bracket';
@@ -297,7 +318,10 @@ function parseIniText(iniText: string): ParsedIniSections {
   return { sections, flat, sectionLines, sectionOrder };
 }
 
-function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): string[] {
+function serializeColorLines(
+  colorSettings: Record<string, ColorItemSetting>,
+  extraColorLines?: Record<string, string>
+): string[] {
   const textBg = cssHexToSakuraBgr(colorSettings.text?.bg, '#fffbf0');
   const map: Record<string, string> = {
     CTL: `1,0,00ffff,${textBg},0`,
@@ -318,6 +342,15 @@ function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): s
     VER: `0,0,c0c0c0,${textBg},0`,
   };
 
+  if (extraColorLines) {
+    for (const [code, val] of Object.entries(extraColorLines)) {
+      const upper = code.toUpperCase();
+      if (!SAKURA_CODE_TO_INTERNAL[upper] && val) {
+        map[upper] = val;
+      }
+    }
+  }
+
   for (const { internalKey, sakuraCode } of SAKURA_COLOR_CODE_MAP) {
     const base = INITIAL_COLOR_SETTINGS[internalKey];
     const item = colorSettings[internalKey] || base;
@@ -337,14 +370,20 @@ function serializeColorLines(colorSettings: Record<string, ColorItemSetting>): s
 
 function parseColorEntriesFromPairs(
   pairs: Array<{ key: string; value: string }>
-): Record<string, ColorItemSetting> {
+): { colors: Record<string, ColorItemSetting>; extraColorLines: Record<string, string> } {
   const out: Record<string, ColorItemSetting> = {};
+  const extraColorLines: Record<string, string> = {};
   for (const { key, value } of pairs) {
     const m = key.match(/^C\[([A-Za-z0-9_]+)\]$/);
     if (!m) continue;
     const sakuraCode = m[1].toUpperCase();
     const internalKey = SAKURA_CODE_TO_INTERNAL[sakuraCode];
-    if (!internalKey) continue;
+    if (!internalKey) {
+      if (value.trim()) {
+        extraColorLines[sakuraCode] = value.trim();
+      }
+      continue;
+    }
 
     const base = INITIAL_COLOR_SETTINGS[internalKey];
     if (!base) continue;
@@ -367,15 +406,27 @@ function parseColorEntriesFromPairs(
       underline,
     };
   }
-  return out;
+  return { colors: out, extraColorLines };
 }
 
 function formatSakuraRegexPattern(pattern: string): string {
   const trimmed = (pattern || '').trim();
   if (!trimmed) return '';
-  // 既に本家 bregonig 形式 (/.../k, /.../ki, m/.../ 等) ならそのまま保持
-  if (/^(m)?\/.+\/[a-zA-Z]*$/.test(trimmed)) {
+  // 既に本家 bregonig 形式 (/.../k, m/.../ki, m#...#k 等) ならそのまま保持
+  if (/^\/.+\/[a-zA-Z]*$/.test(trimmed)) {
     return trimmed;
+  }
+  if (trimmed.length >= 3 && trimmed[0] === 'm' && /^[^a-zA-Z0-9\s\\]$/.test(trimmed[1])) {
+    const delim = trimmed[1];
+    for (let pos = 2; pos < trimmed.length; pos++) {
+      if (trimmed[pos] === '\\') {
+        pos++;
+        continue;
+      }
+      if (trimmed[pos] === delim && /^[a-zA-Z]*$/.test(trimmed.slice(pos + 1))) {
+        return trimmed;
+      }
+    }
   }
   const escaped = trimmed.replace(/(?<!\\)\//g, '\\/');
   return `/${escaped}/k`;
@@ -458,7 +509,7 @@ function serializeTypeSectionBody(
 
   // 本家 Ver. 2.4.3.7173 の CImpExpType::Export 出力と厳密同一のキー集合・ASCII 昇順
   const lines: string[] = [
-    ...serializeColorLines(settings.colorSettings),
+    ...serializeColorLines(settings.colorSettings, settings.extraColorLines),
     'FileTree(0).bIgnoreHidden=1',
     'FileTree(0).bIgnoreReadOny=0',
     'FileTree(0).bIgnoreSystem=0',
@@ -477,7 +528,7 @@ function serializeTypeSectionBody(
     `bDefaultBom=${settings.defaultBom ? 1 : 0}`,
     'bDetectIndentationStyleOnFileLoad=1',
     'bFileTreeProject=1',
-    'bHokanLoHiCase=0',
+    `bHokanLoHiCase=${settings.hokanLoHiCase ? 1 : 0}`,
     'bIndentCppCommentIgnore=1',
     'bIndentCppStringIgnore=1',
     'bIndentCppUndoSep=0',
@@ -496,8 +547,8 @@ function serializeTypeSectionBody(
     'bTabArrow=0',
     'bTypeHtmlHelpIsSingle=1',
     `bUseDocumentIcon=${settings.useDocumentIcon ? 1 : 0}`,
-    'bUseHokanByFile=1',
-    'bUseHokanByKeyword=0',
+    `bUseHokanByFile=${settings.useHokanByFile === false ? 0 : 1}`,
+    `bUseHokanByKeyword=${settings.useHokanByKeyword ? 1 : 0}`,
     'bUseKeyHelpAllSearch=0',
     'bUseKeyHelpKeyDisp=0',
     'bUseKeyHelpPrefix=0',
@@ -536,9 +587,9 @@ function serializeTypeSectionBody(
     `nKeywordSelect7=${kwIndices[6]}`,
     `nKeywordSelect8=${kwIndices[7]}`,
     `nKeywordSelect9=${kwIndices[8]}`,
-    'nLineCommentColumn=-1',
-    'nLineCommentColumn2=-1',
-    'nLineCommentColumn3=-1',
+    `nLineCommentColumn=${settings.lineCommentColumn1 ?? -1}`,
+    `nLineCommentColumn2=${settings.lineCommentColumn2 ?? -1}`,
+    `nLineCommentColumn3=${settings.lineCommentColumn3 ?? -1}`,
     `nLineNumWidth=${settings.lineNumWidth ?? 2}`,
     `nLineSpace=${settings.lineSpacing ?? 1}`,
     'nNoteLineOffset=0',
@@ -555,7 +606,7 @@ function serializeTypeSectionBody(
     'szExtHelp=',
     'szExtHtmlHelp=',
     'szFileTreeProjectIni=',
-    'szHokanFile=',
+    `szHokanFile=${settings.hokanFile ?? ''}`,
     'szIndentChars=',
     `szKinsokuHead=${settings.kinsokuHead ?? ''}`,
     `szKinsokuKuto=${settings.kinsokuKuto ?? '、。，．､｡,.'}`,
@@ -594,14 +645,15 @@ function serializeTypeExSection(
 
 function parseDefaultEncoding(raw: string | undefined, fallback: CommonSettingsModel['file']['defaultEncoding']) {
   if (!raw) return fallback;
-  // 本家 ECodeType 数値互換: 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-16BE
+  // 本家 ECodeType 数値互換: 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(未サポート->fallback), 6=UTF-16BE
   switch (raw.trim()) {
     case '0': return 'Shift_JIS';
     case '1': return 'ISO-2022-JP';
     case '2': return 'EUC-JP';
     case '3': return 'UTF-16LE';
     case '4': return 'UTF-8';
-    case '5': return 'UTF-16BE';
+    case '5': return fallback;
+    case '6': return 'UTF-16BE';
     default: return raw;
   }
 }
@@ -731,7 +783,7 @@ export class SakuraIni {
       sectionLines['Colors'] ||
       Object.values(sectionLines).flat();
 
-    const parsed = parseColorEntriesFromPairs(targetPairs);
+    const { colors: parsed } = parseColorEntriesFromPairs(targetPairs);
     return Object.keys(parsed).length > 0 ? parsed : null;
   }
 
@@ -823,21 +875,59 @@ export class SakuraIni {
     return lines.join('\r\n') + '\r\n';
   }
 
-  public static parseKeywordsFromKwd(text: string): string[] {
+  public static parseKwdFile(text: string): { keywords: string[]; caseSensitive?: boolean } {
     const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
     const result: string[] = [];
     const seen = new Set<string>();
+    let caseSensitive: boolean | undefined = undefined;
 
     for (const rawLine of lines) {
       const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('//')) {
+        const caseMatch = trimmed.match(/^\/\/\s*CASE\s*=\s*(True|False|1|0)\s*$/i);
+        if (caseMatch) {
+          const v = caseMatch[1].toLowerCase();
+          caseSensitive = v === 'true' || v === '1';
+        }
+        continue;
+      }
       // 本家サクラエディタ .kwd は '//' のみコメント行（'#' は #include 等があるため許可）
-      if (!trimmed || trimmed.startsWith('//')) continue;
       if (trimmed.length <= 100 && !seen.has(trimmed)) {
         seen.add(trimmed);
         result.push(trimmed);
       }
     }
-    return result;
+    return { keywords: result, caseSensitive };
+  }
+
+  public static parseKeywordsFromKwd(text: string): string[] {
+    return SakuraIni.parseKwdFile(text).keywords;
+  }
+
+  /**
+   * タイプ別設定 .ini の [TypeEx] セクションから関連キーワードセット名・ファイル名・大文字小文字設定を抽出する
+   */
+  public static parseTypeExKeywordMetadata(
+    iniText: string
+  ): Array<{ slot: number; name: string; fileName: string; caseSensitive?: boolean }> {
+    const { sections } = parseIniText(iniText);
+    const typeEx = sections['TypeEx'];
+    if (!typeEx) return [];
+    const results: Array<{ slot: number; name: string; fileName: string; caseSensitive?: boolean }> = [];
+    for (let slot = 1; slot <= 10; slot++) {
+      const name = (typeEx[`szKeyword[${slot}]`] || '').trim();
+      const fileName = (typeEx[`szKeywordFile[${slot}]`] || '').trim();
+      const rawCase = typeEx[`szKeywordCase[${slot}]`];
+      if (!name && !fileName) continue;
+      results.push({
+        slot,
+        name: name || fileName.replace(/\.kwd$/i, ''),
+        fileName,
+        caseSensitive: rawCase !== undefined ? parseBoolFlag(rawCase, true) : undefined,
+      });
+    }
+    return results;
   }
 
   // =========================================================================
@@ -1044,7 +1134,11 @@ export class SakuraIni {
         ? 'visual'
         : base.lineNumberType;
 
-    const parsedColors = parseColorEntriesFromPairs(colorPairs);
+    const { colors: parsedColors, extraColorLines: parsedExtraColorLines } = parseColorEntriesFromPairs(colorPairs);
+    const mergedExtraColorLines: Record<string, string> = {
+      ...(base.extraColorLines || {}),
+      ...parsedExtraColorLines,
+    };
 
     const mergedColors: Record<string, ColorItemSetting> = {
       ...INITIAL_COLOR_SETTINGS,
@@ -1099,6 +1193,24 @@ export class SakuraIni {
     const l1 = tSec['szLineComment[0]'] ?? tSec['szLineComment'] ?? tSec['szLineComment1'];
     const l2 = tSec['szLineComment[1]'] ?? tSec['szLineComment2'];
     const l3 = tSec['szLineComment[2]'] ?? tSec['szLineComment3'];
+    const lineCommentColumn1 = parseBoundedInt(
+      tSec['nLineCommentColumn[0]'] ?? tSec['nLineCommentColumn'],
+      base.lineCommentColumn1 ?? -1,
+      -1,
+      10240
+    );
+    const lineCommentColumn2 = parseBoundedInt(
+      tSec['nLineCommentColumn[1]'] ?? tSec['nLineCommentColumn2'],
+      base.lineCommentColumn2 ?? -1,
+      -1,
+      10240
+    );
+    const lineCommentColumn3 = parseBoundedInt(
+      tSec['nLineCommentColumn[2]'] ?? tSec['nLineCommentColumn3'],
+      base.lineCommentColumn3 ?? -1,
+      -1,
+      10240
+    );
 
     const commentStyle: TypeSettingItem['commentStyle'] = {};
     if (b1From && b1To) commentStyle.block1 = { start: b1From.slice(0, 32), end: b1To.slice(0, 32) };
@@ -1205,6 +1317,9 @@ export class SakuraIni {
       keywordSet1: kw1Resolved.slice(0, 100),
       keywordSets2to10,
       commentStyle: hasExplicitCommentKeys ? commentStyle : (base.commentStyle || {}),
+      lineCommentColumn1,
+      lineCommentColumn2,
+      lineCommentColumn3,
       stringEscape: parsedStringEscape.slice(0, 100),
       stringLineOnly: parseBoolFlag(tSec['bStringLineOnly'], base.stringLineOnly ?? false),
       stringEndLine: parseBoolFlag(tSec['bStringEndLine'], base.stringEndLine ?? false),
@@ -1228,6 +1343,13 @@ export class SakuraIni {
       defaultBom: parseBoolFlag(tSec['bDefaultBom'], base.defaultBom ?? false),
       priorCesu8: parseBoolFlag(tSec['bPriorCesu8'], base.priorCesu8 ?? false),
       useDocumentIcon: parseBoolFlag(tSec['bUseDocumentIcon'], base.useDocumentIcon ?? false),
+      useHokanByFile: parseBoolFlag(tSec['bUseHokanByFile'], base.useHokanByFile ?? true),
+      useHokanByKeyword: parseBoolFlag(tSec['bUseHokanByKeyword'], base.useHokanByKeyword ?? false),
+      hokanLoHiCase: parseBoolFlag(tSec['bHokanLoHiCase'], base.hokanLoHiCase ?? false),
+      hokanFile: (tSec['szHokanFile'] ?? base.hokanFile ?? '').slice(0, 500),
+      ...(Object.keys(mergedExtraColorLines).length > 0
+        ? { extraColorLines: mergedExtraColorLines }
+        : {}),
       lineNumWidth: parseBoundedInt(tSec['nLineNumWidth'], base.lineNumWidth ?? 2, 1, 10),
       lineTermType: parseBoundedInt(tSec['nLineTermType'] ?? nIntsRaw[8], base.lineTermType ?? 1, 0, 2),
       lineTermChar: ((tSec['cLineTermChar'] ?? base.lineTermChar ?? ':').slice(0, 1) || ':'),
@@ -1248,7 +1370,10 @@ export class SakuraIni {
     typeSettingsList?: TypeSettingItem[]
   ): string {
     const b = (v: boolean | undefined) => (v ? 1 : 0);
-    const keyBindLines = SakuraIni.serializeKeyBindLines(settings.keyBindings);
+    const keyBindLines = SakuraIni.serializeKeyBindLines(settings.keyBindings, {
+      multiKeyBindings: settings.multiKeyBindings,
+      unboundKeys: settings.unboundKeys,
+    });
     const mainMenuLines = SakuraIni.serializeMainMenuLines(settings.mainMenu.tree);
     const custMenuLines = SakuraIni.serializeCustMenuSectionLines(settings.custMenu.menus);
 
@@ -1460,12 +1585,13 @@ export class SakuraIni {
 
     const strippedMacroCount = Object.keys(mac).filter((k) => /^Name\[|^File\[/i.test(k)).length;
 
-    const parsedKeyBindings =
+    const parsedKeyBindDetail =
       Object.keys(kb).length > 0
-        ? SakuraIni.parseKeyBindingsFromKey(
+        ? SakuraIni.parseKeyBindingsDetailed(
             `[KeyBind]\r\n${(sectionLines['KeyBind'] || []).map((p) => `${p.key}=${p.value}`).join('\r\n')}\r\n`
-          ) || def.keyBindings
-        : def.keyBindings;
+          )
+        : null;
+    const parsedKeyBindings = parsedKeyBindDetail ? parsedKeyBindDetail.keyBindings : def.keyBindings;
     const parsedMainMenu =
       sectionLines['MainMenu'] && sectionLines['MainMenu'].length > 0
         ? SakuraIni.parseMainMenuFromMnu(
@@ -1595,6 +1721,12 @@ export class SakuraIni {
         menus: parsedCustMenus,
       },
       keyBindings: parsedKeyBindings,
+      ...(parsedKeyBindDetail && Object.keys(parsedKeyBindDetail.multiKeyBindings).length > 0
+        ? { multiKeyBindings: parsedKeyBindDetail.multiKeyBindings }
+        : {}),
+      ...(parsedKeyBindDetail && parsedKeyBindDetail.unboundKeys.length > 0
+        ? { unboundKeys: parsedKeyBindDetail.unboundKeys }
+        : {}),
       keyword: {
         currentSetId: def.keyword.currentSetId,
         sets: keywordSets,
@@ -1637,23 +1769,61 @@ export class SakuraIni {
   // 6. キー割り当てファイル (*.key) — 本家サクラエディタ Ver. 2.4.3.7173 Ver2 形式
   // =========================================================================
 
-  private static serializeKeyBindLines(keyBindings: Record<string, string>): string[] {
+  private static serializeKeyBindLines(
+    keyBindings: Record<string, string>,
+    options?: {
+      multiKeyBindings?: Record<string, string[]>;
+      unboundKeys?: string[];
+    }
+  ): string[] {
     // 仮想キーコード単位にグループ化し、8 修飾スロット [none, Shift, Ctrl, Shift+Ctrl, Alt, Shift+Alt, Ctrl+Alt, Shift+Ctrl+Alt] へ配置
     const byVk = new Map<number, { label: string; slots: string[] }>();
     const unmappedEntries: Array<[string, string]> = [];
 
-    for (const [cmdId, shortcut] of Object.entries(keyBindings)) {
+    const addBinding = (cmdId: string, shortcut: string) => {
+      if (!shortcut) return;
       const parsed = parseShortcutToSakuraVk(shortcut);
       const fnEntry = webIdToSakuraEntry(cmdId);
       if (!parsed) {
         unmappedEntries.push([cmdId, shortcut]);
-        continue;
+        return;
       }
       if (!byVk.has(parsed.vkCode)) {
         byVk.set(parsed.vkCode, { label: parsed.keyLabel, slots: Array(8).fill('0') });
       }
       const row = byVk.get(parsed.vkCode)!;
       row.slots[parsed.modIndex] = fnEntry ? fnEntry.macroName : cmdId;
+    };
+
+    // 複数キー割り当て（multiKeyBindings）がある場合はすべて出力し、keyBindings の値も漏れなく反映
+    const multiMap = options?.multiKeyBindings;
+    const emittedPairs = new Set<string>();
+    if (multiMap) {
+      for (const [cmdId, shortcuts] of Object.entries(multiMap)) {
+        for (const sc of shortcuts) {
+          const pairKey = `${cmdId}\u0000${sc.replace(/ /g, '').toUpperCase()}`;
+          if (emittedPairs.has(pairKey)) continue;
+          emittedPairs.add(pairKey);
+          addBinding(cmdId, sc);
+        }
+      }
+    }
+    for (const [cmdId, shortcut] of Object.entries(keyBindings)) {
+      const pairKey = `${cmdId}\u0000${shortcut.replace(/ /g, '').toUpperCase()}`;
+      if (emittedPairs.has(pairKey)) continue;
+      emittedPairs.add(pairKey);
+      addBinding(cmdId, shortcut);
+    }
+
+    // 明示的に全スロット解除 (0) されたキーも空行として維持し、.key 往復で欠落させない
+    if (options?.unboundKeys) {
+      for (const sc of options.unboundKeys) {
+        const parsed = parseShortcutToSakuraVk(sc);
+        if (!parsed) continue;
+        if (!byVk.has(parsed.vkCode)) {
+          byVk.set(parsed.vkCode, { label: parsed.keyLabel, slots: Array(8).fill('0') });
+        }
+      }
     }
 
     const sortedVks = Array.from(byVk.entries()).sort((a, b) => a[0] - b[0]);
@@ -1669,8 +1839,14 @@ export class SakuraIni {
     return lines;
   }
 
-  public static exportKeyBindingsToKey(keyBindings: Record<string, string>): string {
-    const keyBindLines = SakuraIni.serializeKeyBindLines(keyBindings);
+  public static exportKeyBindingsToKey(
+    keyBindings: Record<string, string>,
+    options?: {
+      multiKeyBindings?: Record<string, string[]>;
+      unboundKeys?: string[];
+    }
+  ): string {
+    const keyBindLines = SakuraIni.serializeKeyBindLines(keyBindings, options);
     const lines: string[] = [
       `// テキストエディタキー設定 Ver2 Count=${keyBindLines.length}`,
       '',
@@ -1685,10 +1861,24 @@ export class SakuraIni {
     return lines.join('\r\n') + '\r\n';
   }
 
-  public static parseKeyBindingsFromKey(text: string): Record<string, string> | null {
+  public static parseKeyBindingsDetailed(text: string): ParsedKeyBindingsDetail | null {
     const { sections, sectionLines, flat } = parseIniText(text);
-    const kbPairs = sectionLines['KeyBind'] || Object.entries(sections['KeyBind'] || flat).map(([key, value]) => ({ key, value }));
+    const kbPairs =
+      sectionLines['KeyBind'] ||
+      Object.entries(sections['KeyBind'] || flat).map(([key, value]) => ({ key, value }));
     const out: Record<string, string> = {};
+    const multi: Record<string, string[]> = {};
+    const unboundSet = new Set<string>();
+    const unboundKeys: string[] = [];
+    let parsedAnyRow = false;
+
+    const addUnbound = (shortcut: string) => {
+      const norm = normalizeShortcutCombo(shortcut);
+      if (norm && !unboundSet.has(norm)) {
+        unboundSet.add(norm);
+        unboundKeys.push(shortcut);
+      }
+    };
 
     for (const { key, value } of kbPairs) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
@@ -1700,14 +1890,42 @@ export class SakuraIni {
           const vkCode = parseInt(cols[0], 16);
           const keyLabel = cols[9] || '';
           if (Number.isFinite(vkCode) && vkCode > 0 && vkCode < 0x100) {
+            parsedAnyRow = true;
+            let rowHasBinding = false;
             for (let modIdx = 0; modIdx < 8; modIdx++) {
               const fnToken = cols[modIdx + 1];
               if (!fnToken || fnToken === '0') continue;
+              rowHasBinding = true;
               const entry = sakuraTokenToWebEntry(fnToken);
               const cmdId = entry ? entry.webId : fnToken;
               const shortcut = sakuraVkToShortcutString(vkCode, modIdx, keyLabel);
               if (shortcut && cmdId.length <= 100) {
                 out[cmdId] = shortcut;
+                if (!multi[cmdId]) multi[cmdId] = [];
+                const upper = normalizeShortcutCombo(shortcut);
+                if (!multi[cmdId].some((s) => normalizeShortcutCombo(s) === upper)) {
+                  multi[cmdId].push(shortcut);
+                }
+              }
+            }
+            if (!rowHasBinding) {
+              // 全8修飾スロットが 0 の明示解除行: 修飾なしキーと全修飾組み合わせを解除対象として記録
+              for (let modIdx = 0; modIdx < 8; modIdx++) {
+                const sc = sakuraVkToShortcutString(vkCode, modIdx, keyLabel);
+                if (sc) {
+                  addUnbound(sc);
+                }
+              }
+            } else {
+              // 同一 VK 行内で明示的に 0 となっている修飾スロット（ショートカット対象のみ）も解除として記録
+              for (let modIdx = 0; modIdx < 8; modIdx++) {
+                const fnToken = cols[modIdx + 1];
+                if (fnToken && fnToken !== '0') continue;
+                const sc = sakuraVkToShortcutString(vkCode, modIdx, keyLabel);
+                if (!sc) continue;
+                if (modIdx !== 0 || /^F\d+$|^Esc$|^Ins(ert)?$|^Del(ete)?$/i.test(sc)) {
+                  addUnbound(sc);
+                }
               }
             }
           }
@@ -1717,10 +1935,136 @@ export class SakuraIni {
 
       // 旧・簡易形式 (cmdId=Ctrl+S) の後方互換
       if (key.length <= 100 && value.length <= 100 && !/^szVersion$|^vStructureVersion$/i.test(key)) {
+        parsedAnyRow = true;
         out[key] = value;
+        if (!multi[key]) multi[key] = [];
+        const upper = normalizeShortcutCombo(value);
+        if (!multi[key].some((s) => normalizeShortcutCombo(s) === upper)) {
+          multi[key].push(value);
+        }
       }
     }
-    return Object.keys(out).length > 0 ? out : null;
+
+    if (!parsedAnyRow && Object.keys(out).length === 0 && unboundKeys.length === 0) {
+      return null;
+    }
+    return { keyBindings: out, multiKeyBindings: multi, unboundKeys };
+  }
+
+  /**
+   * 既存のキー割り当て状態へ .key インポート解析結果をマージする。
+   * - 今回割り当てたキーは既存の別コマンドからも除去し、先勝ち衝突を防ぐ
+   * - 今回明示解除（0）されたキーは既存割り当てから除去し unboundKeys へ記録（既定復活抑止）
+   * - 今回再割り当てされたキーは unboundKeys から除外する
+   * - 無関係な既存割り当ておよび既存の無関係な解除キーはそのまま保持する
+   */
+  public static mergeImportedKeyBindings(
+    current: KeyBindingsState,
+    parsed: ParsedKeyBindingsDetail
+  ): KeyBindingsState {
+    const normKey = normalizeShortcutCombo;
+
+    const importedUnboundSet = new Set<string>();
+    for (const sc of parsed.unboundKeys) {
+      const u = normKey(sc);
+      if (u) importedUnboundSet.add(u);
+    }
+
+    const importedByCmd = new Map<string, string[]>();
+    const importedBoundSet = new Set<string>();
+    const addImported = (cmdId: string, sc: string) => {
+      const trimmed = (sc || '').trim();
+      if (!trimmed) return;
+      const u = normKey(trimmed);
+      if (!u) return;
+      importedBoundSet.add(u);
+      let list = importedByCmd.get(cmdId);
+      if (!list) {
+        list = [];
+        importedByCmd.set(cmdId, list);
+      }
+      if (!list.some((existing) => normKey(existing) === u)) {
+        list.push(trimmed);
+      }
+    };
+    for (const [cmdId, shortcuts] of Object.entries(parsed.multiKeyBindings)) {
+      for (const sc of shortcuts) addImported(cmdId, sc);
+    }
+    for (const [cmdId, sc] of Object.entries(parsed.keyBindings)) {
+      addImported(cmdId, sc);
+    }
+
+    const nextKeyBindings: Record<string, string> = {};
+    const nextMulti: Record<string, string[]> = {};
+    const existingCmdIds = new Set<string>([
+      ...Object.keys(current.keyBindings),
+      ...Object.keys(current.multiKeyBindings || {}),
+    ]);
+
+    for (const cmdId of existingCmdIds) {
+      const existingList: string[] = [];
+      const seenExisting = new Set<string>();
+      const pushExisting = (sc: string | undefined) => {
+        if (!sc) return;
+        const trimmed = sc.trim();
+        if (!trimmed) return;
+        const u = normKey(trimmed);
+        if (!u || seenExisting.has(u)) return;
+        seenExisting.add(u);
+        existingList.push(trimmed);
+      };
+      if (current.multiKeyBindings?.[cmdId]) {
+        for (const k of current.multiKeyBindings[cmdId]) pushExisting(k);
+      }
+      pushExisting(current.keyBindings[cmdId]);
+
+      const kept = existingList.filter((k) => {
+        const u = normKey(k);
+        return !importedUnboundSet.has(u) && !importedBoundSet.has(u);
+      });
+      if (kept.length > 0) {
+        nextMulti[cmdId] = kept;
+        nextKeyBindings[cmdId] = kept[kept.length - 1];
+      }
+    }
+
+    for (const [cmdId, shortcuts] of importedByCmd.entries()) {
+      const mergedList = nextMulti[cmdId] ? [...nextMulti[cmdId]] : [];
+      const seen = new Set(mergedList.map(normKey));
+      for (const sc of shortcuts) {
+        const u = normKey(sc);
+        if (!u || seen.has(u)) continue;
+        seen.add(u);
+        mergedList.push(sc);
+      }
+      if (mergedList.length > 0) {
+        nextMulti[cmdId] = mergedList;
+        nextKeyBindings[cmdId] = mergedList[mergedList.length - 1];
+      }
+    }
+
+    const mergedUnbound: string[] = [];
+    const seenUnbound = new Set<string>();
+    for (const sc of [...(current.unboundKeys || []), ...parsed.unboundKeys]) {
+      const trimmed = (sc || '').trim();
+      if (!trimmed) continue;
+      const u = normKey(trimmed);
+      if (!u || importedBoundSet.has(u) || seenUnbound.has(u)) continue;
+      seenUnbound.add(u);
+      mergedUnbound.push(trimmed);
+    }
+
+    return {
+      keyBindings: nextKeyBindings,
+      multiKeyBindings: Object.keys(nextMulti).length > 0 ? nextMulti : undefined,
+      unboundKeys: mergedUnbound.length > 0 ? mergedUnbound : undefined,
+    };
+  }
+
+  public static parseKeyBindingsFromKey(text: string): Record<string, string> | null {
+    const detailed = SakuraIni.parseKeyBindingsDetailed(text);
+    if (!detailed) return null;
+    return Object.keys(detailed.keyBindings).length > 0 ? detailed.keyBindings : null;
   }
 
   // =========================================================================

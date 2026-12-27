@@ -95,4 +95,26 @@ describe('SettingsValidator', () => {
     expect(parsed.wrapConfig?.wrapColumn).toBe(10);
     expect(parsed.lineSpacing).toBe(40);
   });
+
+  it('does not revive default keyBindings that were explicitly unbound or reassigned to another command (C19)', () => {
+    const sanitized = sanitizeCommonSettings({
+      keyBindings: {
+        copy: 'F8',
+        save: 'Ctrl+S',
+      },
+      multiKeyBindings: {
+        copy: ['Ctrl+V', 'F8'],
+        save: ['Ctrl+S'],
+      },
+      unboundKeys: ['F9', 'Ctrl+F9'],
+    });
+
+    expect(sanitized.keyBindings['paste']).toBeUndefined();
+    expect(sanitized.keyBindings['to-kana']).toBeUndefined();
+    expect(sanitized.multiKeyBindings?.['copy']).toEqual(['Ctrl+V', 'F8']);
+    expect(sanitized.keyBindings['copy']).toBe('F8');
+    expect(sanitized.keyBindings['save']).toBe('Ctrl+S');
+    expect(sanitized.keyBindings['undo']).toBe('Ctrl+Z');
+    expect(sanitized.unboundKeys).toEqual(['F9', 'Ctrl+F9']);
+  });
 });

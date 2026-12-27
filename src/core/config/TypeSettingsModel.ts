@@ -77,11 +77,16 @@ export interface TypeSettingItem {
   kinsokuHead?: string;     // 本家 szKinsokuHead (行頭禁則文字)
   kinsokuTail?: string;     // 本家 szKinsokuTail (行末禁則文字)
   kinsokuKuto?: string;     // 本家 szKinsokuKuto (句読点ぶら下げ文字)
-  defaultCodetype?: number; // 本家 eDefaultCodetype (0=SJIS,1=JIS,2=EUC,3=UTF-16LE,4=UTF-8,5=UTF-16BE)
+  defaultCodetype?: number; // 本家 eDefaultCodetype (0=SJIS,1=JIS,2=EUC,3=UTF-16LE,4=UTF-8,5=UTF-7(未サポート),6=UTF-16BE)
   defaultEoltype?: number;  // 本家 eDefaultEoltype (1=CRLF, 2=CR, 3=LF)
   defaultBom?: boolean;     // 本家 bDefaultBom
   priorCesu8?: boolean;     // 本家 bPriorCesu8
   useDocumentIcon?: boolean;// 本家 bUseDocumentIcon
+  useHokanByFile?: boolean; // 本家 bUseHokanByFile (入力補完: 編集中のファイルから候補を探す)
+  useHokanByKeyword?: boolean; // 本家 bUseHokanByKeyword (入力補完: 強調キーワードから候補を探す)
+  hokanLoHiCase?: boolean;  // 本家 bHokanLoHiCase (入力補完: 英大文字小文字を同一視)
+  hokanFile?: string;       // 本家 szHokanFile (入力補完単語ファイル)
+  extraColorLines?: Record<string, string>; // 本家 C[UND]/C[EBK]/C[CTL] 等の補助色定義の往復保持用
   lineNumWidth?: number;    // 本家 nLineNumWidth (既定: 2)
   lineTermType?: number;    // 本家 nInts[8] nLineTermType (0=なし, 1=縦線, 2=任意)
   lineTermChar?: string;    // 本家 cLineTermChar (既定: ':')

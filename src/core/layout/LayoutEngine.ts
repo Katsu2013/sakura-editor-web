@@ -41,6 +41,21 @@ export function getCharWidth(char: string, currentVisualCol: number, tabSize: nu
 
   const code = char.codePointAt(0) || 0;
 
+  // ゼロ幅結合文字・異体字セレクタ・ゼロ幅スペース等 (幅=0)
+  if (
+    (code >= 0x0300 && code <= 0x036f) ||
+    (code >= 0x1ab0 && code <= 0x1aff) ||
+    (code >= 0x1dc0 && code <= 0x1dff) ||
+    (code >= 0x20d0 && code <= 0x20ff) ||
+    (code >= 0xfe00 && code <= 0xfe0f) ||
+    (code >= 0xfe20 && code <= 0xfe2f) ||
+    (code >= 0x200b && code <= 0x200d) ||
+    code === 0xfeff ||
+    (code >= 0xe0100 && code <= 0xe01ef)
+  ) {
+    return 0;
+  }
+
   // サロゲートペア（絵文字、異体字、JIS第3/第4水準漢字などの補助多言語面 U+10000以上）
   if (code > 0xffff) {
     return 2;
@@ -138,8 +153,12 @@ export class LayoutEngine {
           if (wordStart > currentSpanStart) {
             const backSteps = wrapIdx - wordStart;
             wrapIdx = wordStart;
-            for (let k = 0; k < backSteps; k++) visualColsForSpan.pop();
-            currentVisualCol = visualColsForSpan[visualColsForSpan.length - 1] || 0;
+            let poppedCol = currentVisualCol;
+            for (let k = 0; k < backSteps; k++) {
+              const v = visualColsForSpan.pop();
+              if (v !== undefined) poppedCol = v;
+            }
+            currentVisualCol = poppedCol;
             charIdx = wordStart;
           }
         }
@@ -161,8 +180,12 @@ export class LayoutEngine {
               text.charCodeAt(wrapIdx - 2) <= 0xdbff;
             const stepBack = prevIsSurrogate ? 2 : 1;
             wrapIdx = wrapIdx - stepBack;
-            for (let k = 0; k < stepBack; k++) visualColsForSpan.pop();
-            currentVisualCol = visualColsForSpan[visualColsForSpan.length - 1] || 0;
+            let poppedCol = currentVisualCol;
+            for (let k = 0; k < stepBack; k++) {
+              const v = visualColsForSpan.pop();
+              if (v !== undefined) poppedCol = v;
+            }
+            currentVisualCol = poppedCol;
             charIdx -= stepBack;
           }
           // 3. 行末禁則: 行末となる直前文字が開き括弧等の場合、さらに1文字前で折り返す
@@ -175,8 +198,12 @@ export class LayoutEngine {
                 text.charCodeAt(wrapIdx - 2) <= 0xdbff;
               const stepBack = prevIsSurrogate ? 2 : 1;
               wrapIdx = wrapIdx - stepBack;
-              for (let k = 0; k < stepBack; k++) visualColsForSpan.pop();
-              currentVisualCol = visualColsForSpan[visualColsForSpan.length - 1] || 0;
+              let poppedCol = currentVisualCol;
+              for (let k = 0; k < stepBack; k++) {
+                const v = visualColsForSpan.pop();
+                if (v !== undefined) poppedCol = v;
+              }
+              currentVisualCol = poppedCol;
               charIdx -= stepBack;
             }
           }

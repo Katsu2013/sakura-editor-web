@@ -1,3 +1,5 @@
+import { getCharWidth as layoutGetCharWidth } from '../layout/LayoutEngine';
+
 export interface PageSetupSettings {
   paperSize: string; // 'A4' | 'A3' | 'B5' | 'Letter'
   orientation: 'portrait' | 'landscape';
@@ -8,6 +10,23 @@ export interface PageSetupSettings {
   showLineNumbers: boolean;
   headerText: string;
   footerText: string;
+  /** 印刷フォントサイズ (pt、省略時は 10pt) */
+  fontSizePt?: number;
+  /** 行送り倍率（フォント高さに対する比率、省略時は 1.36） */
+  lineSpacingRatio?: number;
+  /** TAB 幅（半角桁数、省略時は 4） */
+  tabSize?: number;
+}
+
+export interface PrintCalcOptions {
+  /** 印刷フォントサイズ (pt) */
+  fontSizePt?: number;
+  /** 行送り倍率 */
+  lineSpacingRatio?: number;
+  /** TAB 幅（半角桁数） */
+  tabSize?: number;
+  /** 任意の折り返し桁数 */
+  customWrap?: number;
 }
 
 export const DEFAULT_PAGE_SETUP_SETTINGS: PageSetupSettings = {
@@ -20,6 +39,9 @@ export const DEFAULT_PAGE_SETUP_SETTINGS: PageSetupSettings = {
   showLineNumbers: true,
   headerText: '&f',
   footerText: '- &p -',
+  fontSizePt: 10,
+  lineSpacingRatio: 1.36,
+  tabSize: 4,
 };
 
 export interface PrintLineItem {
@@ -34,6 +56,12 @@ export const PAPER_DIMENSIONS: Record<string, { widthMm: number; heightMm: numbe
   Letter: { widthMm: 215.9, heightMm: 279.4 },
 };
 
+const PT_TO_MM = 25.4 / 72;
+const DEFAULT_FONT_SIZE_PT = 10;
+const DEFAULT_LINE_SPACING_RATIO = 1.36;
+const DEFAULT_TAB_SIZE = 4;
+const HALF_WIDTH_EM_RATIO = 0.595; // 10pt * 0.352778 * 0.595 ≈ 2.10 mm
+
 export function getPaperDimensions(settings: PageSetupSettings): { widthMm: number; heightMm: number } {
   const base = PAPER_DIMENSIONS[settings.paperSize] || PAPER_DIMENSIONS['A4'];
   if (settings.orientation === 'landscape') {
@@ -42,32 +70,39 @@ export function getPaperDimensions(settings: PageSetupSettings): { widthMm: numb
   return base;
 }
 
-/**
- * 全角・半角判定による文字幅計算
- */
-export function getCharWidth(ch: string): number {
-  const code = ch.codePointAt(0) || 0;
-  if (code > 0xffff) {
-    return 2;
-  }
-  if (
-    (code >= 0x3000 && code <= 0x9fff) ||
-    (code >= 0xff01 && code <= 0xff60) ||
-    (code >= 0xffe0 && code <= 0xffe6) ||
-    (code >= 0xac00 && code <= 0xd7af)
-  ) {
-    return 2;
-  }
-  return 1;
+function resolveFontSizePt(settings: PageSetupSettings, options?: PrintCalcOptions): number {
+  const raw = options?.fontSizePt ?? settings.fontSizePt ?? DEFAULT_FONT_SIZE_PT;
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_FONT_SIZE_PT;
+  return Math.max(4, Math.min(72, raw));
 }
 
-export function getLineWidth(text: string): number {
+function resolveLineSpacingRatio(settings: PageSetupSettings, options?: PrintCalcOptions): number {
+  const raw = options?.lineSpacingRatio ?? settings.lineSpacingRatio ?? DEFAULT_LINE_SPACING_RATIO;
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_LINE_SPACING_RATIO;
+  return Math.max(1.0, Math.min(4.0, raw));
+}
+
+function resolveTabSize(settings?: PageSetupSettings, options?: PrintCalcOptions): number {
+  const raw = options?.tabSize ?? settings?.tabSize ?? DEFAULT_TAB_SIZE;
+  if (!Number.isFinite(raw) || raw < 1) return DEFAULT_TAB_SIZE;
+  return Math.max(1, Math.min(32, Math.floor(raw)));
+}
+
+/**
+ * 全角・半角判定による文字幅計算（LayoutEngine.getCharWidth と共通化）
+ */
+export function getCharWidth(ch: string, currentVisualCol: number = 0, tabSize: number = DEFAULT_TAB_SIZE): number {
+  return layoutGetCharWidth(ch, currentVisualCol, Math.max(1, Math.floor(tabSize || DEFAULT_TAB_SIZE)));
+}
+
+export function getLineWidth(text: string, tabSize: number = DEFAULT_TAB_SIZE): number {
+  const safeTab = Math.max(1, Math.floor(tabSize || DEFAULT_TAB_SIZE));
   let w = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
     const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
     const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
-    w += getCharWidth(ch);
+    w += getCharWidth(ch, w, safeTab);
     if (isSurrogate) i++;
   }
   return w;
@@ -77,10 +112,21 @@ const PRINT_HEAD_KINSOKU = '、。，．)）]｝」』】〕’”）ぁぃぅ�
 const PRINT_TAIL_KINSOKU = '(（[｛「『【〔‘“';
 
 /**
- * 表示桁数（半角換算）に応じた行の自動折り返し（本家準拠の行頭・行末禁則処理付き）
+ * 表示桁数（半角換算）に応じた行の自動折り返し（TAB 展開＋本家準拠の行頭・行末禁則処理付き）
  */
-export function wrapLineByWidth(text: string, maxWidth: number): string[] {
-  if (getLineWidth(text) <= maxWidth) return [text];
+export function wrapLineByWidth(
+  text: string,
+  maxWidth: number,
+  tabSize: number = DEFAULT_TAB_SIZE
+): string[] {
+  const safeMax = Math.max(1, Math.floor(maxWidth));
+  const safeTab = Math.max(1, Math.floor(tabSize || DEFAULT_TAB_SIZE));
+
+  // TAB を含まず、全幅が収まる場合は高速パス
+  if (!text.includes('\t') && getLineWidth(text, safeTab) <= safeMax) {
+    return [text];
+  }
+
   const chunks: string[] = [];
   let curChars: string[] = [];
   let curWidths: number[] = [];
@@ -90,14 +136,16 @@ export function wrapLineByWidth(text: string, maxWidth: number): string[] {
     const code = text.charCodeAt(i);
     const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
     const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
-    const cw = getCharWidth(ch);
-    if (curW + cw > maxWidth && curChars.length > 0) {
+    const cw = getCharWidth(ch, curW, safeTab);
+    const rendered = ch === '\t' ? ' '.repeat(cw) : ch;
+
+    if (curW + cw > safeMax && curChars.length > 0) {
       // 行頭禁則: 次の行の先頭が禁則文字なら1文字手前から次行へ送る
-      if (PRINT_HEAD_KINSOKU.includes(ch) && curChars.length > 1) {
+      if (ch !== '\t' && PRINT_HEAD_KINSOKU.includes(ch) && curChars.length > 1) {
         const movedChar = curChars.pop()!;
         const movedW = curWidths.pop()!;
         chunks.push(curChars.join(''));
-        curChars = [movedChar, ch];
+        curChars = [movedChar, rendered];
         curWidths = [movedW, cw];
         curW = movedW + cw;
       } else if (curChars.length > 1 && PRINT_TAIL_KINSOKU.includes(curChars[curChars.length - 1])) {
@@ -105,47 +153,69 @@ export function wrapLineByWidth(text: string, maxWidth: number): string[] {
         const movedChar = curChars.pop()!;
         const movedW = curWidths.pop()!;
         chunks.push(curChars.join(''));
-        curChars = [movedChar, ch];
-        curWidths = [movedW, cw];
-        curW = movedW + cw;
+        const nextCw = ch === '\t' ? getCharWidth('\t', movedW, safeTab) : cw;
+        const nextRendered = ch === '\t' ? ' '.repeat(nextCw) : rendered;
+        curChars = [movedChar, nextRendered];
+        curWidths = [movedW, nextCw];
+        curW = movedW + nextCw;
       } else {
         chunks.push(curChars.join(''));
-        curChars = [ch];
-        curWidths = [cw];
-        curW = cw;
+        const freshCw = ch === '\t' ? Math.min(safeMax, getCharWidth('\t', 0, safeTab)) : cw;
+        const freshRendered = ch === '\t' ? ' '.repeat(freshCw) : rendered;
+        curChars = [freshRendered];
+        curWidths = [freshCw];
+        curW = freshCw;
       }
     } else {
-      curChars.push(ch);
+      curChars.push(rendered);
       curWidths.push(cw);
       curW += cw;
     }
     if (isSurrogate) i++;
   }
+
   if (curChars.length > 0) {
     chunks.push(curChars.join(''));
+  } else {
+    chunks.push('');
   }
   return chunks;
 }
 
 /**
- * ページ設定に応じた1ページあたりの行数を計算
+ * ページ設定・印字フォント寸法・行送りに応じた1ページあたりの行数を計算
  */
-export function getLinesPerPage(settings: PageSetupSettings): number {
+export function getLinesPerPage(
+  settings: PageSetupSettings,
+  options?: PrintCalcOptions
+): number {
   const dims = getPaperDimensions(settings);
-  const availHeightMm = dims.heightMm - settings.marginTop - settings.marginBottom - 18;
-  const lines = Math.floor(availHeightMm / 4.8);
-  return Math.max(15, Math.min(120, lines));
+  const availHeightMm = Math.max(10, dims.heightMm - settings.marginTop - settings.marginBottom - 18);
+  const fontSizePt = resolveFontSizePt(settings, options);
+  const lineSpacingRatio = resolveLineSpacingRatio(settings, options);
+  const lineHeightMm = fontSizePt * PT_TO_MM * lineSpacingRatio;
+  const lines = Math.floor(availHeightMm / lineHeightMm);
+  return Math.max(1, Math.min(200, lines));
 }
 
 /**
- * ページ設定に応じた1行あたりの折り返し文字数を計算
+ * ページ設定・印字フォント寸法に応じた1行あたりの折り返し文字数（半角桁数）を計算
  */
-export function getWrapColumn(settings: PageSetupSettings, customWrap?: number): number {
-  if (customWrap && customWrap > 20) return customWrap;
+export function getWrapColumn(
+  settings: PageSetupSettings,
+  customWrap?: number,
+  options?: PrintCalcOptions
+): number {
+  const explicitWrap = customWrap ?? options?.customWrap;
+  if (explicitWrap !== undefined && Number.isFinite(explicitWrap) && explicitWrap >= 2) {
+    return Math.floor(explicitWrap);
+  }
   const dims = getPaperDimensions(settings);
-  const availWidthMm = dims.widthMm - settings.marginLeft - settings.marginRight;
-  const cols = Math.floor(availWidthMm / 2.1);
-  return Math.max(40, cols);
+  const availWidthMm = Math.max(10, dims.widthMm - settings.marginLeft - settings.marginRight);
+  const fontSizePt = resolveFontSizePt(settings, options);
+  const halfCharWidthMm = fontSizePt * PT_TO_MM * HALF_WIDTH_EM_RATIO;
+  const cols = Math.floor(availWidthMm / halfCharWidthMm);
+  return Math.max(10, cols);
 }
 
 export interface HeaderFooterSections {
@@ -154,52 +224,106 @@ export interface HeaderFooterSections {
   right: string;
 }
 
-/**
- * サクラエディタのマクロ文字書式（&f, &p, &P, &d, &t, &w）を展開
- */
-export function formatHeaderFooter(
-  template: string,
+function pickUniqueSentinel(sources: string[]): string {
+  let code = 0xe000;
+  while (code <= 0xf8ff) {
+    const ch = String.fromCharCode(code);
+    if (sources.every((s) => !s.includes(ch))) return ch;
+    code++;
+  }
+  return '\u0000AMP\u0000';
+}
+
+function expandHeaderFooterMacrosInternal(
+  escapedTemplate: string,
   page: number,
   totalPages: number,
-  title: string
+  title: string,
+  fullPath?: string,
+  now: Date = new Date()
 ): string {
-  if (!template) return '';
-  const now = new Date();
+  if (!escapedTemplate) return '';
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   const hh = String(now.getHours()).padStart(2, '0');
   const min = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
   const days = ['日', '月', '火', '水', '木', '金', '土'];
   const dayName = days[now.getDay()];
+  const resolvedFullPath = fullPath || title;
+  const dateStr = `${yyyy}/${mm}/${dd}`;
+  const timeShort = `${hh}:${min}`;
+  const timeLong = `${hh}:${min}:${ss}`;
 
-  let res = template;
-  res = res.replace(/&f|\$f/g, title);
-  res = res.replace(/&p|\$p/g, String(page));
-  res = res.replace(/&P|\$P/g, String(totalPages));
-  res = res.replace(/&d|\$d/g, `${yyyy}/${mm}/${dd}`);
-  res = res.replace(/&t|\$t/g, `${hh}:${min}`);
-  res = res.replace(/&w|\$w/g, dayName);
+  let res = escapedTemplate;
+  res = res.replace(/&F|\$F/g, () => resolvedFullPath);
+  res = res.replace(/&f|\$f/g, () => title);
+  res = res.replace(/&p|\$p/g, () => String(page));
+  res = res.replace(/&P|\$P/g, () => String(totalPages));
+  res = res.replace(/&D|\$D/g, () => dateStr);
+  res = res.replace(/&d|\$d/g, () => dateStr);
+  res = res.replace(/&T|\$T/g, () => timeLong);
+  res = res.replace(/&t|\$t/g, () => timeShort);
+  res = res.replace(/&w|\$w/g, () => dayName);
   return res;
 }
 
 /**
- * サクラエディタの配置マクロ（&l 左寄せ, &c 中央揃え, &r 右寄せ）を考慮してヘッダー/フッターをパース
+ * サクラエディタのマクロ文字書式（&f, &F, &p, &P, &d, &D, &t, &T, &w, &&）を展開
+ */
+export function formatHeaderFooter(
+  template: string,
+  page: number,
+  totalPages: number,
+  title: string,
+  fullPath?: string
+): string {
+  if (!template) return '';
+  const ampSentinel = pickUniqueSentinel([template, title, fullPath || '']);
+  const dollarSentinel = pickUniqueSentinel([template, title, fullPath || '', ampSentinel]);
+
+  const escaped = template
+    .replace(/&&/g, ampSentinel)
+    .replace(/\$\$/g, dollarSentinel);
+
+  const expanded = expandHeaderFooterMacrosInternal(escaped, page, totalPages, title, fullPath);
+  return expanded
+    .split(ampSentinel).join('&')
+    .split(dollarSentinel).join('$');
+}
+
+/**
+ * サクラエディタの配置マクロ（&l 左寄せ, &c 中央揃え, &r 右寄せ）と && エスケープを考慮してヘッダー/フッターをパース
  */
 export function parseHeaderFooterSections(
   template: string,
   page: number,
   totalPages: number,
   title: string,
-  defaultAlign: 'left' | 'center' | 'right' = 'center'
+  defaultAlign: 'left' | 'center' | 'right' = 'left',
+  fullPath?: string
 ): HeaderFooterSections {
   if (!template) {
     return { left: '', center: '', right: '' };
   }
 
-  const hasAlignMacro = /&[lcrLCR]/.test(template);
+  // 1. && / $$ を配置マクロ分割・一般マクロ展開の前に一時退避
+  const ampSentinel = pickUniqueSentinel([template, title, fullPath || '']);
+  const dollarSentinel = pickUniqueSentinel([template, title, fullPath || '', ampSentinel]);
+  const escaped = template
+    .replace(/&&/g, ampSentinel)
+    .replace(/\$\$/g, dollarSentinel);
+
+  const restore = (s: string) =>
+    s.split(ampSentinel).join('&').split(dollarSentinel).join('$');
+
+  const now = new Date();
+  const hasAlignMacro = /&[lcrLCR]/.test(escaped);
   if (!hasAlignMacro) {
-    const formatted = formatHeaderFooter(template, page, totalPages, title);
+    const formatted = restore(
+      expandHeaderFooterMacrosInternal(escaped, page, totalPages, title, fullPath, now)
+    );
     return {
       left: defaultAlign === 'left' ? formatted : '',
       center: defaultAlign === 'center' ? formatted : '',
@@ -214,7 +338,7 @@ export function parseHeaderFooterSections(
     right: [],
   };
 
-  const tokens = template.split(/(&[lcrLCR])/g);
+  const tokens = escaped.split(/(&[lcrLCR])/g);
   for (const token of tokens) {
     const lower = token.toLowerCase();
     if (lower === '&l') {
@@ -229,9 +353,9 @@ export function parseHeaderFooterSections(
   }
 
   return {
-    left: formatHeaderFooter(parts.left.join(''), page, totalPages, title),
-    center: formatHeaderFooter(parts.center.join(''), page, totalPages, title),
-    right: formatHeaderFooter(parts.right.join(''), page, totalPages, title),
+    left: restore(expandHeaderFooterMacrosInternal(parts.left.join(''), page, totalPages, title, fullPath, now)),
+    center: restore(expandHeaderFooterMacrosInternal(parts.center.join(''), page, totalPages, title, fullPath, now)),
+    right: restore(expandHeaderFooterMacrosInternal(parts.right.join(''), page, totalPages, title, fullPath, now)),
   };
 }
 
@@ -241,15 +365,26 @@ export function parseHeaderFooterSections(
 export function calculatePrintPages(
   fullText: string,
   settings: PageSetupSettings,
-  customWrap?: number
+  customWrapOrOptions?: number | PrintCalcOptions,
+  options?: PrintCalcOptions
 ): PrintLineItem[][] {
+  const resolvedOptions: PrintCalcOptions | undefined =
+    typeof customWrapOrOptions === 'object' && customWrapOrOptions !== null
+      ? customWrapOrOptions
+      : options;
+  const customWrap =
+    typeof customWrapOrOptions === 'number'
+      ? customWrapOrOptions
+      : resolvedOptions?.customWrap;
+
   const rawLines = fullText.split(/\r\n|\r|\n/);
-  const wrapCol = getWrapColumn(settings, customWrap);
-  const linesPerPage = getLinesPerPage(settings);
+  const wrapCol = getWrapColumn(settings, customWrap, resolvedOptions);
+  const linesPerPage = getLinesPerPage(settings, resolvedOptions);
+  const tabSize = resolveTabSize(settings, resolvedOptions);
 
   const wrapped: PrintLineItem[] = [];
   rawLines.forEach((line, idx) => {
-    const chunks = wrapLineByWidth(line, wrapCol);
+    const chunks = wrapLineByWidth(line, wrapCol, tabSize);
     if (chunks.length === 0) {
       wrapped.push({ lineNum: idx + 1, text: '' });
     } else {

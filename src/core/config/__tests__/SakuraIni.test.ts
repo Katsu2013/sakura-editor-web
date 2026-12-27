@@ -2,6 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { SakuraIni, cssHexToSakuraBgr, sakuraBgrToCssHex } from '../SakuraIni';
 import { DEFAULT_TYPE_SETTINGS } from '../TypeSettingsModel';
 import { DEFAULT_COMMON_SETTINGS } from '../CommonSettingsModel';
+import { sanitizeCommonSettings } from '../SettingsValidator';
+import {
+  SAKURA_FUNCTION_TABLE,
+  normalizeShortcutCombo,
+  parseShortcutToSakuraVk,
+  sakuraTokenToWebEntry,
+  sakuraVkToShortcutString,
+  webIdToSakuraEntry,
+} from '../SakuraFunctionCodes';
 
 describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
   it('converts between CSS #RRGGBB and Win32 COLORREF BBGGRR accurately', () => {
@@ -581,5 +590,355 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(parsed.lineNumWidth).toBe(4);
     expect(parsed.lineTermType).toBe(2);
     expect(parsed.lineTermChar).toBe('|');
+  });
+
+  it('preserves C[CBK] without overwrite by C[UND]/C[EBK] and round-trips Hokan settings (C17)', () => {
+    const baseText = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const sourceIni = [
+      '; タイプ別設定 Ver1',
+      '',
+      '[Types]',
+      'C[CBK]=0,0,000000,80ffff,0',
+      'C[EBK]=0,0,112233,f3f3f3,0',
+      'C[LNO]=1,0,ff0000,efefef,0',
+      'C[TXT]=1,0,000000,f0fbff,0',
+      'C[UND]=1,0,ff0000,f0fbff,0',
+      'bHokanLoHiCase=1',
+      'bUseHokanByFile=0',
+      'bUseHokanByKeyword=1',
+      'szHokanFile=custom_words.txt',
+      'szTypeExts=txt',
+      'szTypeName=テキスト',
+    ].join('\r\n');
+
+    const parsed = SakuraIni.parseTypeSettingFromIni(sourceIni, baseText)!;
+    expect(parsed.colorSettings.currentLine.show).toBe(false);
+    expect(parsed.colorSettings.currentLine.fg).toBe('#000000');
+    expect(parsed.colorSettings.currentLine.bg).toBe('#ffff80');
+    expect(parsed.colorSettings.lineNumber.show).toBe(true);
+    expect(parsed.colorSettings.lineNumber.fg).toBe('#0000ff');
+    expect(parsed.useHokanByFile).toBe(false);
+    expect(parsed.useHokanByKeyword).toBe(true);
+    expect(parsed.hokanLoHiCase).toBe(true);
+    expect(parsed.hokanFile).toBe('custom_words.txt');
+
+    const reExported = SakuraIni.exportTypeSettingToIni(parsed, { typeIndex: 0 });
+    expect(reExported).toContain('C[CBK]=0,0,000000,80ffff,0\r\n');
+    expect(reExported).toContain('C[EBK]=0,0,112233,f3f3f3,0\r\n');
+    expect(reExported).toContain('C[LNO]=1,0,ff0000,efefef,0\r\n');
+    expect(reExported).toContain('C[UND]=1,0,ff0000,f0fbff,0\r\n');
+    expect(reExported).toContain('bHokanLoHiCase=1\r\n');
+    expect(reExported).toContain('bUseHokanByFile=0\r\n');
+    expect(reExported).toContain('bUseHokanByKeyword=1\r\n');
+    expect(reExported).toContain('szHokanFile=custom_words.txt\r\n');
+  });
+
+  it('maps nDefaultCharCode=6 to UTF-16BE and falls back on unsupported 5=UTF-7 (C16)', () => {
+    const iniUtf16Be = '[File]\r\nnDefaultCharCode=6\r\n';
+    const resBe = SakuraIni.parseCommonSettingsFromIni(iniUtf16Be);
+    expect(resBe.ok).toBe(true);
+    if (resBe.ok) {
+      expect(resBe.settings.file.defaultEncoding).toBe('UTF-16BE');
+    }
+
+    const iniUtf7 = '[File]\r\nnDefaultCharCode=5\r\n';
+    const resUtf7 = SakuraIni.parseCommonSettingsFromIni(iniUtf7);
+    expect(resUtf7.ok).toBe(true);
+    if (resUtf7.ok) {
+      expect(resUtf7.settings.file.defaultEncoding).toBe(DEFAULT_COMMON_SETTINGS.file.defaultEncoding);
+    }
+  });
+
+  it('parses .kwd // CASE=False header and [TypeEx] metadata accurately (C18)', () => {
+    const kwdContent = '// HTML キーワード定義ファイル\r\n// CASE=False\r\n\r\ndiv\r\nspan\r\n';
+    const parsedKwd = SakuraIni.parseKwdFile(kwdContent);
+    expect(parsedKwd.caseSensitive).toBe(false);
+    expect(parsedKwd.keywords).toEqual(['div', 'span']);
+
+    const typeIni = [
+      '[Types]',
+      'szTypeName=HTML',
+      '[TypeEx]',
+      'szKeywordCase[1]=0',
+      'szKeywordFile[1]=HTML.kwd',
+      'szKeyword[1]=HTML',
+    ].join('\r\n');
+    expect(SakuraIni.parseTypeExKeywordMetadata(typeIni)).toEqual([
+      { slot: 1, name: 'HTML', fileName: 'HTML.kwd', caseSensitive: false },
+    ]);
+  });
+
+  it('round-trips multiple shortcuts per command and explicit all-zero unbind rows in .key (C19)', () => {
+    const keyFile = [
+      '// テキストエディタキー設定 Ver2 Count=3',
+      '',
+      '[KeyBind]',
+      'KeyBind[000]=0043,0,0,Copy,0,0,0,0,0,C',
+      'KeyBind[001]=0077,Copy,0,0,0,0,0,0,0,F8',
+      'KeyBind[002]=0078,0,0,0,0,0,0,0,0,F9',
+    ].join('\r\n');
+
+    const detailed = SakuraIni.parseKeyBindingsDetailed(keyFile);
+    expect(detailed).not.toBeNull();
+    expect(detailed!.multiKeyBindings['copy']).toEqual(['Ctrl+C', 'F8']);
+    expect(detailed!.unboundKeys).toContain('F9');
+
+    const reExported = SakuraIni.exportKeyBindingsToKey(detailed!.keyBindings, {
+      multiKeyBindings: detailed!.multiKeyBindings,
+      unboundKeys: detailed!.unboundKeys,
+    });
+    expect(reExported).toContain('KeyBind[000]=0043,0,0,Copy,0,0,0,0,0,C\r\n');
+    expect(reExported).toContain('KeyBind[001]=0077,Copy,0,0,0,0,0,0,0,F8\r\n');
+    expect(reExported).toContain('KeyBind[002]=0078,0,0,0,0,0,0,0,0,F9\r\n');
+  });
+
+  it('reassigns keys away from existing commands, suppresses defaults for unbound keys, and keeps unrelated bindings on .key import (C19)', () => {
+    const existing = {
+      keyBindings: {
+        paste: 'Ctrl+V',
+        copy: 'F8',
+        save: 'Ctrl+S',
+        undo: 'Ctrl+Z',
+        'to-kana': 'Ctrl+F9',
+      },
+      multiKeyBindings: {
+        paste: ['Ctrl+V', 'F9'],
+        copy: ['F8'],
+        save: ['Ctrl+S'],
+        undo: ['Ctrl+Z'],
+        'to-kana': ['Ctrl+F9'],
+      },
+      unboundKeys: ['F1'],
+    };
+
+    const keyFile = [
+      '// テキストエディタキー設定 Ver2 Count=3',
+      '',
+      '[KeyBind]',
+      'KeyBind[000]=0056,0,0,Copy,0,0,0,0,0,V',
+      'KeyBind[001]=0077,Copy,0,0,0,0,0,0,0,F8',
+      'KeyBind[002]=0078,0,0,0,0,0,0,0,0,F9',
+    ].join('\r\n');
+
+    const parsed = SakuraIni.parseKeyBindingsDetailed(keyFile);
+    expect(parsed).not.toBeNull();
+
+    const merged = SakuraIni.mergeImportedKeyBindings(existing, parsed!);
+
+    // 今回再割当て・解除されたキーは既存の別コマンド（paste / to-kana）から完全に除去される
+    expect(merged.keyBindings['paste']).toBeUndefined();
+    expect(merged.multiKeyBindings?.['paste']).toBeUndefined();
+    expect(merged.keyBindings['to-kana']).toBeUndefined();
+    expect(merged.multiKeyBindings?.['to-kana']).toBeUndefined();
+
+    // 今回割り当てたキーは Copy に集約される
+    expect(merged.multiKeyBindings?.['copy']).toEqual(['Ctrl+V', 'F8']);
+    expect(merged.keyBindings['copy']).toBe('F8');
+
+    // 無関係な既存割り当ておよび既存の無関係な解除キーは保持される
+    expect(merged.keyBindings['save']).toBe('Ctrl+S');
+    expect(merged.multiKeyBindings?.['save']).toEqual(['Ctrl+S']);
+    expect(merged.keyBindings['undo']).toBe('Ctrl+Z');
+    expect(merged.multiKeyBindings?.['undo']).toEqual(['Ctrl+Z']);
+
+    const unboundNormSet = new Set((merged.unboundKeys || []).map(normalizeShortcutCombo));
+    expect(unboundNormSet.has('F1')).toBe(true);
+    expect(unboundNormSet.has('F9')).toBe(true);
+    expect(unboundNormSet.has('CTRL+F9')).toBe(true);
+    expect(unboundNormSet.has('SHIFT+F9')).toBe(true);
+    expect(unboundNormSet.has('CTRL+V')).toBe(false);
+    expect(unboundNormSet.has('F8')).toBe(false);
+
+    // App.tsx と同一順序のショートカット解決（multiKeyBindings -> keyBindings -> unboundKeys -> defaultMap）
+    const resolveShortcut = (
+      state: { keyBindings: Record<string, string>; multiKeyBindings?: Record<string, string[]>; unboundKeys?: string[] },
+      combo: string
+    ): string | null => {
+      const upper = normalizeShortcutCombo(combo);
+      if (state.multiKeyBindings) {
+        for (const [cmdId, list] of Object.entries(state.multiKeyBindings)) {
+          if (list.some((sc) => sc && normalizeShortcutCombo(sc) === upper)) return cmdId;
+        }
+      }
+      for (const [cmdId, boundKey] of Object.entries(state.keyBindings)) {
+        if (boundKey && normalizeShortcutCombo(boundKey) === upper) return cmdId;
+      }
+      if (state.unboundKeys?.some((sc) => sc && normalizeShortcutCombo(sc) === upper)) {
+        return null;
+      }
+      const defaults: Record<string, string> = {
+        'CTRL+V': 'paste',
+        'F8': 'copy',
+        'F9': 'paste',
+        'CTRL+F9': 'to-kana',
+        'CTRL+S': 'save',
+      };
+      return defaults[upper] ?? null;
+    };
+
+    expect(resolveShortcut(merged, 'Ctrl+V')).toBe('copy');
+    expect(resolveShortcut(merged, 'F8')).toBe('copy');
+    expect(resolveShortcut(merged, 'F9')).toBeNull();
+    expect(resolveShortcut(merged, 'Ctrl+F9')).toBeNull();
+    expect(resolveShortcut(merged, 'Ctrl+S')).toBe('save');
+
+    // localStorage 保存・再読込時の sanitizeCommonSettings でも既定 paste=Ctrl+V や to-kana=Ctrl+F9 が復活しない
+    const restored = sanitizeCommonSettings({
+      ...DEFAULT_COMMON_SETTINGS,
+      keyBindings: merged.keyBindings,
+      multiKeyBindings: merged.multiKeyBindings,
+      unboundKeys: merged.unboundKeys,
+    });
+    expect(restored.keyBindings['paste']).toBeUndefined();
+    expect(restored.keyBindings['to-kana']).toBeUndefined();
+    expect(restored.multiKeyBindings?.['copy']).toEqual(['Ctrl+V', 'F8']);
+    expect(resolveShortcut(restored, 'Ctrl+V')).toBe('copy');
+    expect(resolveShortcut(restored, 'F9')).toBeNull();
+    expect(resolveShortcut(restored, 'Ctrl+F9')).toBeNull();
+    expect(resolveShortcut(restored, 'Ctrl+S')).toBe('save');
+  });
+
+  it('keeps remaining unrelated shortcuts on affected commands and unbinds re-assigned keys from unboundKeys (C19)', () => {
+    const existing = {
+      keyBindings: {
+        paste: 'Ctrl+V',
+        copy: 'F8',
+      },
+      multiKeyBindings: {
+        paste: ['Ctrl+V', 'Shift+Ins'],
+        copy: ['Ctrl+C', 'F8'],
+        'custom-multi-only': ['Alt+K'],
+      },
+      unboundKeys: ['Ctrl+V', 'F1'],
+    };
+
+    const partialKeyFile = [
+      '// テキストエディタキー設定 Ver2 Count=1',
+      '',
+      '[KeyBind]',
+      'KeyBind[000]=0056,0,0,Copy,0,0,0,0,0,V',
+    ].join('\r\n');
+
+    const parsed = SakuraIni.parseKeyBindingsDetailed(partialKeyFile);
+    expect(parsed).not.toBeNull();
+
+    const merged = SakuraIni.mergeImportedKeyBindings(existing, parsed!);
+    expect(merged.multiKeyBindings?.['paste']).toEqual(['Shift+Ins']);
+    expect(merged.keyBindings['paste']).toBe('Shift+Ins');
+    expect(merged.multiKeyBindings?.['copy']).toEqual(['Ctrl+C', 'F8', 'Ctrl+V']);
+    expect(merged.keyBindings['copy']).toBe('Ctrl+V');
+    expect(merged.multiKeyBindings?.['custom-multi-only']).toEqual(['Alt+K']);
+    expect(merged.keyBindings['custom-multi-only']).toBe('Alt+K');
+
+    const unboundNormSet = new Set((merged.unboundKeys || []).map(normalizeShortcutCombo));
+    expect(unboundNormSet.has('CTRL+V')).toBe(false);
+    expect(unboundNormSet.has('F1')).toBe(true);
+  });
+
+  it('round-trips nLineCommentColumn1..3 in type INI and preserves m<delim>...<delim> regex patterns (C25 + C28)', () => {
+    const cobolBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-cobol')!;
+    const custom = {
+      ...cobolBase,
+      commentStyle: { line1: '*', line2: '*>', line3: '//' },
+      lineCommentColumn1: 6,
+      lineCommentColumn2: -1,
+      lineCommentColumn3: 0,
+      useRegexKeywords: true,
+      regexKeywords: [{ id: 'r1', pattern: 'm#https?://example\\.com#k', colorName: '正規表現キーワード1' }],
+    };
+
+    const ini = SakuraIni.exportTypeSettingToIni(custom, { typeIndex: 5 });
+    expect(ini).toContain('nLineCommentColumn=6\r\n');
+    expect(ini).toContain('nLineCommentColumn2=-1\r\n');
+    expect(ini).toContain('nLineCommentColumn3=0\r\n');
+    expect(ini).toContain('RxKey[000]=RK1,m#https?://example\\.com#k\r\n');
+
+    const restored = SakuraIni.parseTypeSettingFromIni(ini, cobolBase)!;
+    expect(restored.lineCommentColumn1).toBe(6);
+    expect(restored.lineCommentColumn2).toBe(-1);
+    expect(restored.lineCommentColumn3).toBe(0);
+    expect(restored.regexKeywords?.[0].pattern).toBe('m#https?://example\\.com#k');
+  });
+
+  it('maps JIS 106/109 OEM VK keys without =/- collision, round-trips Ctrl+[, and maps all major commands (C30)', () => {
+    // 1. '-' and '=' must NOT collide on (0x00BD, modIndex=2)
+    const parsedMinus = parseShortcutToSakuraVk('Ctrl+-');
+    const parsedEqual = parseShortcutToSakuraVk('Ctrl+=');
+    expect(parsedMinus).toEqual({ vkCode: 0x00bd, keyLabel: '-', modIndex: 2 });
+    expect(parsedEqual).toEqual({ vkCode: 0x00bd, keyLabel: '-', modIndex: 3 }); // Shift+Ctrl+-
+
+    // 2. All JIS 106/109 OEM symbol keys round-trip cleanly via sakuraVkToShortcutString
+    const oemPairs: Array<[string, number]> = [
+      ['-', 0x00bd],
+      ['^', 0x00de],
+      ['\\', 0x00dc],
+      ['@', 0x00c0],
+      ['[', 0x00db],
+      [';', 0x00bb],
+      [':', 0x00ba],
+      [']', 0x00dd],
+      [',', 0x00bc],
+      ['.', 0x00be],
+      ['/', 0x00bf],
+    ];
+    for (const [sym, expectedVk] of oemPairs) {
+      const parsed = parseShortcutToSakuraVk(`Ctrl+${sym}`);
+      expect(parsed?.vkCode).toBe(expectedVk);
+      expect(parsed?.modIndex).toBe(2);
+      expect(sakuraVkToShortcutString(expectedVk, 2)).toBe(`Ctrl+${sym}`);
+    }
+
+    // 3. Round-trip Ctrl+[ for match-bracket / bracket-pair through .key export & parse
+    const keyFile = SakuraIni.exportKeyBindingsToKey({
+      'match-bracket': 'Ctrl+[',
+      'del-line': 'Ctrl+Shift+L',
+      'copy-crlf': 'Shift+F8',
+      'inc-search': 'Ctrl+I',
+      'tag-jump': 'F12',
+      redraw: 'F5',
+    });
+    expect(keyFile).toContain('00DB,0,0,BracketPair,0,0,0,0,0,[');
+    expect(keyFile).toContain('DeleteLine');
+    expect(keyFile).toContain('CopyCRLF');
+    expect(keyFile).toContain('ISearchNext');
+    expect(keyFile).toContain('TagJump');
+    expect(keyFile).toContain('ReDraw');
+
+    const parsedKey = SakuraIni.parseKeyBindingsFromKey(keyFile);
+    expect(parsedKey).not.toBeNull();
+    expect(parsedKey!['bracket-pair']).toBe('Ctrl+[');
+    expect(parsedKey!['del-line']).toBe('Shift+Ctrl+L');
+    expect(parsedKey!['copy-crlf']).toBe('Shift+F8');
+    expect(parsedKey!['inc-search']).toBe('Ctrl+I');
+    expect(parsedKey!['tag-jump']).toBe('F12');
+    expect(parsedKey!['redraw']).toBe('F5');
+
+    // 4. All major commands resolve cleanly and SAKURA_FUNCTION_TABLE has zero duplicate codes/enums/macros
+    const majorCommands = [
+      'del-line', 'copy-crlf', 'select-word', 'inc-search', 'tag-jump', 'redraw',
+      'dup-line', 'del-to-end', 'cut-to-end', 'word-del', 'word-del-start', 'word-del-end',
+      'go-top', 'go-end', 'select-line', 'sort-asc', 'sort-desc', 'merge-dup',
+      'ltrim', 'rtrim', 'tab-to-space', 'space-to-tab', 'trim-head', 'trim-tail',
+      'remove-dup', 'match-bracket', 'bm-toggle', 'diff-cmp', 'macro-play',
+    ];
+    for (const cmd of majorCommands) {
+      const entry = webIdToSakuraEntry(cmd);
+      expect(entry, `missing Sakura mapping for ${cmd}`).toBeDefined();
+      expect(sakuraTokenToWebEntry(entry!.code)?.code).toBe(entry!.code);
+      expect(sakuraTokenToWebEntry(entry!.macroName)?.code).toBe(entry!.code);
+      expect(sakuraTokenToWebEntry(entry!.enumName)?.code).toBe(entry!.code);
+    }
+
+    const codes = new Set<number>();
+    const enums = new Set<string>();
+    const macros = new Set<string>();
+    for (const entry of SAKURA_FUNCTION_TABLE) {
+      expect(codes.has(entry.code), `duplicate code ${entry.code}`).toBe(false);
+      expect(enums.has(entry.enumName), `duplicate enum ${entry.enumName}`).toBe(false);
+      expect(macros.has(entry.macroName.toLowerCase()), `duplicate macro ${entry.macroName}`).toBe(false);
+      codes.add(entry.code);
+      enums.add(entry.enumName);
+      macros.add(entry.macroName.toLowerCase());
+    }
   });
 });

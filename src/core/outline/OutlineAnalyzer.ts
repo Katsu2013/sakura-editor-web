@@ -93,17 +93,24 @@ export interface OutlineItem {
   groupName?: string;
 }
 
+export type OutlineRuleMode = 'normal' | 'regex' | 'regexReplace';
+
 export interface ParsedRuleEntry {
   pattern: string;
   regex?: RegExp;
+  replacement?: string;
+  mode: OutlineRuleMode;
   groupName: string;
   level: number;
   hasExplicitLevel: boolean;
+  isExcept?: boolean;
 }
 
 export interface ParsedRuleFile {
   isRegexMode: boolean;
+  mode: OutlineRuleMode;
   rules: ParsedRuleEntry[];
+  exceptRules: ParsedRuleEntry[];
 }
 
 function isSafeOutlineRegex(pattern: string): boolean {
@@ -113,79 +120,182 @@ function isSafeOutlineRegex(pattern: string): boolean {
   return true;
 }
 
+function parseGroupAndLevel(
+  rawRight: string,
+  groupLevelMap: Map<string, number>
+): { groupName: string; level: number; hasExplicitLevel: boolean; isExcept: boolean } {
+  let right = rawRight.trim();
+  let explicitLevel: number | null = null;
+  const lvMatch = right.match(/,\s*Lv\s*=\s*(\d+)\s*$/i);
+  if (lvMatch) {
+    explicitLevel = Math.max(1, Math.min(10, parseInt(lvMatch[1], 10)));
+    right = right.slice(0, lvMatch.index).trim();
+  }
+
+  const isExcept = /^except$/i.test(right);
+  const groupName = right || '見出し';
+  if (isExcept) {
+    return { groupName: 'Except', level: 1, hasExplicitLevel: false, isExcept: true };
+  }
+
+  let level: number;
+  if (explicitLevel !== null) {
+    level = explicitLevel;
+  } else {
+    if (!groupLevelMap.has(groupName)) {
+      groupLevelMap.set(groupName, Math.min(10, groupLevelMap.size + 1));
+    }
+    level = groupLevelMap.get(groupName)!;
+  }
+
+  return { groupName, level, hasExplicitLevel: explicitLevel !== null, isExcept: false };
+}
+
 /**
  * 本家サクラエディタ互換のアウトラインルールファイル (.rule / .rul) をパースする
- * 書式:
- *   ;Mode=Regex            (正規表現モード有効化、省略時は行頭一致モード)
+ * 書式 (HLP000074):
+ *   ;Mode=Normal           (行頭一致モード、既定)
+ *   ;Mode=Regex            (正規表現モード: パターン /// グループ名[,Lv=階層])
+ *   ;Mode=RegexReplace     (正規表現置換モード: パターン /// 置換文字列 /// グループ名[,Lv=階層])
  *   // コメント / ; コメント
- *   見出し文字列 /// グループ名[,Lv=階層]
+ *   除外ルール: グループ名に Except を指定（一致ルールより高優先で該当行を除外）
  */
 export function parseOutlineRuleFile(ruleText: string): ParsedRuleFile {
   const cleaned = (ruleText || '').replace(/^\uFEFF/, '');
   const lines = cleaned.split(/\r\n|\r|\n/);
 
-  let isRegexMode = false;
+  let mode: OutlineRuleMode = 'normal';
   const rules: ParsedRuleEntry[] = [];
+  const exceptRules: ParsedRuleEntry[] = [];
   const groupLevelMap = new Map<string, number>();
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
 
+    if (/^;\s*Mode\s*=\s*RegexReplace\b/i.test(trimmed)) {
+      mode = 'regexReplace';
+      continue;
+    }
     if (/^;\s*Mode\s*=\s*Regex\b/i.test(trimmed)) {
-      isRegexMode = true;
+      mode = 'regex';
       continue;
     }
     if (/^;\s*Mode\s*=\s*Normal\b/i.test(trimmed)) {
-      isRegexMode = false;
+      mode = 'normal';
       continue;
     }
-    if (trimmed.startsWith('//') || trimmed.startsWith(';')) {
+    // ';' は常にコメント。'//' はルール区切り '///' を含まない場合のみコメントとして扱う
+    // （例: '// /// Except' のように行頭 '//' 自体をルール対象とする記述を許容）
+    if (trimmed.startsWith(';') || (trimmed.startsWith('//') && !rawLine.includes('///'))) {
       continue;
     }
 
     const sepIdx = rawLine.indexOf('///');
     if (sepIdx === -1) continue;
 
-    // 左辺: パターン（末尾の区切りスペースは除去するが、先頭スペースや意図的パターンは保持）
-    const leftRaw = rawLine.slice(0, sepIdx).replace(/\s+$/, '');
-    const pattern = isRegexMode ? leftRaw.trim() : leftRaw.trim();
+    if (mode === 'regexReplace') {
+      const secondSepIdx = rawLine.indexOf('///', sepIdx + 3);
+      const pattern = rawLine.slice(0, sepIdx).replace(/\s+$/, '').trim();
+      if (!pattern || !isSafeOutlineRegex(pattern)) continue;
+
+      let replacement: string | undefined;
+      let rightRaw: string;
+      let entryMode: OutlineRuleMode = 'regexReplace';
+
+      if (secondSepIdx !== -1) {
+        replacement = rawLine.slice(sepIdx + 3, secondSepIdx).trim();
+        rightRaw = rawLine.slice(secondSepIdx + 3).trim();
+      } else {
+        // 2欄形式 (例: pattern /// Except) もフォールバック許容
+        rightRaw = rawLine.slice(sepIdx + 3).trim();
+        entryMode = 'regex';
+      }
+
+      const meta = parseGroupAndLevel(rightRaw, groupLevelMap);
+      try {
+        const regex = new RegExp(pattern);
+        const entry: ParsedRuleEntry = {
+          pattern,
+          regex,
+          replacement,
+          mode: entryMode,
+          groupName: meta.groupName,
+          level: meta.level,
+          hasExplicitLevel: meta.hasExplicitLevel,
+          isExcept: meta.isExcept,
+        };
+        if (meta.isExcept) exceptRules.push(entry);
+        else rules.push(entry);
+      } catch {
+        // 不正な正規表現行は無視
+      }
+      continue;
+    }
+
+    const pattern = rawLine.slice(0, sepIdx).replace(/\s+$/, '').trim();
     if (!pattern) continue;
 
-    // 右辺: グループ名[,Lv=N]
-    let rightRaw = rawLine.slice(sepIdx + 3).trim();
-    let explicitLevel: number | null = null;
-    const lvMatch = rightRaw.match(/,\s*Lv\s*=\s*(\d+)\s*$/i);
-    if (lvMatch) {
-      explicitLevel = Math.max(1, Math.min(10, parseInt(lvMatch[1], 10)));
-      rightRaw = rightRaw.slice(0, lvMatch.index).trim();
-    }
+    const rightRaw = rawLine.slice(sepIdx + 3).trim();
+    const meta = parseGroupAndLevel(rightRaw, groupLevelMap);
 
-    const groupName = rightRaw || '見出し';
-    let level: number;
-    if (explicitLevel !== null) {
-      level = explicitLevel;
-    } else {
-      if (!groupLevelMap.has(groupName)) {
-        groupLevelMap.set(groupName, Math.min(10, groupLevelMap.size + 1));
-      }
-      level = groupLevelMap.get(groupName)!;
-    }
-
-    if (isRegexMode) {
+    if (mode === 'regex') {
       if (!isSafeOutlineRegex(pattern)) continue;
       try {
         const regex = new RegExp(pattern);
-        rules.push({ pattern, regex, groupName, level, hasExplicitLevel: explicitLevel !== null });
+        const entry: ParsedRuleEntry = {
+          pattern,
+          regex,
+          mode: 'regex',
+          groupName: meta.groupName,
+          level: meta.level,
+          hasExplicitLevel: meta.hasExplicitLevel,
+          isExcept: meta.isExcept,
+        };
+        if (meta.isExcept) exceptRules.push(entry);
+        else rules.push(entry);
       } catch {
         // 不正な正規表現行は無視
       }
     } else {
-      rules.push({ pattern, groupName, level, hasExplicitLevel: explicitLevel !== null });
+      const entry: ParsedRuleEntry = {
+        pattern,
+        mode: 'normal',
+        groupName: meta.groupName,
+        level: meta.level,
+        hasExplicitLevel: meta.hasExplicitLevel,
+        isExcept: meta.isExcept,
+      };
+      if (meta.isExcept) exceptRules.push(entry);
+      else rules.push(entry);
     }
   }
 
-  return { isRegexMode, rules };
+  return {
+    isRegexMode: mode === 'regex' || mode === 'regexReplace',
+    mode,
+    rules,
+    exceptRules,
+  };
+}
+
+function expandRegexReplacement(replacement: string, match: RegExpExecArray): string {
+  return replacement.replace(/\$\$|\$&|\$(\d)|\\(\d)/g, (tok, d1, d2) => {
+    if (tok === '$$') return '$';
+    if (tok === '$&') return match[0] ?? '';
+    const idx = parseInt(d1 ?? d2, 10);
+    if (idx === 0) return match[0] ?? '';
+    return match[idx] ?? '';
+  });
+}
+
+function matchesRuleLine(rule: ParsedRuleEntry, line: string, trimmed: string): RegExpExecArray | boolean | null {
+  if (rule.mode === 'normal') {
+    return trimmed.startsWith(rule.pattern);
+  }
+  if (!rule.regex) return null;
+  rule.regex.lastIndex = 0;
+  return rule.regex.exec(line);
 }
 
 /**
@@ -203,8 +313,40 @@ export function analyzeOutlineWithRuleFile(buffer: TextBuffer, ruleText: string)
     const trimmed = line.trim();
     if (!trimmed) continue;
 
+    // 1. Except 除外ルールを最優先評価（定義順に関わらず一致ルールより優先）
+    let isExcluded = false;
+    for (const exRule of parsed.exceptRules) {
+      if (matchesRuleLine(exRule, line, trimmed)) {
+        isExcluded = true;
+        break;
+      }
+    }
+    if (isExcluded) continue;
+
+    // 2. 一致ルールを定義順に評価
     for (const rule of parsed.rules) {
-      if (parsed.isRegexMode && rule.regex) {
+      if (rule.mode === 'regexReplace' && rule.regex) {
+        rule.regex.lastIndex = 0;
+        const m = rule.regex.exec(line);
+        if (!m) continue;
+
+        const repl = rule.replacement ?? '';
+        const replaced =
+          line.slice(0, m.index) +
+          expandRegexReplacement(repl, m) +
+          line.slice(m.index + m[0].length);
+        const displayText = replaced.trim();
+
+        result.push({
+          line: i + 1,
+          level: rule.level,
+          text: displayText || trimmed,
+          kind: 'header',
+          groupName: rule.groupName,
+        });
+        break;
+      } else if (rule.mode === 'regex' && rule.regex) {
+        rule.regex.lastIndex = 0;
         const m = rule.regex.exec(line);
         if (!m) continue;
 
@@ -225,7 +367,7 @@ export function analyzeOutlineWithRuleFile(buffer: TextBuffer, ruleText: string)
           groupName: rule.groupName,
         });
         break;
-      } else if (!parsed.isRegexMode) {
+      } else if (rule.mode === 'normal') {
         if (trimmed.startsWith(rule.pattern)) {
           result.push({
             line: i + 1,
@@ -237,6 +379,271 @@ export function analyzeOutlineWithRuleFile(buffer: TextBuffer, ruleText: string)
           break;
         }
       }
+    }
+  }
+
+  return result;
+}
+
+const C_CONTROL_KEYWORDS = new Set([
+  'if',
+  'else',
+  'while',
+  'for',
+  'switch',
+  'catch',
+  'do',
+  'case',
+  'return',
+  'sizeof',
+  'alignof',
+  'decltype',
+  'typeid',
+  'new',
+  'delete',
+  'throw',
+  'static_assert',
+  'co_return',
+  'co_yield',
+  'typedef',
+  'using',
+]);
+
+/**
+ * 1行から C/C++ のブロックコメント・行コメント・文字列/文字リテラルを除去して
+ * コード骨格のみを取り出す（ブロックコメント状態を跨行で維持）
+ */
+function stripCCommentsAndLiterals(
+  line: string,
+  state: { inBlockComment: boolean }
+): string {
+  const out: string[] = [];
+  let i = 0;
+  const len = line.length;
+
+  while (i < len) {
+    if (state.inBlockComment) {
+      const closeIdx = line.indexOf('*/', i);
+      if (closeIdx === -1) {
+        return out.join('');
+      }
+      state.inBlockComment = false;
+      out.push(' ');
+      i = closeIdx + 2;
+      continue;
+    }
+
+    const ch = line[i];
+    const next = i + 1 < len ? line[i + 1] : '';
+
+    if (ch === '/' && next === '*') {
+      state.inBlockComment = true;
+      out.push(' ');
+      i += 2;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      break;
+    }
+
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out.push(quote);
+      i++;
+      while (i < len) {
+        if (line[i] === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (line[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      out.push(quote);
+      continue;
+    }
+
+    out.push(ch);
+    i++;
+  }
+
+  return out.join('');
+}
+
+function findMatchingParenIndex(text: string, openIdx: number): { closeIdx: number; depth: number } {
+  let depth = 0;
+  for (let i = openIdx; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')') {
+      depth--;
+      if (depth === 0) return { closeIdx: i, depth: 0 };
+    }
+  }
+  return { closeIdx: -1, depth };
+}
+
+function extractCFunctionName(headerBeforeParen: string): string | null {
+  const trimmed = headerBeforeParen.trim();
+  if (!trimmed) return null;
+  if (/[=;{}?]/.test(trimmed)) return null;
+
+  // operator() / operator[] / operator+ 等を優先判定
+  const opMatch = trimmed.match(/((?:[a-zA-Z_][a-zA-Z0-9_]*::)*operator\s*(?:\(\)|\[\]|[^\s(]+))\s*$/);
+  if (opMatch) {
+    return opMatch[1].replace(/\s+/g, '');
+  }
+
+  const nameMatch = trimmed.match(/([a-zA-Z_~][a-zA-Z0-9_:~]*)\s*$/);
+  if (!nameMatch) return null;
+
+  const fullName = nameMatch[1];
+  const baseName = fullName.includes('::')
+    ? fullName.slice(fullName.lastIndexOf('::') + 2)
+    : fullName;
+
+  if (C_CONTROL_KEYWORDS.has(baseName)) return null;
+
+  const beforeName = trimmed.slice(0, nameMatch.index).trim();
+  if (beforeName) {
+    const firstWord = beforeName.match(/^([a-zA-Z_][a-zA-Z0-9_]*)/)?.[1];
+    if (firstWord && C_CONTROL_KEYWORDS.has(firstWord)) return null;
+  }
+
+  return fullName;
+}
+
+/**
+ * C / C++ 標準アウトライン解析
+ * - ブロックコメント・行コメント・文字列/文字リテラル内の疑似宣言を除外
+ * - 1行インライン関数 (void f() {})、コンストラクタ/デストラクタ (MyClass::MyClass() {)、
+ *   複数行引数宣言 (int f(\n  int a) {)、Allman スタイル改行 '{' を検出
+ */
+function analyzeCStyleOutline(buffer: TextBuffer): OutlineItem[] {
+  const result: OutlineItem[] = [];
+  const lineCount = buffer.getLineCount();
+  const lexState = { inBlockComment: false };
+
+  interface PendingFuncDecl {
+    startLine: number;
+    name: string;
+    text: string;
+    openParenIdx: number;
+    waitingForBrace: boolean;
+  }
+
+  let pending: PendingFuncDecl | null = null;
+
+  const checkCompleteDecl = (decl: PendingFuncDecl): 'emitted' | 'discard' | 'pending' => {
+    const { closeIdx } = findMatchingParenIndex(decl.text, decl.openParenIdx);
+    if (closeIdx === -1) {
+      // 閉じ括弧未到達。文末 ';' が混入していたら破棄
+      if (decl.text.includes(';') || decl.text.includes('{')) return 'discard';
+      return 'pending';
+    }
+
+    const afterParen = decl.text.slice(closeIdx + 1).trim();
+    const braceIdx = afterParen.indexOf('{');
+    const semiIdx = afterParen.indexOf(';');
+
+    if (braceIdx !== -1 && (semiIdx === -1 || braceIdx < semiIdx)) {
+      result.push({
+        line: decl.startLine,
+        level: 2,
+        text: `${decl.name}()`,
+        kind: 'function',
+      });
+      return 'emitted';
+    }
+
+    if (semiIdx !== -1) {
+      return 'discard';
+    }
+
+    // 閉じ括弧直後が const / noexcept / override / : init / -> Ret / 空 の場合は次行の '{' を待つ
+    decl.waitingForBrace = true;
+    return 'pending';
+  };
+
+  for (let i = 0; i < lineCount; i++) {
+    const rawLine = buffer.getLine(i);
+    const code = stripCCommentsAndLiterals(rawLine, lexState);
+    const codeTrimmed = code.trim();
+
+    if (!codeTrimmed || codeTrimmed.startsWith('#')) continue;
+
+    // 保留中の複数行関数宣言 / 次行 '{' 待ちを継続評価
+    if (pending) {
+      if (pending.waitingForBrace) {
+        if (codeTrimmed.startsWith('{') || codeTrimmed.startsWith(':')) {
+          pending.text += ' ' + codeTrimmed;
+          const status = checkCompleteDecl(pending);
+          if (status === 'emitted' || status === 'discard') {
+            pending = null;
+          }
+          continue;
+        }
+        // 次行が '{' でも初期化リスト ':' でもなければ関数定義ではなかった
+        pending = null;
+      } else {
+        pending.text += ' ' + codeTrimmed;
+        const status = checkCompleteDecl(pending);
+        if (status === 'emitted' || status === 'discard') {
+          pending = null;
+        }
+        continue;
+      }
+    }
+
+    // namespace / class / struct / enum 定義（前方宣言や戻り値型の struct Foo f() を除外）
+    const nsOrClass = codeTrimmed.match(
+      /^(?:template\s*<[^>]*>\s*)?(namespace|class|struct|enum(?:\s+(?:class|struct))?)\s+([a-zA-Z_][a-zA-Z0-9_:]*)(.*)$/
+    );
+    if (nsOrClass) {
+      const keyword = nsOrClass[1];
+      const name = nsOrClass[2];
+      const tail = nsOrClass[3].trim();
+      const isForwardDecl = tail.startsWith(';') || (tail.endsWith(';') && !tail.includes('{'));
+      const looksLikeFuncReturnType = !tail.startsWith('{') && !tail.startsWith(':') && tail.includes('(');
+      if (!isForwardDecl && !looksLikeFuncReturnType) {
+        result.push({
+          line: i + 1,
+          level: keyword === 'namespace' ? 1 : 2,
+          text: `${keyword} ${name}`,
+          kind: keyword.startsWith('struct') ? 'struct' : 'class',
+        });
+        continue;
+      }
+    }
+
+    // 関数・コンストラクタ・デストラクタ候補の検出
+    const openParenIdx = codeTrimmed.indexOf('(');
+    if (openParenIdx === -1) continue;
+
+    // operator() の場合は operator() の次の '(' を引数開始とみなす
+    let paramParenIdx = openParenIdx;
+    const opCallMatch = codeTrimmed.match(/operator\s*\(\)\s*\(/);
+    if (opCallMatch && opCallMatch.index !== undefined) {
+      paramParenIdx = opCallMatch.index + opCallMatch[0].length - 1;
+    }
+
+    const beforeParen = codeTrimmed.slice(0, paramParenIdx);
+    const funcName = extractCFunctionName(beforeParen);
+    if (!funcName) continue;
+
+    const candidate: PendingFuncDecl = {
+      startLine: i + 1,
+      name: funcName,
+      text: codeTrimmed,
+      openParenIdx: paramParenIdx,
+      waitingForBrace: false,
+    };
+
+    const status = checkCompleteDecl(candidate);
+    if (status === 'pending') {
+      pending = candidate;
     }
   }
 
@@ -256,6 +663,20 @@ export function analyzeOutline(
     return ruleFileContent ? analyzeOutlineWithRuleFile(buffer, ruleFileContent) : [];
   }
 
+  // ファイルツリー (OUTLINE_FILETREE = 17): テキスト見出し解析へフォールバックしない
+  if (outlineTypeId === SAKURA_OUTLINE_TYPES.FILETREE) {
+    return [];
+  }
+
+  // C / C++ / C_CPP: コメント・文字列追跡＋複数行宣言・インライン・コンストラクタ対応パーサ
+  if (
+    outlineTypeId === SAKURA_OUTLINE_TYPES.C ||
+    outlineTypeId === SAKURA_OUTLINE_TYPES.CPP ||
+    outlineTypeId === SAKURA_OUTLINE_TYPES.C_CPP
+  ) {
+    return analyzeCStyleOutline(buffer);
+  }
+
   const result: OutlineItem[] = [];
   const lineCount = buffer.getLineCount();
 
@@ -265,35 +686,6 @@ export function analyzeOutline(
     if (!trimmed) continue;
 
     switch (outlineTypeId) {
-      case SAKURA_OUTLINE_TYPES.C:
-      case SAKURA_OUTLINE_TYPES.CPP:
-      case SAKURA_OUTLINE_TYPES.C_CPP: {
-        const nsOrClass = trimmed.match(/^(namespace|class|struct|enum(?:\s+class)?)\s+([a-zA-Z_][a-zA-Z0-9_:]*)/);
-        if (nsOrClass) {
-          result.push({
-            line: i + 1,
-            level: nsOrClass[1] === 'namespace' ? 1 : 2,
-            text: `${nsOrClass[1]} ${nsOrClass[2]}`,
-            kind: nsOrClass[1].startsWith('struct') ? 'struct' : 'class',
-          });
-          break;
-        }
-        const funcMatch = trimmed.match(/^([a-zA-Z0-9_&*:<>\s]+?)\s+([a-zA-Z_~][a-zA-Z0-9_:~]*)\s*\(([^;]*)\)\s*(const)?\s*\{?$/);
-        if (
-          funcMatch &&
-          !trimmed.endsWith(';') &&
-          !/^(if|while|for|switch|catch|return|else)\b/.test(trimmed)
-        ) {
-          result.push({
-            line: i + 1,
-            level: 2,
-            text: `${funcMatch[2]}()`,
-            kind: 'function',
-          });
-        }
-        break;
-      }
-
       case SAKURA_OUTLINE_TYPES.JAVA: {
         const cls = trimmed.match(/^(?:public|private|protected|abstract|final|static|\s)*(class|interface|enum|record)\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
         if (cls) {
@@ -468,7 +860,6 @@ export function analyzeOutline(
       }
 
       case SAKURA_OUTLINE_TYPES.TEXT:
-      case SAKURA_OUTLINE_TYPES.FILETREE:
       default: {
         // 本家「テキスト」トピック解析: 見出し記号・章番号・括弧見出し（Markdown # はルールファイル側で扱う）
         if (/^[■◆●◎▼▽★☆□◇○]/.test(trimmed)) {

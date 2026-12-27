@@ -17,6 +17,7 @@ import {
 } from './TypeSettingsModel';
 import { classicSakuraTheme, type EditorTheme } from '../../renderer/CanvasRenderer';
 import type { CharacterEncoding, LineEnding } from '../buffer/types';
+import { normalizeShortcutCombo } from './SakuraFunctionCodes';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -91,16 +92,113 @@ function sanitizeToolbarItems(raw: unknown): ToolbarItemConfig[] | null {
   return out.length > 0 ? out : null;
 }
 
-function sanitizeKeyBindings(raw: unknown): Record<string, string> {
-  const result: Record<string, string> = { ...DEFAULT_COMMON_SETTINGS.keyBindings };
-  if (!isPlainObject(raw)) return result;
+function sanitizeKeyBindings(
+  raw: unknown,
+  multiKeyBindings?: Record<string, string[]>,
+  unboundKeys?: string[]
+): Record<string, string> {
+  if (!isPlainObject(raw)) {
+    return { ...DEFAULT_COMMON_SETTINGS.keyBindings };
+  }
+
+  const rawBindings: Record<string, string> = {};
+  const explicitlyBoundShortcuts = new Set<string>();
   for (const [k, v] of Object.entries(raw)) {
     if (FORBIDDEN_KEYS.has(k)) continue;
     if (typeof v === 'string' && k.length <= 100 && v.length <= 100) {
-      result[k] = v;
+      rawBindings[k] = v;
+      const norm = normalizeShortcutCombo(v);
+      if (norm) explicitlyBoundShortcuts.add(norm);
     }
   }
+  if (multiKeyBindings) {
+    for (const shortcuts of Object.values(multiKeyBindings)) {
+      for (const sc of shortcuts) {
+        const norm = normalizeShortcutCombo(sc);
+        if (norm) explicitlyBoundShortcuts.add(norm);
+      }
+    }
+  }
+
+  const unboundSet = new Set<string>();
+  if (unboundKeys) {
+    for (const sc of unboundKeys) {
+      const norm = normalizeShortcutCombo(sc);
+      if (norm) unboundSet.add(norm);
+    }
+  }
+
+  const result: Record<string, string> = {};
+  // 既定キーのうち、明示解除済みまたは別コマンドへ再割当て済みのキーは復活させない
+  for (const [k, v] of Object.entries(DEFAULT_COMMON_SETTINGS.keyBindings)) {
+    if (k in rawBindings) continue;
+    const norm = normalizeShortcutCombo(v);
+    if (norm && (unboundSet.has(norm) || explicitlyBoundShortcuts.has(norm))) {
+      continue;
+    }
+    result[k] = v;
+  }
+  for (const [k, v] of Object.entries(rawBindings)) {
+    result[k] = v;
+  }
   return result;
+}
+
+function sanitizeMultiKeyBindings(raw: unknown): Record<string, string[]> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const result: Record<string, string[]> = {};
+  let hasAny = false;
+  for (const [k, v] of Object.entries(raw)) {
+    if (FORBIDDEN_KEYS.has(k) || k.length > 100 || !Array.isArray(v)) continue;
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const item of v.slice(0, 32)) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > 100) continue;
+      const upper = normalizeShortcutCombo(trimmed);
+      if (upper && !seen.has(upper)) {
+        seen.add(upper);
+        deduped.push(trimmed);
+      }
+    }
+    if (deduped.length > 0) {
+      result[k] = deduped;
+      hasAny = true;
+    }
+  }
+  return hasAny ? result : undefined;
+}
+
+function sanitizeUnboundKeys(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 500)) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 100) continue;
+    const upper = normalizeShortcutCombo(trimmed);
+    if (upper && !seen.has(upper)) {
+      seen.add(upper);
+      result.push(trimmed);
+    }
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function sanitizeExtraColorLines(raw: unknown): Record<string, string> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (FORBIDDEN_KEYS.has(k) || count >= 100) continue;
+    if (/^[A-Za-z0-9_]{1,16}$/.test(k) && typeof v === 'string' && v.length <= 128) {
+      out[k.toUpperCase()] = v;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
 }
 
 function sanitizeMacros(raw: unknown, rejectInlineScripts: boolean): MacroRegistration[] {
@@ -207,6 +305,14 @@ export function sanitizeCommonSettings(
         enabled: asBool(p.enabled, false),
       }));
   }
+
+  const sanitizedMultiKeyBindings = sanitizeMultiKeyBindings(raw.multiKeyBindings);
+  const sanitizedUnboundKeys = sanitizeUnboundKeys(raw.unboundKeys);
+  const sanitizedKeyBindings = sanitizeKeyBindings(
+    raw.keyBindings,
+    sanitizedMultiKeyBindings,
+    sanitizedUnboundKeys
+  );
 
   return {
     general: {
@@ -342,7 +448,9 @@ export function sanitizeCommonSettings(
       grepRealtime: asBool(gr.grepRealtime, def.grep.grepRealtime),
       grepDefaultFolder: asString(gr.grepDefaultFolder, def.grep.grepDefaultFolder, 500),
     },
-    keyBindings: sanitizeKeyBindings(raw.keyBindings),
+    keyBindings: sanitizedKeyBindings,
+    ...(sanitizedMultiKeyBindings ? { multiKeyBindings: sanitizedMultiKeyBindings } : {}),
+    ...(sanitizedUnboundKeys ? { unboundKeys: sanitizedUnboundKeys } : {}),
     custMenu: {
       currentMenuId: asNumber(cm.currentMenuId, def.custMenu.currentMenuId, 1, 100),
       menus: sanitizedCustMenus,
@@ -600,6 +708,13 @@ export function validateTypeSettingItem(
     defaultBom: asBool(raw.defaultBom, base.defaultBom ?? false),
     priorCesu8: asBool(raw.priorCesu8, base.priorCesu8 ?? false),
     useDocumentIcon: asBool(raw.useDocumentIcon, base.useDocumentIcon ?? false),
+    useHokanByFile: asBool(raw.useHokanByFile, base.useHokanByFile ?? true),
+    useHokanByKeyword: asBool(raw.useHokanByKeyword, base.useHokanByKeyword ?? false),
+    hokanLoHiCase: asBool(raw.hokanLoHiCase, base.hokanLoHiCase ?? false),
+    hokanFile: asString(raw.hokanFile, base.hokanFile ?? '', 500),
+    ...(sanitizeExtraColorLines(raw.extraColorLines ?? base.extraColorLines)
+      ? { extraColorLines: sanitizeExtraColorLines(raw.extraColorLines ?? base.extraColorLines) }
+      : {}),
     lineNumWidth: asNumber(raw.lineNumWidth, base.lineNumWidth ?? 2, 1, 10),
     lineTermType: asNumber(raw.lineTermType, base.lineTermType ?? 1, 0, 2),
     lineTermChar: asString(raw.lineTermChar, base.lineTermChar ?? ':', 4),

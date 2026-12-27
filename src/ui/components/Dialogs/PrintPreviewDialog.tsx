@@ -17,6 +17,8 @@ interface PrintPreviewDialogProps {
   wrapColumn?: number;
   fontFamily?: string;
   fontSize?: number;
+  tabSize?: number;
+  onRequestPrint?: () => void;
 }
 
 export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
@@ -28,15 +30,23 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   wrapColumn,
   fontFamily = '"MS Gothic", "BIZ UDGothic", "Courier New", monospace',
   fontSize = 12,
+  tabSize = 4,
+  onRequestPrint,
 }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const [isTwoPage, setIsTwoPage] = useState(false);
   const [zoom, setZoom] = useState<number>(100);
 
-  // 全行の折り返し展開とページ分割 (PrintEngine と同一ロジック)
+  // 全行の折り返し展開とページ分割 (PrintEngine と同一ロジック・フォント寸法/TAB幅・版数追従)
+  const bufferVersion = buffer.getVersion();
   const pages = useMemo(() => {
-    return calculatePrintPages(buffer.getText(), pageSetup, wrapColumn);
-  }, [buffer, pageSetup, wrapColumn]);
+    if (!isOpen) return [[]];
+    void bufferVersion;
+    return calculatePrintPages(buffer.getText(), pageSetup, wrapColumn, {
+      fontSizePt: fontSize,
+      tabSize,
+    });
+  }, [isOpen, buffer, bufferVersion, pageSetup, wrapColumn, fontSize, tabSize]);
 
   if (!isOpen) return null;
 
@@ -44,8 +54,11 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
 
   const handlePrint = () => {
-    // 印刷ダイアログを起動 (@media print により本プレビュー画面は不可視化され、印刷用ページが出力される)
-    window.print();
+    if (onRequestPrint) {
+      onRequestPrint();
+    } else {
+      window.print();
+    }
   };
 
   const isLandscape = pageSetup.orientation === 'landscape';

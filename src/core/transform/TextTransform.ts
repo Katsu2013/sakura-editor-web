@@ -1,6 +1,23 @@
 /**
  * サクラエディタ互換 文字種変換・テキスト整形エンジン
  */
+import { getCharWidth } from '../layout/LayoutEngine';
+import type { TextBuffer } from '../buffer/TextBuffer';
+import type { SelectionRange } from '../buffer/types';
+
+export interface LineTransformOptions {
+  /** true の場合、未選択（または空選択）時は何も変更しない */
+  requireSelection?: boolean;
+}
+
+export interface LineTransformResult {
+  changed: boolean;
+  startLine: number;
+  endLine: number;
+  removedLineCount: number;
+  insertedLineCount: number;
+  newSelection: SelectionRange | null;
+}
 
 const ZEN_TO_HAN_KANA_MAP: Record<string, string> = {
   'ア': 'ｱ', 'イ': 'ｲ', 'ウ': 'ｳ', 'エ': 'ｴ', 'オ': 'ｵ',
@@ -145,16 +162,140 @@ export class TextTransform {
     return TextTransform.toHiragana(zenKata);
   }
 
-  // TAB → 空白
-  public static tabToSpaces(text: string, tabSize: number = 4): string {
-    const spaces = ' '.repeat(tabSize);
-    return text.replace(/\t/g, spaces);
+  // TAB → 空白（表示桁のタブストップ位置に合わせて展開・各行の改行コードを保持）
+  public static tabToSpaces(
+    text: string,
+    tabSize: number = 4,
+    startVisualCol: number = 0
+  ): string {
+    const safeTab = Math.max(1, Math.floor(tabSize));
+    let out = '';
+    let vCol = Math.max(0, startVisualCol);
+    const len = text.length;
+
+    for (let i = 0; i < len; ) {
+      const code = text.charCodeAt(i);
+      if (code === 13) {
+        if (i + 1 < len && text.charCodeAt(i + 1) === 10) {
+          out += '\r\n';
+          i += 2;
+        } else {
+          out += '\r';
+          i += 1;
+        }
+        vCol = 0;
+        continue;
+      }
+      if (code === 10) {
+        out += '\n';
+        i += 1;
+        vCol = 0;
+        continue;
+      }
+      if (code === 9) {
+        const pad = safeTab - (vCol % safeTab);
+        out += ' '.repeat(pad);
+        vCol += pad;
+        i += 1;
+        continue;
+      }
+      const isSurrogate =
+        code >= 0xd800 &&
+        code <= 0xdbff &&
+        i + 1 < len &&
+        text.charCodeAt(i + 1) >= 0xdc00 &&
+        text.charCodeAt(i + 1) <= 0xdfff;
+      const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
+      out += ch;
+      vCol += getCharWidth(ch, vCol, safeTab);
+      i += isSurrogate ? 2 : 1;
+    }
+
+    return out;
   }
 
-  // 空白 → TAB
-  public static spacesToTab(text: string, tabSize: number = 4): string {
-    const regex = new RegExp(` {${tabSize}}`, 'g');
-    return text.replace(regex, '\t');
+  // 空白 → TAB（表示桁のタブストップ位置に合わせて変換・単一空白は TAB 化しない・改行コード保持）
+  public static spacesToTab(
+    text: string,
+    tabSize: number = 4,
+    startVisualCol: number = 0
+  ): string {
+    const safeTab = Math.max(1, Math.floor(tabSize));
+    let out = '';
+    let vCol = Math.max(0, startVisualCol);
+    const len = text.length;
+
+    for (let i = 0; i < len; ) {
+      const code = text.charCodeAt(i);
+      if (code === 13) {
+        if (i + 1 < len && text.charCodeAt(i + 1) === 10) {
+          out += '\r\n';
+          i += 2;
+        } else {
+          out += '\r';
+          i += 1;
+        }
+        vCol = 0;
+        continue;
+      }
+      if (code === 10) {
+        out += '\n';
+        i += 1;
+        vCol = 0;
+        continue;
+      }
+      if (code === 9) {
+        out += '\t';
+        vCol += safeTab - (vCol % safeTab);
+        i += 1;
+        continue;
+      }
+      if (code === 32) {
+        let runEnd = i + 1;
+        while (runEnd < len && text.charCodeAt(runEnd) === 32) {
+          runEnd++;
+        }
+        const runLen = runEnd - i;
+        if (runLen === 1) {
+          out += ' ';
+          vCol += 1;
+          i = runEnd;
+          continue;
+        }
+        let curVCol = vCol;
+        const endVCol = vCol + runLen;
+        while (curVCol < endVCol) {
+          const stepToStop = safeTab - (curVCol % safeTab);
+          const nextStop = curVCol + stepToStop;
+          if (nextStop <= endVCol) {
+            if (stepToStop >= 2) {
+              out += '\t';
+            } else {
+              out += ' ';
+            }
+            curVCol = nextStop;
+          } else {
+            out += ' '.repeat(endVCol - curVCol);
+            curVCol = endVCol;
+          }
+        }
+        vCol = endVCol;
+        i = runEnd;
+        continue;
+      }
+      const isSurrogate =
+        code >= 0xd800 &&
+        code <= 0xdbff &&
+        i + 1 < len &&
+        text.charCodeAt(i + 1) >= 0xdc00 &&
+        text.charCodeAt(i + 1) <= 0xdfff;
+      const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
+      out += ch;
+      vCol += getCharWidth(ch, vCol, safeTab);
+      i += isSurrogate ? 2 : 1;
+    }
+
+    return out;
   }
 
   // 行頭の空白削除
@@ -172,7 +313,7 @@ export class TextTransform {
     return lines.filter((l) => l.trim().length > 0);
   }
 
-  // 重複行の削除（ユニーク化）
+  // 重複行の削除（グローバルユニーク化・既存互換用）
   public static removeDuplicateLines(lines: string[]): string[] {
     const seen = new Set<string>();
     const res: string[] = [];
@@ -183,6 +324,151 @@ export class TextTransform {
       }
     }
     return res;
+  }
+
+  /**
+   * 連続する重複行を 1 行にマージする（サクラエディタ本家「重複行のマージ (uniq / Merge)」互換・S07）
+   * 例: ['A', 'B', 'A', 'A'] -> ['A', 'B', 'A']
+   */
+  public static mergeAdjacentDuplicateLines(lines: string[]): string[] {
+    if (lines.length <= 1) return [...lines];
+    const res: string[] = [lines[0]];
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i] !== lines[i - 1]) {
+        res.push(lines[i]);
+      }
+    }
+    return res;
+  }
+
+  /**
+   * 選択範囲から行整形コマンドの対象行区間 [startLine, endLine]（両端含む）を解決する。
+   * - 逆方向選択・矩形選択に対応
+   * - 通常選択で終端が列 0（次行先頭）の場合はその行を対象外とする（サクラエディタ本家仕様）
+   * - 未選択（または幅 0 選択）は requireSelection=false なら文書全体、true なら null を返す
+   */
+  public static resolveTargetLineRange(
+    lineCount: number,
+    selection: SelectionRange | null,
+    options?: LineTransformOptions
+  ): { startLine: number; endLine: number; isScopedSelection: boolean } | null {
+    if (lineCount <= 0) return null;
+
+    if (!selection) {
+      if (options?.requireSelection) return null;
+      return { startLine: 0, endLine: lineCount - 1, isScopedSelection: false };
+    }
+
+    if (selection.isBoxSelect) {
+      const startLine = Math.max(0, Math.min(selection.start.line, selection.end.line, lineCount - 1));
+      const endLine = Math.max(startLine, Math.min(Math.max(selection.start.line, selection.end.line), lineCount - 1));
+      return { startLine, endLine, isScopedSelection: true };
+    }
+
+    let s = selection.start;
+    let e = selection.end;
+    if (s.line > e.line || (s.line === e.line && s.column > e.column)) {
+      const tmp = s;
+      s = e;
+      e = tmp;
+    }
+
+    if (s.line === e.line && s.column === e.column) {
+      if (options?.requireSelection) return null;
+      return { startLine: 0, endLine: lineCount - 1, isScopedSelection: false };
+    }
+
+    const startLine = Math.max(0, Math.min(s.line, lineCount - 1));
+    let endLine: number;
+    if (e.line > s.line && e.column === 0) {
+      endLine = Math.max(startLine, Math.min(e.line - 1, lineCount - 1));
+    } else {
+      endLine = Math.max(startLine, Math.min(e.line, lineCount - 1));
+    }
+
+    return { startLine, endLine, isScopedSelection: true };
+  }
+
+  /**
+   * 選択行範囲のみに行整形関数（sortAsc / sortDesc / ltrim / rtrim / merge 等）を適用する（S07）。
+   * 選択範囲外の行およびすべての行の元改行コード（CRLF/LF/CR）を完全に保持する。
+   */
+  public static transformLinesInSelection(
+    buffer: TextBuffer,
+    selection: SelectionRange | null,
+    lineTransformFn: (lines: string[]) => string[],
+    options?: LineTransformOptions
+  ): LineTransformResult {
+    const lineCount = buffer.getLineCount();
+    const range = TextTransform.resolveTargetLineRange(lineCount, selection, options);
+    if (!range) {
+      return {
+        changed: false,
+        startLine: 0,
+        endLine: 0,
+        removedLineCount: 0,
+        insertedLineCount: 0,
+        newSelection: selection,
+      };
+    }
+
+    const { startLine, endLine, isScopedSelection } = range;
+    const originalSlice: string[] = [];
+    for (let l = startLine; l <= endLine; l++) {
+      originalSlice.push(buffer.getLine(l));
+    }
+
+    const transformedSlice = lineTransformFn(originalSlice);
+
+    let isSame = originalSlice.length === transformedSlice.length;
+    if (isSame) {
+      for (let i = 0; i < originalSlice.length; i++) {
+        if (originalSlice[i] !== transformedSlice[i]) {
+          isSame = false;
+          break;
+        }
+      }
+    }
+
+    if (isSame) {
+      return {
+        changed: false,
+        startLine,
+        endLine,
+        removedLineCount: originalSlice.length,
+        insertedLineCount: transformedSlice.length,
+        newSelection: selection,
+      };
+    }
+
+    const removedLineCount = endLine - startLine + 1;
+    const isFullRange = startLine === 0 && endLine === lineCount - 1;
+    const effectiveInsertedCount =
+      transformedSlice.length === 0 && isFullRange ? 1 : transformedSlice.length;
+
+    buffer.replaceLineRange(startLine, endLine, transformedSlice);
+
+    let newSelection: SelectionRange | null = null;
+    if (isScopedSelection && effectiveInsertedCount > 0) {
+      const newEndLine = Math.min(
+        startLine + effectiveInsertedCount - 1,
+        buffer.getLineCount() - 1
+      );
+      newSelection = {
+        start: { line: startLine, column: 0 },
+        end: { line: newEndLine, column: buffer.getLine(newEndLine).length },
+        isBoxSelect: false,
+      };
+    }
+
+    return {
+      changed: true,
+      startLine,
+      endLine,
+      removedLineCount,
+      insertedLineCount: effectiveInsertedCount,
+      newSelection,
+    };
   }
 
   // 行の昇順ソート

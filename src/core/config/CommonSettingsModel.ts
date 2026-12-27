@@ -169,6 +169,10 @@ export interface CommonSettingsModel {
 
   // 11. キー割り当て (KeyBind)
   keyBindings: Record<string, string>;
+  /** 1コマンドへの複数キー割り当て保持（本家 .key 互換: 例 copy -> ['F8', 'Ctrl+C']） */
+  multiKeyBindings?: Record<string, string[]>;
+  /** 本家 .key 等で明示解除（0）されたショートカット一覧（デフォルトキーの復活抑止用） */
+  unboundKeys?: string[];
 
   // 12. カスタムメニュー (CustMenu)
   custMenu: {
@@ -227,6 +231,10 @@ export interface CommonSettingsModel {
     showModifiedGutter: boolean;
     maxUndoCount: number;
     warnExternalModified: boolean;
+    /** C04: 選択なしでコピーを可能にする（本家既定: true） */
+    copyLineWhenNoSelection?: boolean;
+    /** C08: 貼り付け時に改行コードを入力改行コードへ変換する（本家既定: false） */
+    convertEolOnPaste?: boolean;
   };
 
   // 互換性プロパティ
@@ -511,11 +519,7 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     'save-as': 'Shift+Ctrl+S',
     'undo': 'Ctrl+Z',
     'redo': 'Ctrl+Y',
-    'cut': 'Ctrl+X',
-    'copy': 'Ctrl+C',
-    'paste': 'Ctrl+V',
     'del': 'Delete',
-    'select-all': 'Ctrl+A',
     'find': 'Ctrl+F',
     'find-next': 'F3',
     'find-prev': 'Shift+F3',
@@ -531,7 +535,6 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     'bm-next': 'F2',
     'bm-prev': 'Shift+F2',
     'diff-cmp': 'Ctrl+Enter',
-    'diff-next': 'F7',
     'diff-prev': 'Shift+F7',
     'match-bracket': 'Ctrl+[',
     'macro-rec': 'Ctrl+Shift+M',

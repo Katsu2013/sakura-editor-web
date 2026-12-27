@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { TextBuffer } from '../TextBuffer';
+import { UndoManager } from '../UndoManager';
+import { BookmarkManager, BracketMatcher } from '../../navigation/BookmarkManager';
 
 describe('TextBuffer', () => {
   it('correctly initializes text and line endings', () => {
@@ -133,5 +135,344 @@ describe('TextBuffer', () => {
     buffer.insertBox(0, 1, 2, ['XX', 'YY'], 4);
     expect(buffer.getLine(0)).toBe('あXXえお');
     expect(buffer.getLine(1)).toBe('かYYけこ');
+  });
+
+  it('early-exits visualColsToCharRange once endVisualCol is reached on long lines (P11)', () => {
+    const longLine = 'abcdef' + 'x'.repeat(100_000);
+    const res = TextBuffer.visualColsToCharRange(longLine, 0, 4, 4);
+    expect(res).toEqual({ startIdx: 0, endIdx: 4, startVCol: 0, endVCol: 4 });
+
+    const tabAndWide = 'あ\tBCDEF' + 'y'.repeat(10_000);
+    // 'あ' = cols 0..2, '\t' = cols 2..4, 'B' = cols 4..5
+    expect(TextBuffer.visualColsToCharRange(tabAndWide, 2, 5, 4)).toEqual({
+      startIdx: 1,
+      endIdx: 3,
+      startVCol: 2,
+      endVCol: 5,
+    });
+  });
+
+  it('inserts 200,000+ lines without RangeError and keeps lineEndings synchronized (S06)', () => {
+    const buffer = new TextBuffer('HEAD\r\nTAIL', 'CRLF');
+    const pasteCount = 200_000;
+    const pasteText = Array.from({ length: pasteCount }, (_, i) => `L${i}`).join('\n');
+
+    const prevVer = buffer.getVersion();
+    const endPos = buffer.insert({ line: 0, column: 4 }, pasteText, false);
+
+    expect(buffer.getVersion()).toBeGreaterThan(prevVer);
+    expect(buffer.getLineCount()).toBe(pasteCount + 1);
+    expect(buffer.getLine(0)).toBe('HEADL0');
+    expect(buffer.getLine(1)).toBe('L1');
+    expect(buffer.getLine(pasteCount - 1)).toBe(`L${pasteCount - 1}`);
+    expect(buffer.getLine(pasteCount)).toBe('TAIL');
+    expect(endPos).toEqual({ line: pasteCount - 1, column: `L${pasteCount - 1}`.length });
+    // All inserted line endings match defaultLineEnding ('CRLF'), and original line 0's CRLF stays before TAIL
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(pasteCount - 1)).toBe('CRLF');
+
+    // Deleting the huge range back restores exact original text
+    buffer.deleteRange({
+      start: { line: 0, column: 4 },
+      end: endPos,
+      isBoxSelect: false,
+    });
+    expect(buffer.getText()).toBe('HEAD\r\nTAIL');
+  });
+
+  it('preserves input CRLF/LF/CR endings when preserveInputEndings is true and changes only input EOL via setDefaultLineEnding (C08)', () => {
+    const buffer = new TextBuffer('First\r\nSecond', 'CRLF');
+
+    // Changing defaultLineEnding must NOT mutate existing lineEndings
+    buffer.setDefaultLineEnding('LF');
+    expect(buffer.getDefaultLineEnding()).toBe('LF');
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getText()).toBe('First\r\nSecond');
+
+    // Default insert (preserveInputEndings = false) uses new defaultLineEnding ('LF')
+    buffer.insert({ line: 1, column: 6 }, '\r\nThird');
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('LF');
+    expect(buffer.getText()).toBe('First\r\nSecond\nThird');
+
+    // preserveInputEndings = true keeps each inserted line's exact CRLF / LF / CR
+    buffer.insert({ line: 2, column: 5 }, '\r\nA\nB\rC', true);
+    expect(buffer.getText()).toBe('First\r\nSecond\nThird\r\nA\nB\rC');
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('LF');
+    expect(buffer.getLineEnding(2)).toBe('CRLF');
+    expect(buffer.getLineEnding(3)).toBe('LF');
+    expect(buffer.getLineEnding(4)).toBe('CR');
+
+    // Explicit convertAllLineEndings still converts the whole buffer
+    buffer.convertAllLineEndings('CR');
+    expect(buffer.getText()).toBe('First\rSecond\rThird\rA\rB\rC');
+  });
+
+  it('replaces logical line ranges while preserving unselected lines and mixed line endings', () => {
+    const buffer = new TextBuffer('L0\r\nL1\nL2\rL3', 'CRLF');
+
+    // Shrink at EOF: replace [2, 3] with 1 line
+    buffer.replaceLineRange(2, 3, ['MERGED']);
+    expect(buffer.getText()).toBe('L0\r\nL1\nMERGED');
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('LF');
+
+    // Expand in middle: replace [1, 1] with 2 lines
+    buffer.replaceLineRange(1, 1, ['X', 'Y']);
+    expect(buffer.getText()).toBe('L0\r\nX\r\nY\nMERGED');
+    expect(buffer.getLineEnding(0)).toBe('CRLF');
+    expect(buffer.getLineEnding(1)).toBe('CRLF');
+    expect(buffer.getLineEnding(2)).toBe('LF');
+
+    // Delete middle lines completely (empty replacement)
+    buffer.replaceLineRange(1, 2, []);
+    expect(buffer.getText()).toBe('L0\r\nMERGED');
+
+    // Delete trailing line completely
+    buffer.replaceLineRange(1, 1, []);
+    expect(buffer.getText()).toBe('L0');
+  });
+});
+
+describe('UndoManager (S17 + P03)', () => {
+  it('stores and restores lineEnding, encoding, and hasBom alongside text/cursor/selection (S17)', () => {
+    const um = new UndoManager(50, 'A\r\nB');
+    expect(um.isClean('A\r\nB')).toBe(true);
+
+    // Step 1: CRLF -> LF conversion
+    um.pushState({
+      text: 'A\r\nB',
+      cursor: { line: 0, column: 1 },
+      selection: null,
+      lineEnding: 'CRLF',
+      encoding: 'UTF-8',
+      hasBom: false,
+    });
+
+    // Step 2: encoding/BOM-only change (text unchanged: 'A\nB') must NOT be dropped
+    um.pushState({
+      text: 'A\nB',
+      cursor: { line: 1, column: 0 },
+      selection: { start: { line: 0, column: 0 }, end: { line: 0, column: 1 }, isBoxSelect: false },
+      lineEnding: 'LF',
+      encoding: 'UTF-8',
+      hasBom: false,
+    });
+
+    expect(um.getUndoCount()).toBe(2);
+
+    // Undo Step 2 (currently UTF-16LE + BOM, text 'A\nB')
+    const back1 = um.undo({
+      text: 'A\nB',
+      cursor: { line: 1, column: 1 },
+      selection: null,
+      lineEnding: 'LF',
+      encoding: 'UTF-16LE',
+      hasBom: true,
+    });
+    expect(back1).toEqual({
+      text: 'A\nB',
+      cursor: { line: 1, column: 0 },
+      selection: { start: { line: 0, column: 0 }, end: { line: 0, column: 1 }, isBoxSelect: false },
+      lineEnding: 'LF',
+      encoding: 'UTF-8',
+      hasBom: false,
+    });
+    expect(um.isClean(back1!.text)).toBe(false);
+
+    // Undo Step 1 -> back to original CRLF
+    const back2 = um.undo(back1!);
+    expect(back2).toEqual({
+      text: 'A\r\nB',
+      cursor: { line: 0, column: 1 },
+      selection: null,
+      lineEnding: 'CRLF',
+      encoding: 'UTF-8',
+      hasBom: false,
+    });
+    expect(um.isClean(back2!.text)).toBe(true);
+    expect(um.canUndo()).toBe(false);
+    expect(um.canRedo()).toBe(true);
+
+    // Redo Step 1 and Step 2
+    const fwd1 = um.redo(back2!);
+    expect(fwd1?.text).toBe('A\nB');
+    expect(fwd1?.lineEnding).toBe('LF');
+    expect(fwd1?.encoding).toBe('UTF-8');
+    expect(fwd1?.hasBom).toBe(false);
+
+    const fwd2 = um.redo(fwd1!);
+    expect(fwd2?.text).toBe('A\nB');
+    expect(fwd2?.encoding).toBe('UTF-16LE');
+    expect(fwd2?.hasBom).toBe(true);
+    expect(um.canRedo()).toBe(false);
+  });
+
+  it('stores compact string deltas on multi-MB documents without duplicating full text per step (P03)', () => {
+    const base = 'abcdefghij'.repeat(100_000); // 1,000,000 chars
+    const um = new UndoManager(100, base);
+
+    let current = base;
+    const history: string[] = [base];
+    const editCount = 20;
+
+    for (let i = 0; i < editCount; i++) {
+      um.pushState({
+        text: current,
+        cursor: { line: 0, column: i * 100 },
+        selection: null,
+      });
+      const pos = 500_000 + i * 10;
+      current = current.slice(0, pos) + `[E${i}]` + current.slice(pos + 2);
+      history.push(current);
+    }
+
+    // 20 edits on a 1MB string should store only tiny deltas (< 2KB total), NOT 20MB!
+    expect(um.getUndoCount()).toBe(editCount);
+    expect(um.getStoredPatchChars()).toBeLessThan(1000);
+
+    // Undo all 20 steps and verify exact text equality at every step
+    for (let i = editCount - 1; i >= 0; i--) {
+      const prev = um.undo({ text: current, cursor: { line: 0, column: 0 }, selection: null });
+      expect(prev).not.toBeNull();
+      expect(prev!.text).toBe(history[i]);
+      current = prev!.text;
+    }
+    expect(um.isClean(current)).toBe(true);
+
+    // Redo all 20 steps and verify exact text equality at every step
+    for (let i = 1; i <= editCount; i++) {
+      const next = um.redo({ text: current, cursor: { line: 0, column: 0 }, selection: null });
+      expect(next).not.toBeNull();
+      expect(next!.text).toBe(history[i]);
+      current = next!.text;
+    }
+    expect(um.getStoredPatchChars()).toBeLessThan(1000);
+
+    // setMaxSize & markClean
+    um.setMaxSize(5);
+    expect(um.getUndoCount()).toBe(5);
+    um.markClean(current);
+    expect(um.isClean(current)).toBe(true);
+  });
+});
+
+describe('BookmarkManager (C10)', () => {
+  it('supports toggleRange, setRange, snapshot/restore, and shifts bookmarks cleanly on line edits', () => {
+    const bm = new BookmarkManager();
+
+    // Multi-line toggleRange (including reversed selection order)
+    bm.toggleRange(4, 2);
+    expect(bm.getBookmarkedLines()).toEqual([2, 3, 4]);
+
+    // Toggling overlapping range inverts each line in range
+    bm.toggleRange(3, 5);
+    expect(bm.getBookmarkedLines()).toEqual([2, 5]);
+
+    // Prepend 2 lines before line 0 -> bookmarks shift +2
+    bm.adjustForLineEdit(0, 0, 2);
+    expect(bm.getBookmarkedLines()).toEqual([4, 7]);
+
+    // Split line 4 into 2 lines (Enter on bookmarked line 4) -> 4 stays, 7 shifts to 8
+    bm.adjustForLineEdit(4, 1, 2);
+    expect(bm.getBookmarkedLines()).toEqual([4, 8]);
+
+    // Save snapshot for Undo
+    const snap = bm.getSnapshot();
+    expect(snap).toEqual([4, 8]);
+
+    // Join lines 4..6 into line 4 (removed=3, inserted=1) -> 4 stays, 8 shifts to 6
+    bm.adjustForLineEdit(4, 3, 1);
+    expect(bm.getBookmarkedLines()).toEqual([4, 6]);
+
+    // Delete whole line 4 (removed=1, inserted=0) -> 4 removed, 6 shifts to 5
+    bm.adjustForLineEdit(4, 1, 0);
+    expect(bm.getBookmarkedLines()).toEqual([5]);
+
+    // Restore snapshot (Undo)
+    bm.restoreSnapshot(snap);
+    expect(bm.getBookmarkedLines()).toEqual([4, 8]);
+
+    // setRange
+    bm.setRange(1, 3, true);
+    expect(bm.getBookmarkedLines()).toEqual([1, 2, 3, 4, 8]);
+    bm.setRange(2, 4, false);
+    expect(bm.getBookmarkedLines()).toEqual([1, 8]);
+  });
+});
+
+describe('BracketMatcher (§5.4.4)', () => {
+  it('matches bracket immediately before cursor (e.g. foo()|) while prioritizing character at cursor', () => {
+    const buffer = new TextBuffer('foo()\nbar(baz)', 'LF');
+
+    // Cursor right after ')' in 'foo()|' (col 5) -> matches '(' at col 3
+    expect(BracketMatcher.findMatchingBracket(buffer, { line: 0, column: 5 })).toEqual({
+      line: 0,
+      column: 3,
+    });
+
+    // Cursor right after '(' in 'bar(|baz)' (col 4) -> matches ')' at col 7
+    expect(BracketMatcher.findMatchingBracket(buffer, { line: 1, column: 4 })).toEqual({
+      line: 1,
+      column: 7,
+    });
+
+    // Cursor directly on ')' in 'foo(|)' (col 4) prioritizes ')' -> matches '(' at col 3
+    expect(BracketMatcher.findMatchingBracket(buffer, { line: 0, column: 4 })).toEqual({
+      line: 0,
+      column: 3,
+    });
+  });
+
+  it('ignores ASCII brackets inside quoted strings and // line comments, unless starting bracket is inside one', () => {
+    const code = [
+      'function demo() {',
+      '  const a = "}"; // }',
+      "  const b = '\\'}'; // { not a brace",
+      '  return [1, 2];',
+      '}',
+    ].join('\n');
+    const buffer = new TextBuffer(code, 'LF');
+
+    // Forward scan from '{' at line 0 col 16 skips strings and comments to reach line 4 col 0
+    expect(BracketMatcher.findMatchingBracket(buffer, { line: 0, column: 16 })).toEqual({
+      line: 4,
+      column: 0,
+    });
+
+    // Backward scan from '}' at line 4 col 0 (and cursor after '}' at col 1) reaches line 0 col 16
+    expect(BracketMatcher.findMatchingBracket(buffer, { line: 4, column: 0 })).toEqual({
+      line: 0,
+      column: 16,
+    });
+    expect(BracketMatcher.findMatchingBracket(buffer, { line: 4, column: 1 })).toEqual({
+      line: 0,
+      column: 16,
+    });
+
+    // Fallback: starting bracket inside a string still matches its peer inside the string
+    const strBuf = new TextBuffer('const s = "(hello)";', 'LF');
+    expect(BracketMatcher.findMatchingBracket(strBuf, { line: 0, column: 11 })).toEqual({
+      line: 0,
+      column: 17,
+    });
+  });
+
+  it('enforces MAX_BRACKET_SCAN_LINES scan limit to avoid full-file stalls on unclosed brackets', () => {
+    const withinLimitLines = ['{', ...Array.from({ length: BracketMatcher.MAX_BRACKET_SCAN_LINES - 1 }, () => 'x'), '}'];
+    const bufWithin = new TextBuffer(withinLimitLines.join('\n'), 'LF');
+    expect(BracketMatcher.findMatchingBracket(bufWithin, { line: 0, column: 0 })).toEqual({
+      line: BracketMatcher.MAX_BRACKET_SCAN_LINES,
+      column: 0,
+    });
+
+    const overLimitLines = ['{', ...Array.from({ length: BracketMatcher.MAX_BRACKET_SCAN_LINES }, () => 'x'), '}'];
+    const bufOver = new TextBuffer(overLimitLines.join('\n'), 'LF');
+    expect(BracketMatcher.findMatchingBracket(bufOver, { line: 0, column: 0 })).toBeNull();
+    // Backward over-limit check as well
+    expect(
+      BracketMatcher.findMatchingBracket(bufOver, { line: BracketMatcher.MAX_BRACKET_SCAN_LINES + 1, column: 0 })
+    ).toBeNull();
   });
 });

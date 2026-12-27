@@ -58,10 +58,17 @@ export class CanvasRenderer {
   private ctx: CanvasRenderingContext2D;
   private theme: EditorTheme = classicSakuraTheme;
   private gutterWidth: number = 32; // 行番号エリアの幅 (サクラエディタ準拠)
+  private lastMinDigits: number = 2;
+  private lastExtraSeparator: boolean = false;
+  private lastLineNumTextGap: number = 0;
   private rulerHeight: number = 20; // 桁ルーラーの高さ
   private syntaxTracker: DocumentSyntaxStateTracker = new DocumentSyntaxStateTracker();
   private lastBuffer: TextBuffer | null = null;
   private lastBufferVersion: number = -1;
+  private lastSyntaxRule: SyntaxRule | undefined = undefined;
+  private lineTokenCache: Map<number, Token[]> = new Map();
+  private cachedSearchKey: string = '';
+  private cachedSearchRegex: RegExp | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -74,15 +81,32 @@ export class CanvasRenderer {
     this.theme = { ...this.theme, ...theme };
   }
 
-  public calculateGutterWidth(lineCount: number, charWidth: number, minDigits: number = 2, extraSeparator: boolean = false): number {
+  public calculateGutterWidth(
+    lineCount: number,
+    charWidth: number,
+    minDigits: number = 2,
+    extraSeparator: boolean = false,
+    lineNumTextGap: number = 0
+  ): number {
     const digits = Math.max(Math.max(2, minDigits), String(Math.max(1, lineCount)).length);
-    return Math.max(32, Math.round((digits + (extraSeparator ? 2.2 : 1.5)) * charWidth + 14));
+    const gap = Math.max(0, Math.round(lineNumTextGap || 0));
+    return Math.max(32, Math.round((digits + (extraSeparator ? 2.2 : 1.5)) * charWidth + 14)) + gap;
   }
 
-  public getGutterWidth(showLineNumbers: boolean = true, lineCount?: number, charWidth?: number): number {
+  public getGutterWidth(
+    showLineNumbers: boolean = true,
+    lineCount?: number,
+    charWidth?: number,
+    minDigits?: number,
+    extraSeparator?: boolean,
+    lineNumTextGap?: number
+  ): number {
     if (!showLineNumbers) return 0;
     if (lineCount !== undefined && charWidth !== undefined) {
-      this.gutterWidth = this.calculateGutterWidth(lineCount, charWidth);
+      const effectiveDigits = minDigits ?? this.lastMinDigits;
+      const effectiveExtra = extraSeparator ?? this.lastExtraSeparator;
+      const effectiveGap = lineNumTextGap ?? this.lastLineNumTextGap;
+      this.gutterWidth = this.calculateGutterWidth(lineCount, charWidth, effectiveDigits, effectiveExtra, effectiveGap);
     }
     return this.gutterWidth;
   }
@@ -118,7 +142,7 @@ export class CanvasRenderer {
     },
     bookmarkManager?: BookmarkManager,
     matchingBracket?: Position | null,
-    searchHighlight?: { query: string; isRegex: boolean; matchCase: boolean } | null,
+    searchHighlight?: { query: string; isRegex: boolean; matchCase: boolean; matchWholeWord?: boolean } | null,
     windowSettings: {
       showRuler: boolean;
       rulerHeight?: number;
@@ -131,6 +155,12 @@ export class CanvasRenderer {
       lineNumWidth?: number;
       isOverstrike?: boolean;
       caretVisible?: boolean;
+      cursorShape?: 'windows' | 'msdos';
+      rulerTextGap?: number;
+      lineNumTextGap?: number;
+      tabViewString?: string;
+      charSpacing?: number;
+      vertLineCols?: number[];
     } = {
       showRuler: true,
       rulerHeight: 20,
@@ -145,48 +175,73 @@ export class CanvasRenderer {
       caretVisible: true,
     },
     diffMarks?: Map<number, 'add' | 'del' | 'mod'>,
-    colorSettings?: Record<string, ColorItemSetting>
+    colorSettings?: Record<string, ColorItemSetting>,
+    sharedSyntaxTracker?: DocumentSyntaxStateTracker
   ): void {
     const { ctx, theme } = this;
     const { width, height, scrollTop, scrollLeft } = viewport;
-    const { charWidth, fullCharWidth, baseline, fontFamily, fontSize } = metrics;
+    const { baseline, fontFamily, fontSize } = metrics;
+    const charSpacing = Math.max(0, windowSettings.charSpacing || 0);
+    const charWidth = metrics.charWidth + charSpacing;
+    const fullCharWidth = metrics.fullCharWidth + charSpacing;
     const lineHeight = metrics.lineHeight + (windowSettings.lineSpacing || 0);
     const lineTermType = windowSettings.lineTermType ?? 1;
     const lineTermChar = (windowSettings.lineTermChar ?? ':').slice(0, 1) || ':';
+    const rulerTextGap = Math.max(0, Math.round(windowSettings.rulerTextGap || 0));
+    const lineNumTextGap = Math.max(0, Math.round(windowSettings.lineNumTextGap || 0));
 
     if (windowSettings.rulerHeight !== undefined) {
       this.setRulerHeight(windowSettings.rulerHeight);
     }
 
-    // 行数に応じた可変ガター幅を動的算出
+    // 行数・最小桁数・任意区切り文字・行番号とテキストの隙間に応じた可変ガター幅を動的算出 (C31)
+    this.lastMinDigits = windowSettings.lineNumWidth ?? 2;
+    this.lastExtraSeparator = lineTermType === 2;
+    this.lastLineNumTextGap = lineNumTextGap;
     this.gutterWidth = this.calculateGutterWidth(
       buffer.getLineCount(),
-      charWidth,
-      windowSettings.lineNumWidth ?? 2,
-      lineTermType === 2
+      metrics.charWidth,
+      this.lastMinDigits,
+      this.lastExtraSeparator,
+      this.lastLineNumTextGap
     );
     const gutterWidth = windowSettings.showLineNumbers ? this.gutterWidth : 0;
     const rulerHeight = windowSettings.showRuler ? this.rulerHeight : 0;
 
-    // Retina / 高DPI対応
+    // Retina / 高DPI対応 (P15: 125%/150% DPI の端数比較による毎フレーム再確保を防止)
     const dpr = window.devicePixelRatio || 1;
-    if (this.canvas.width !== width * dpr || this.canvas.height !== height * dpr) {
-      this.canvas.width = width * dpr;
-      this.canvas.height = height * dpr;
+    const targetW = Math.max(1, Math.round(width * dpr));
+    const targetH = Math.max(1, Math.round(height * dpr));
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const scaleX = width > 0 ? targetW / width : dpr;
+    const scaleY = height > 0 ? targetH / height : dpr;
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
-    // バッファ変更検知・構文状態キャッシュ差分無効化（変更行以降のみ再計算）
-    if (buffer !== this.lastBuffer) {
-      this.syntaxTracker.reset();
+    // バッファ変更検知・構文状態キャッシュおよびトークンキャッシュ差分無効化 (P04 / P19)
+    const activeTracker = sharedSyntaxTracker ?? this.syntaxTracker;
+    if (buffer !== this.lastBuffer || syntaxRule !== this.lastSyntaxRule) {
+      if (!sharedSyntaxTracker) {
+        activeTracker.reset();
+      }
+      this.lineTokenCache.clear();
       this.lastBuffer = buffer;
       this.lastBufferVersion = buffer.getVersion();
+      this.lastSyntaxRule = syntaxRule;
     } else if (buffer.getVersion() !== this.lastBufferVersion) {
       const dirtyLine = buffer.getMinDirtyLineSince(this.lastBufferVersion);
       if (dirtyLine === 0) {
-        this.syntaxTracker.reset();
+        if (!sharedSyntaxTracker) activeTracker.reset();
+        this.lineTokenCache.clear();
       } else if (dirtyLine > 0) {
-        this.syntaxTracker.invalidateFrom(dirtyLine);
+        if (!sharedSyntaxTracker) activeTracker.invalidateFrom(dirtyLine);
+        for (const cachedLine of this.lineTokenCache.keys()) {
+          if (cachedLine >= dirtyLine) {
+            this.lineTokenCache.delete(cachedLine);
+          }
+        }
       }
       this.lastBufferVersion = buffer.getVersion();
     }
@@ -196,16 +251,67 @@ export class CanvasRenderer {
     ctx.fillStyle = editorBg;
     ctx.fillRect(0, 0, width, height);
 
+    // テキスト領域のクリッピング (ルーラーとテキストの隙間を反映)
+    const textAreaX = gutterWidth;
+    const textAreaY = rulerHeight + rulerTextGap;
+    const textAreaWidth = width - gutterWidth;
+    const textAreaHeight = Math.max(0, height - textAreaY);
+
     // 可視表示行の計算
     const firstVisualRow = Math.max(0, Math.floor(scrollTop / lineHeight));
-    const visibleRowCount = Math.ceil((height - rulerHeight) / lineHeight) + 1;
+    const visibleRowCount = Math.ceil(textAreaHeight / lineHeight) + 1;
     const lastVisualRow = Math.min(lineMap.getVisualLineCount() - 1, firstVisualRow + visibleRowCount);
 
-    // テキスト領域のクリッピング
-    const textAreaX = gutterWidth;
-    const textAreaY = rulerHeight;
-    const textAreaWidth = width - gutterWidth;
-    const textAreaHeight = height - rulerHeight;
+    // 1.2 偶数行の背景色 (本家 C[EBK] 準拠)
+    if (colorSettings?.evenLine?.show && colorSettings.evenLine.bg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(textAreaX, textAreaY, textAreaWidth, textAreaHeight);
+      ctx.clip();
+      ctx.fillStyle = colorSettings.evenLine.bg;
+      for (let r = firstVisualRow; r <= lastVisualRow; r++) {
+        const span = lineMap.getSpan(r);
+        if (!span) continue;
+        const lineNum1Based = windowSettings.lineNumberType === 'visual' ? (r + 1) : (span.logicalLine + 1);
+        if (lineNum1Based % 2 === 0) {
+          const rowY = textAreaY + (r * lineHeight - scrollTop);
+          ctx.fillRect(textAreaX, rowY, textAreaWidth, lineHeight);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 1.3 指定桁縦線 (本家 C[VER] 準拠)
+    const vertLineEnabled = colorSettings?.vertLine
+      ? colorSettings.vertLine.show !== false
+      : !!(windowSettings.vertLineCols && windowSettings.vertLineCols.length > 0);
+    if (vertLineEnabled) {
+      const explicitCols = windowSettings.vertLineCols?.filter((c) => c > 0) || [];
+      const guideCols =
+        explicitCols.length > 0
+          ? explicitCols
+          : colorSettings?.vertLine?.show && wrapColumn > 0 && wrapColumn < 10000
+            ? [wrapColumn]
+            : [];
+      if (guideCols.length > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(textAreaX, textAreaY, textAreaWidth, textAreaHeight);
+        ctx.clip();
+        ctx.strokeStyle = colorSettings?.vertLine?.fg || '#c0c0c0';
+        ctx.lineWidth = 1;
+        for (const col of guideCols) {
+          const vx = Math.floor(textAreaX + col * charWidth - scrollLeft) + 0.5;
+          if (vx >= textAreaX && vx <= width) {
+            ctx.beginPath();
+            ctx.moveTo(vx, textAreaY);
+            ctx.lineTo(vx, height);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
 
     // 1.5 ブックマーク行の背景強調 (本家 C[MRK] 準拠)
     const showBookmarkColor = colorSettings?.bookmark ? colorSettings.bookmark.show !== false : true;
@@ -339,18 +445,23 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 3.5 検索マッチの常時ハイライト (正規表現事前コンパイル + 論理行キャッシュで折り返し跨ぎにも対応)
+    // 3.5 検索マッチの常時ハイライト (P18: 正規表現キャッシュ + C24: 単語単位一致反映 + 折り返し跨ぎ対応)
     const showSearchMark = colorSettings?.searchMark ? colorSettings.searchMark.show !== false : true;
     if (searchHighlight && searchHighlight.query && showSearchMark) {
-      const searchRegex = SearchEngine.buildRegex(
-        {
-          query: searchHighlight.query,
-          isRegex: searchHighlight.isRegex,
-          matchCase: searchHighlight.matchCase,
-          matchWholeWord: false,
-        },
-        'g'
-      );
+      const searchCacheKey = `${searchHighlight.isRegex ? 1 : 0}|${searchHighlight.matchCase ? 1 : 0}|${searchHighlight.matchWholeWord ? 1 : 0}|${searchHighlight.query}`;
+      if (this.cachedSearchKey !== searchCacheKey) {
+        this.cachedSearchKey = searchCacheKey;
+        this.cachedSearchRegex = SearchEngine.buildRegex(
+          {
+            query: searchHighlight.query,
+            isRegex: searchHighlight.isRegex,
+            matchCase: searchHighlight.matchCase,
+            matchWholeWord: !!searchHighlight.matchWholeWord,
+          },
+          'g'
+        );
+      }
+      const searchRegex = this.cachedSearchRegex;
       if (searchRegex) {
         ctx.save();
         ctx.fillStyle = colorSettings?.searchMark?.bg || '#ffff00';
@@ -404,8 +515,15 @@ export class CanvasRenderer {
     ctx.rect(textAreaX, textAreaY, textAreaWidth, textAreaHeight);
     ctx.clip(); // テキスト領域内のみ描画
 
-    ctx.font = `${fontSize}px ${fontFamily}`;
+    const normalFont = `${fontSize}px ${fontFamily}`;
+    const boldFont = `bold ${fontSize}px ${fontFamily}`;
+    let lastFont = normalFont;
+    ctx.font = normalFont;
     ctx.textBaseline = 'alphabetic';
+
+    // 水平可視桁範囲 (P04: 長大な単一行でも画面外の文字走査をスキップ)
+    const visibleMinVCol = Math.max(0, Math.floor(scrollLeft / Math.max(1, charWidth)) - 2);
+    const visibleMaxVCol = Math.ceil((scrollLeft + textAreaWidth) / Math.max(1, charWidth)) + 2;
 
     // 特殊記号の有効判定とカラー設定解決 (タイプ別設定 → カラー を確実に反映)
     const showFullSpace = colorSettings?.fullSpace ? colorSettings.fullSpace.show !== false : showSymbols.fullSpace;
@@ -414,6 +532,7 @@ export class CanvasRenderer {
     const showLineEnd = colorSettings?.lineEnd ? colorSettings.lineEnd.show !== false : showSymbols.lineEnd;
     const showWrapMarker = colorSettings?.wrapMarker ? colorSettings.wrapMarker.show !== false : true;
     const showEof = colorSettings?.eof ? colorSettings.eof.show !== false : showSymbols.eof;
+    const showControlChar = colorSettings?.controlChar ? colorSettings.controlChar.show !== false : true;
 
     const fullSpaceColor = colorSettings?.fullSpace?.fg || '#c0c0c0';
     const halfSpaceColor = colorSettings?.halfSpace?.fg || '#c0c0c0';
@@ -423,11 +542,9 @@ export class CanvasRenderer {
     const eofFgColor = colorSettings?.eof?.fg || '#00ffff';
     const eofBgColor = colorSettings?.eof?.bg || '#000000';
     const eofBold = !!colorSettings?.eof?.bold;
+    const controlCharColor = colorSettings?.controlChar?.fg || '#ff8000';
 
     const totalLogicalLines = buffer.getLineCount();
-
-    // 可視範囲内の論理行解析キャッシュ (折り返し行での重複解析を防ぎ、一貫したトークンを維持)
-    const logicalTokensMap = new Map<number, Token[]>();
 
     for (let r = firstVisualRow; r <= lastVisualRow; r++) {
       const span = lineMap.getSpan(r);
@@ -438,9 +555,9 @@ export class CanvasRenderer {
       const lineText = buffer.getLine(logicalLine);
       const isBookmarkedRow = !!(bookmarkManager && showBookmarkColor && bookmarkManager.isBookmarked(logicalLine));
 
-      let logicalTokens = logicalTokensMap.get(logicalLine);
+      let logicalTokens = this.lineTokenCache.get(logicalLine);
       if (!logicalTokens) {
-        const inState = this.syntaxTracker.getInState(
+        const inState = activeTracker.getInState(
           logicalLine,
           (idx) => buffer.getLine(idx),
           totalLogicalLines,
@@ -448,16 +565,66 @@ export class CanvasRenderer {
         );
         const res = SyntaxHighlighter.tokenizeLine(lineText, syntaxRule, inState);
         logicalTokens = res.tokens;
-        logicalTokensMap.set(logicalLine, logicalTokens);
+        if (this.lineTokenCache.size > 512) {
+          this.lineTokenCache.clear();
+        }
+        this.lineTokenCache.set(logicalLine, logicalTokens);
       }
 
-      // この表示行スパン (span.startCharIndex 〜 span.endCharIndex) と交差するトークンを順次描画
-      for (const token of logicalTokens) {
-        if (token.end <= span.startCharIndex) continue;
-        if (token.start >= span.endCharIndex) break;
+      // 水平可視範囲の文字インデックス [visStartChar, visEndChar) を二分探索で絞り込む (P04)
+      const spanCharLen = span.endCharIndex - span.startCharIndex;
+      let visLocalStart = 0;
+      let visLocalEnd = spanCharLen;
+      if (spanCharLen > 128 && span.visualColumns.length > spanCharLen) {
+        let lo = 0;
+        let hi = spanCharLen;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if ((span.visualColumns[mid + 1] ?? span.visualColumns[mid]) < visibleMinVCol) {
+            lo = mid + 1;
+          } else {
+            hi = mid;
+          }
+        }
+        visLocalStart = lo;
+        // サロゲートペア下位側を起点にしないよう補正
+        if (visLocalStart > 0) {
+          const absIdx = span.startCharIndex + visLocalStart;
+          const prevCode = lineText.charCodeAt(absIdx - 1);
+          if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+            visLocalStart--;
+          }
+        }
 
-        const overlapStart = Math.max(token.start, span.startCharIndex);
-        const overlapEnd = Math.min(token.end, span.endCharIndex);
+        lo = visLocalStart;
+        hi = spanCharLen;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if ((span.visualColumns[mid] ?? 0) <= visibleMaxVCol) {
+            lo = mid + 1;
+          } else {
+            hi = mid;
+          }
+        }
+        visLocalEnd = Math.min(spanCharLen, lo);
+        if (visLocalEnd > visLocalStart && visLocalEnd < spanCharLen) {
+          const absEnd = span.startCharIndex + visLocalEnd;
+          const prevCode = lineText.charCodeAt(absEnd - 1);
+          if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+            visLocalEnd++;
+          }
+        }
+      }
+      const visStartChar = span.startCharIndex + visLocalStart;
+      const visEndChar = span.startCharIndex + visLocalEnd;
+
+      // この表示行スパンの可視範囲 [visStartChar, visEndChar) と交差するトークンを順次描画
+      for (const token of logicalTokens) {
+        if (token.end <= visStartChar) continue;
+        if (token.start >= visEndChar) break;
+
+        const overlapStart = Math.max(token.start, visStartChar);
+        const overlapEnd = Math.min(token.end, visEndChar);
 
         let tokenColor = theme.textColor;
         let tokenBg: string | undefined = undefined;
@@ -506,8 +673,12 @@ export class CanvasRenderer {
           ctx.fillRect(tx1, rowY, Math.max(1, tx2 - tx1), lineHeight);
         }
 
-        ctx.font = `${isBold ? 'bold ' : ''}${fontSize}px ${fontFamily}`;
-        const canBatchAscii = !isBold && !!metrics.isAsciiMonospace;
+        const nextFont = isBold ? boldFont : normalFont;
+        if (nextFont !== lastFont) {
+          ctx.font = nextFont;
+          lastFont = nextFont;
+        }
+        const canBatchAscii = !isBold && !!metrics.isAsciiMonospace && charSpacing === 0;
         const rowSel = rowSelectionRanges.get(r);
 
         // 選択範囲と交差する場合は最大3区間（非選択・選択・非選択）に分割してコントラスト文字色を適用
@@ -573,7 +744,13 @@ export class CanvasRenderer {
             // タブ記号
             else if (char === '\t' && showTab) {
               const nextX = textAreaX + (nextVCol * charWidth - scrollLeft);
-              SymbolRenderer.drawTab(ctx, charX, nextX, rowY, lineHeight, tabColor);
+              SymbolRenderer.drawTab(ctx, charX, nextX, rowY, lineHeight, tabColor, windowSettings.tabViewString);
+            }
+            // 制御文字 (0x00..0x1F (\t 除く) または 0x7F)
+            else if ((code < 0x20 && code !== 9) || code === 0x7f) {
+              if (showControlChar) {
+                SymbolRenderer.drawControlChar(ctx, code, charX, rowY, charWidth, lineHeight, controlCharColor);
+              }
             }
             // 通常文字（全角文字・太字トークン・サロゲートペア含む）
             else if (char !== ' ' && char !== '\t' && char !== '\u3000') {
@@ -697,39 +874,55 @@ export class CanvasRenderer {
 
     if (showCaret && curY >= textAreaY - lineHeight && curY <= height) {
       const caretColor = colorSettings?.caret?.fg || theme.cursorColor;
-      ctx.fillStyle = caretColor;
-      if (windowSettings.isOverstrike) {
-        // 本家上書きモード: 文字幅の太下線 + 枠線
-        const curLineText = buffer.getLine(cursor.line);
-        const curChar = curLineText[cursor.column] || ' ';
-        const isFull = curChar.charCodeAt(0) > 0x7e && !(curChar.charCodeAt(0) >= 0xff61 && curChar.charCodeAt(0) <= 0xff9f);
-        const caretW = isFull ? fullCharWidth : charWidth;
-        ctx.fillRect(Math.floor(curX), curY + lineHeight - 3, Math.max(4, Math.ceil(caretW)), 3);
+      const curLineText = buffer.getLine(cursor.line);
+      const curChar = curLineText[cursor.column] || ' ';
+      const isFull = curChar.charCodeAt(0) > 0x7e && !(curChar.charCodeAt(0) >= 0xff61 && curChar.charCodeAt(0) <= 0xff9f);
+      const caretW = Math.max(4, Math.ceil(isFull ? fullCharWidth : charWidth));
+
+      if (windowSettings.cursorShape === 'msdos') {
+        // MS-DOS 風キャレット: 挿入時は全高ブロック、上書き時は半高ブロック
+        ctx.save();
+        ctx.fillStyle = caretColor;
+        if (windowSettings.isOverstrike) {
+          ctx.globalAlpha = 0.6;
+          const halfH = Math.max(3, Math.ceil(lineHeight / 2));
+          ctx.fillRect(Math.floor(curX), curY + lineHeight - halfH, caretW, halfH);
+        } else {
+          ctx.globalAlpha = 0.45;
+          ctx.fillRect(Math.floor(curX), curY, caretW, lineHeight);
+        }
+        ctx.restore();
+      } else if (windowSettings.isOverstrike) {
+        // 本家 Windows 風上書きモード: 文字幅の太下線
+        ctx.fillStyle = caretColor;
+        ctx.fillRect(Math.floor(curX), curY + lineHeight - 3, caretW, 3);
       } else {
         // 縦線キャレット（サクラエディタ標準）
+        ctx.fillStyle = caretColor;
         ctx.fillRect(Math.floor(curX), curY, 2, lineHeight);
       }
     }
 
     ctx.restore(); // クリップ解除
 
-    // 8. 左側 行番号エリア (Gutter) 描画 (colorSettings.lineNumber / modifiedLine / lineTermType 反映)
+    // 8. 左側 行番号エリア (Gutter) 描画 (colorSettings.lineNumber / modifiedLine / lineTermType / lineNumTextGap 反映)
     if (windowSettings.showLineNumbers && gutterWidth > 0) {
       const gutterBg = colorSettings?.lineNumber?.bg || theme.gutterBackground || editorBg;
       const lineNumFg = colorSettings?.lineNumber?.fg || theme.gutterTextColor;
       const modLineFg = colorSettings?.modifiedLine?.fg || theme.gutterModifiedColor;
       const modLineBold = colorSettings?.modifiedLine?.bold ?? true;
+      const gutterInnerWidth = Math.max(0, gutterWidth - lineNumTextGap);
 
       ctx.fillStyle = gutterBg;
-      ctx.fillRect(0, rulerHeight, gutterWidth, height - rulerHeight);
+      ctx.fillRect(0, rulerHeight, gutterInnerWidth, height - rulerHeight);
 
       // 行番号区切り: 1 = 縦線 (0=なし, 2=任意文字は各行に描画)
       if (lineTermType === 1) {
         ctx.strokeStyle = '#c8c4b8';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(gutterWidth - 0.5, rulerHeight);
-        ctx.lineTo(gutterWidth - 0.5, height);
+        ctx.moveTo(gutterInnerWidth - 0.5, rulerHeight);
+        ctx.lineTo(gutterInnerWidth - 0.5, height);
         ctx.stroke();
       }
 
@@ -745,31 +938,30 @@ export class CanvasRenderer {
         // 未保存変更マーク
         if (isModLine) {
           ctx.fillStyle = modLineFg;
-          ctx.fillRect(gutterWidth - 3, rowY, 2, lineHeight);
+          ctx.fillRect(gutterInnerWidth - 3, rowY, 2, lineHeight);
         }
 
-        // DIFF 差分マーク (+:追加, -:削除, ~:変更)
+        // DIFF 差分マーク (+:追加, -:削除, ~:変更) (C31: textAlign='center' でバッジ中央描画)
         if (!span.isWrappedLine && diffMarks && diffMarks.has(span.logicalLine)) {
           const markType = diffMarks.get(span.logicalLine);
           ctx.save();
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 9px monospace';
           if (markType === 'add') {
             ctx.fillStyle = '#16a34a';
             ctx.fillRect(2, rowY + 2, 9, lineHeight - 4);
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 9px monospace';
-            ctx.fillText('+', 4, rowY + baseline);
+            ctx.fillText('+', 6.5, rowY + baseline);
           } else if (markType === 'del') {
             ctx.fillStyle = '#dc2626';
             ctx.fillRect(2, rowY + 2, 9, lineHeight - 4);
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 9px monospace';
-            ctx.fillText('-', 5, rowY + baseline);
+            ctx.fillText('-', 6.5, rowY + baseline);
           } else {
             ctx.fillStyle = '#ca8a04';
             ctx.fillRect(2, rowY + 2, 9, lineHeight - 4);
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 9px monospace';
-            ctx.fillText('~', 4, rowY + baseline);
+            ctx.fillText('~', 6.5, rowY + baseline);
           }
           ctx.restore();
         }
@@ -793,11 +985,11 @@ export class CanvasRenderer {
         if (windowSettings.lineNumberType === 'visual' || !span.isWrappedLine) {
           ctx.font = `${isModLine && modLineBold ? 'bold ' : ''}${fontSize * 0.9}px ${fontFamily}`;
           ctx.fillStyle = isModLine ? modLineFg : lineNumFg;
-          ctx.fillText(`${lineNumToDisplay}${suffix}`, gutterWidth - 5, rowY + baseline);
+          ctx.fillText(`${lineNumToDisplay}${suffix}`, gutterInnerWidth - 5, rowY + baseline);
         } else {
           ctx.font = `${fontSize * 0.9}px ${fontFamily}`;
           ctx.fillStyle = '#a0a0a0';
-          ctx.fillText(`·${suffix}`, gutterWidth - 6, rowY + baseline);
+          ctx.fillText(`·${suffix}`, gutterInnerWidth - 6, rowY + baseline);
         }
       }
       ctx.textAlign = 'left';
@@ -805,22 +997,24 @@ export class CanvasRenderer {
 
     // 9. 上部 桁ルーラー (Ruler) 描画
     if (windowSettings.showRuler && rulerHeight > 0) {
-      this.renderRuler(metrics, viewport, wrapColumn, colorSettings);
+      this.renderRuler(metrics, viewport, wrapColumn, colorSettings, cursorVisual.visualColumn, charSpacing);
     }
   }
 
   /**
-   * サクラエディタ特有の桁ルーラー描画 (colorSettings.ruler / wrapMarker 反映・rulerHeight=13px 対応)
+   * サクラエディタ特有の桁ルーラー描画 (colorSettings.ruler / wrapMarker 反映・5桁中目盛り・現在桁反転ブロック対応)
    */
   private renderRuler(
     metrics: FontMetricsInfo,
     viewport: ViewportState,
     wrapColumn: number,
-    colorSettings?: Record<string, ColorItemSetting>
+    colorSettings?: Record<string, ColorItemSetting>,
+    caretVisualColumn?: number,
+    charSpacing: number = 0
   ): void {
     const { ctx, theme, gutterWidth, rulerHeight } = this;
     const { width, scrollLeft } = viewport;
-    const { charWidth } = metrics;
+    const charWidth = metrics.charWidth + Math.max(0, charSpacing || 0);
 
     const rulerBg = colorSettings?.ruler?.bg || theme.rulerBackground || theme.background;
     const rulerFg = colorSettings?.ruler?.fg || theme.rulerTextColor;
@@ -846,7 +1040,8 @@ export class CanvasRenderer {
 
     const rulerFontPx = Math.max(8, Math.min(10, rulerHeight - 3));
     const numBaselineY = Math.max(rulerFontPx, rulerHeight - 3);
-    const tickTopY = Math.max(1, rulerHeight - 4);
+    const majorTickTopY = Math.max(1, rulerHeight - 6);
+    const midTickTopY = Math.max(2, rulerHeight - 4);
     ctx.font = `${rulerFontPx}px "MS UI Gothic", monospace, sans-serif`;
     ctx.strokeStyle = '#606060';
     ctx.lineWidth = 1;
@@ -858,19 +1053,25 @@ export class CanvasRenderer {
       const colX = gutterWidth + (c * charWidth - scrollLeft);
 
       if (c % 10 === 0) {
-        // 10桁ごとの目盛り線と数字 (1, 2, 3, ... 9, 10, 11, 12)
+        // 10桁ごとの長目盛り線と数字 (1, 2, 3, ... 9, 10, 11, 12)
         ctx.beginPath();
-        ctx.moveTo(colX - charWidth / 2 + 0.5, tickTopY);
+        ctx.moveTo(colX - charWidth / 2 + 0.5, majorTickTopY);
         ctx.lineTo(colX - charWidth / 2 + 0.5, rulerHeight - 1);
         ctx.stroke();
 
         ctx.fillStyle = rulerFg;
         const numText = String(c / 10);
         ctx.fillText(numText, colX - charWidth / 2 - (numText.length > 1 ? 4 : 2), numBaselineY);
+      } else if (c % 5 === 0) {
+        // 5桁ごとの中目盛り線
+        ctx.beginPath();
+        ctx.moveTo(colX - charWidth / 2 + 0.5, midTickTopY);
+        ctx.lineTo(colX - charWidth / 2 + 0.5, rulerHeight - 1);
+        ctx.stroke();
       } else if (c % 2 === 0) {
         // 2文字ごとのドット目盛り
         ctx.fillStyle = '#606060';
-        ctx.fillRect(colX - charWidth / 2, rulerHeight - 4, 1.2, 1.2);
+        ctx.fillRect(colX - charWidth / 2, rulerHeight - 3, 1.2, 1.2);
       }
     }
 
@@ -884,6 +1085,18 @@ export class CanvasRenderer {
       ctx.lineTo(wrapX, Math.min(7, rulerHeight - 2));
       ctx.closePath();
       ctx.fill();
+    }
+
+    // 現在キャレット桁の反転ハイライトブロック (本家サクラエディタ準拠)
+    if (caretVisualColumn !== undefined && caretVisualColumn >= 0) {
+      const caretColX = gutterWidth + (caretVisualColumn * charWidth - scrollLeft);
+      if (caretColX + charWidth >= gutterWidth && caretColX <= width) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'difference';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(Math.floor(caretColX), 0, Math.max(2, Math.ceil(charWidth)), Math.max(1, rulerHeight - 1));
+        ctx.restore();
+      }
     }
 
     ctx.restore();

@@ -6,6 +6,20 @@ export interface LineChangeState {
   saved: boolean;
 }
 
+/**
+ * 論理行単位の変更差分（LineMap の差分更新・マルチペイン同期用）
+ */
+export interface BufferLineDelta {
+  version: number;
+  startLine: number;
+  removedLogicalCount: number;
+  insertedLogicalCount: number;
+  fullRebuild?: boolean;
+}
+
+/** Function.prototype.apply / spread splice でコールスタック上限に達しない安全な閾値 */
+const SPLICE_SAFE_LIMIT = 4096;
+
 export class TextBuffer {
   private lines: string[] = [''];
   private lineEndings: LineEnding[] = [];
@@ -14,18 +28,59 @@ export class TextBuffer {
   private version: number = 0;
   /** バージョンごとの最小変更行履歴（マルチペイン安全に構文キャッシュ差分無効化を行うため） */
   private versionDirtyLog: Array<{ version: number; dirtyLine: number }> = [];
+  /** バージョンごとの論理行差分履歴（LineMap のマルチペイン差分レイアウト同期用） */
+  private versionDeltaLog: BufferLineDelta[] = [];
 
   constructor(initialText: string = '', defaultLineEnding: LineEnding = 'CRLF') {
     this.defaultLineEnding = defaultLineEnding;
     this.setText(initialText);
   }
 
-  private bumpVersion(dirtyLine: number = 0): void {
+  private bumpVersion(
+    dirtyLine: number = 0,
+    delta?: Omit<BufferLineDelta, 'version'>
+  ): void {
     this.version++;
-    this.versionDirtyLog.push({ version: this.version, dirtyLine: Math.max(0, dirtyLine) });
+    const safeDirty = Math.max(0, dirtyLine);
+    this.versionDirtyLog.push({ version: this.version, dirtyLine: safeDirty });
     if (this.versionDirtyLog.length > 64) {
       this.versionDirtyLog.shift();
     }
+    this.versionDeltaLog.push(
+      delta
+        ? { version: this.version, ...delta }
+        : {
+            version: this.version,
+            startLine: 0,
+            removedLogicalCount: 0,
+            insertedLogicalCount: 0,
+            fullRebuild: true,
+          }
+    );
+    if (this.versionDeltaLog.length > 64) {
+      this.versionDeltaLog.shift();
+    }
+  }
+
+  /**
+   * 指定バージョン以降に発生した論理行差分の一覧を返す。
+   * - 変更なし: []
+   * - 履歴上限超過・初回・setText 等の全体変更あり: null（呼び出し側で rebuildAll を行う）
+   */
+  public getLineDeltasSince(prevVersion: number): BufferLineDelta[] | null {
+    if (prevVersion === this.version) return [];
+    if (prevVersion < 0 || this.versionDeltaLog.length === 0) return null;
+    const oldest = this.versionDeltaLog[0];
+    if (prevVersion < oldest.version - 1) return null;
+
+    const deltas: BufferLineDelta[] = [];
+    for (let i = 0; i < this.versionDeltaLog.length; i++) {
+      const entry = this.versionDeltaLog[i];
+      if (entry.version <= prevVersion) continue;
+      if (entry.fullRebuild) return null;
+      deltas.push(entry);
+    }
+    return deltas;
   }
 
   /**
@@ -90,6 +145,10 @@ export class TextBuffer {
     let resolvedEndVCol = 0;
 
     for (let i = 0; i < lineText.length; ) {
+      // 表示桁が終端に到達した時点で探索を打ち切る（長大行の狭い矩形選択で末尾まで全走査しない）
+      if (sCol < eCol && vCol >= eCol) {
+        break;
+      }
       const code = lineText.charCodeAt(i);
       const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < lineText.length;
       const ch = isSurrogate ? lineText.slice(i, i + 2) : lineText[i];
@@ -129,18 +188,18 @@ export class TextBuffer {
   }
 
   /**
-   * 指定した表示桁に対応する挿入位置と、手前の実表示桁を返す
+   * 指定した表示桁に対応する挿入位置と、手前の実表示桁・不足空白数を返す
    */
   public static visualColToInsertIndex(
     lineText: string,
     targetVisualCol: number,
     tabSize: number = 4
-  ): { index: number; visualCol: number } {
+  ): { index: number; visualCol: number; padSpaces: number } {
     const goal = Math.max(0, targetVisualCol);
     let vCol = 0;
     for (let i = 0; i < lineText.length; ) {
       if (vCol >= goal) {
-        return { index: i, visualCol: vCol };
+        return { index: i, visualCol: vCol, padSpaces: 0 };
       }
       const code = lineText.charCodeAt(i);
       const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < lineText.length;
@@ -148,12 +207,12 @@ export class TextBuffer {
       const step = isSurrogate ? 2 : 1;
       const w = getCharWidth(ch, vCol, tabSize);
       if (vCol + w > goal) {
-        return { index: i, visualCol: vCol };
+        return { index: i, visualCol: vCol, padSpaces: Math.max(0, goal - vCol) };
       }
       vCol += w;
       i += step;
     }
-    return { index: lineText.length, visualCol: vCol };
+    return { index: lineText.length, visualCol: vCol, padSpaces: Math.max(0, goal - vCol) };
   }
 
   public getVersion(): number {
@@ -257,18 +316,33 @@ export class TextBuffer {
   public setLineEnding(lineNumber: number, ending: LineEnding): void {
     if (lineNumber >= 0 && lineNumber < this.lineEndings.length) {
       if (this.lineEndings[lineNumber] !== ending) {
-        this.bumpVersion(lineNumber);
+        this.bumpVersion(lineNumber, {
+          startLine: lineNumber,
+          removedLogicalCount: 0,
+          insertedLogicalCount: 0,
+        });
         this.lineEndings[lineNumber] = ending;
       }
     }
   }
 
+  public getDefaultLineEnding(): LineEnding {
+    return this.defaultLineEnding;
+  }
+
+  /**
+   * 新規入力時の改行コードのみを変更する（既存行の lineEndings は一切変更しない）
+   */
   public setDefaultLineEnding(ending: LineEnding): void {
     this.defaultLineEnding = ending;
   }
 
   public convertAllLineEndings(targetEnding: LineEnding): void {
-    this.bumpVersion(0);
+    this.bumpVersion(0, {
+      startLine: 0,
+      removedLogicalCount: 0,
+      insertedLogicalCount: 0,
+    });
     for (let i = 0; i < this.lineEndings.length; i++) {
       this.lineEndings[i] = targetEnding;
     }
@@ -284,9 +358,15 @@ export class TextBuffer {
   }
 
   /**
-   * 単純テキスト挿入
+   * テキスト挿入
+   * - S06: 20万行超の貼り付けでも spread-splice による RangeError を起こさない安全な配列構築
+   * - C08: preserveInputEndings === true の場合、挿入文字列内の CRLF/LF/CR をそのまま保持する
    */
-  public insert(pos: Position, text: string): Position {
+  public insert(
+    pos: Position,
+    text: string,
+    preserveInputEndings: boolean = false
+  ): Position {
     const lineIdx = Math.max(0, Math.min(pos.line, this.lines.length - 1));
     const currentLine = this.lines[lineIdx] || '';
     const colIdx = Math.max(0, Math.min(pos.column, currentLine.length));
@@ -294,41 +374,86 @@ export class TextBuffer {
     const before = currentLine.substring(0, colIdx);
     const after = currentLine.substring(colIdx);
 
-    // テキストを行分割（正規表現）
-    const insertLines = text.split(/\r\n|\r|\n/);
-
-    this.bumpVersion(lineIdx);
-
-    if (insertLines.length === 1) {
-      // 単一行の挿入
-      this.lines[lineIdx] = before + insertLines[0] + after;
+    // 高速パス: 改行を含まない単一行挿入
+    if (text.indexOf('\n') === -1 && text.indexOf('\r') === -1) {
+      this.bumpVersion(lineIdx, {
+        startLine: lineIdx,
+        removedLogicalCount: 1,
+        insertedLogicalCount: 1,
+      });
+      this.lines[lineIdx] = before + text + after;
       this.modifiedLines.add(lineIdx);
-      return { line: lineIdx, column: colIdx + insertLines[0].length };
+      return { line: lineIdx, column: colIdx + text.length };
     }
 
-    // 複数行にまたがる挿入
-    const firstLine = before + insertLines[0];
-    const lastLine = insertLines[insertLines.length - 1] + after;
-    const middleLines = insertLines.slice(1, -1);
-
-    const newLines = [firstLine, ...middleLines, lastLine];
-    const addedLineCount = insertLines.length - 1;
+    // 改行コード（CRLF / LF / CR）を単一走査で分割
+    const insertLines: string[] = [];
     const endingsToInsert: LineEnding[] = [];
-    for (let k = 0; k < addedLineCount; k++) {
-      endingsToInsert.push(this.defaultLineEnding);
+    let segStart = 0;
+    let i = 0;
+    const len = text.length;
+    while (i < len) {
+      const code = text.charCodeAt(i);
+      if (code === 13) { // '\r'
+        insertLines.push(text.slice(segStart, i));
+        if (i + 1 < len && text.charCodeAt(i + 1) === 10) {
+          endingsToInsert.push(preserveInputEndings ? 'CRLF' : this.defaultLineEnding);
+          i += 2;
+        } else {
+          endingsToInsert.push(preserveInputEndings ? 'CR' : this.defaultLineEnding);
+          i += 1;
+        }
+        segStart = i;
+      } else if (code === 10) { // '\n'
+        insertLines.push(text.slice(segStart, i));
+        endingsToInsert.push(preserveInputEndings ? 'LF' : this.defaultLineEnding);
+        i += 1;
+        segStart = i;
+      } else {
+        i += 1;
+      }
     }
+    insertLines.push(text.slice(segStart));
 
-    this.lines.splice(lineIdx, 1, ...newLines);
-    this.lineEndings.splice(lineIdx, 0, ...endingsToInsert);
+    const addedLineCount = insertLines.length - 1;
+    const endCol = insertLines[addedLineCount].length;
+    insertLines[0] = before + insertLines[0];
+    insertLines[addedLineCount] = insertLines[addedLineCount] + after;
+
+    this.bumpVersion(lineIdx, {
+      startLine: lineIdx,
+      removedLogicalCount: 1,
+      insertedLogicalCount: insertLines.length,
+    });
+
+    if (insertLines.length <= SPLICE_SAFE_LIMIT) {
+      this.lines.splice(lineIdx, 1, ...insertLines);
+      this.lineEndings.splice(lineIdx, 0, ...endingsToInsert);
+    } else {
+      const oldLineCount = this.lines.length;
+      const nextLines = new Array<string>(oldLineCount + addedLineCount);
+      let dst = 0;
+      for (let s = 0; s < lineIdx; s++) nextLines[dst++] = this.lines[s];
+      for (let s = 0; s < insertLines.length; s++) nextLines[dst++] = insertLines[s];
+      for (let s = lineIdx + 1; s < oldLineCount; s++) nextLines[dst++] = this.lines[s];
+      this.lines = nextLines;
+
+      const oldEndingCount = this.lineEndings.length;
+      const nextEndings = new Array<LineEnding>(oldEndingCount + addedLineCount);
+      dst = 0;
+      for (let s = 0; s < lineIdx; s++) nextEndings[dst++] = this.lineEndings[s];
+      for (let s = 0; s < endingsToInsert.length; s++) nextEndings[dst++] = endingsToInsert[s];
+      for (let s = lineIdx; s < oldEndingCount; s++) nextEndings[dst++] = this.lineEndings[s];
+      this.lineEndings = nextEndings;
+    }
 
     // 挿入行より後ろの変更行マークをシフトしてから新規行をマーク
     this.shiftModifiedLines(lineIdx + 1, addedLineCount);
-    for (let k = 0; k < newLines.length; k++) {
+    for (let k = 0; k < insertLines.length; k++) {
       this.modifiedLines.add(lineIdx + k);
     }
 
     const endLine = lineIdx + addedLineCount;
-    const endCol = insertLines[insertLines.length - 1].length;
     return { line: endLine, column: endCol };
   }
 
@@ -346,7 +471,11 @@ export class TextBuffer {
     const startLine = Math.max(0, Math.min(start.line, this.lines.length - 1));
     const endLine = Math.max(0, Math.min(end.line, this.lines.length - 1));
 
-    this.bumpVersion(startLine);
+    this.bumpVersion(startLine, {
+      startLine,
+      removedLogicalCount: endLine - startLine + 1,
+      insertedLogicalCount: 1,
+    });
 
     const startText = this.lines[startLine];
     const endText = this.lines[endLine];
@@ -400,7 +529,12 @@ export class TextBuffer {
     const sCol = Math.min(startCol, endCol);
     const eCol = Math.max(startCol, endCol);
 
-    this.bumpVersion(sLine);
+    const affectedCount = Math.max(0, eLine - sLine + 1);
+    this.bumpVersion(sLine, {
+      startLine: sLine,
+      removedLogicalCount: affectedCount,
+      insertedLogicalCount: affectedCount,
+    });
     const deletedLines: string[] = [];
 
     for (let l = sLine; l <= eLine; l++) {
@@ -429,10 +563,15 @@ export class TextBuffer {
     tabSize: number = 4
   ): void {
     const sLine = Math.max(0, Math.min(startLine, endLine));
-    const eLine = Math.max(startLine, endLine);
+    const eLine = Math.min(this.lines.length - 1, Math.max(startLine, endLine));
     const targetVCol = Math.max(0, col);
 
-    this.bumpVersion(sLine);
+    const affectedCount = Math.max(0, eLine - sLine + 1);
+    this.bumpVersion(sLine, {
+      startLine: sLine,
+      removedLogicalCount: affectedCount,
+      insertedLogicalCount: affectedCount,
+    });
 
     for (let i = 0; i <= eLine - sLine; i++) {
       const l = sLine + i;
@@ -448,10 +587,113 @@ export class TextBuffer {
 
   public replaceLine(lineNumber: number, text: string): void {
     if (lineNumber >= 0 && lineNumber < this.lines.length) {
-      this.bumpVersion(lineNumber);
+      this.bumpVersion(lineNumber, {
+        startLine: lineNumber,
+        removedLogicalCount: 1,
+        insertedLogicalCount: 1,
+      });
       this.lines[lineNumber] = text;
       this.modifiedLines.add(lineNumber);
     }
+  }
+
+  /**
+   * 指定範囲の論理行 [startLine, endLine]（両端含む）を置換する。
+   * 範囲外の行と各行の元の改行コード（CRLF/LF/CR）を完全に保持する。
+   */
+  public replaceLineRange(
+    startLine: number,
+    endLine: number,
+    replacementLines: string[],
+    replacementEndings?: LineEnding[]
+  ): void {
+    const oldLineCount = this.lines.length;
+    if (oldLineCount === 0) return;
+
+    const sLine = Math.max(0, Math.min(startLine, oldLineCount - 1));
+    const eLine = Math.max(sLine, Math.min(endLine, oldLineCount - 1));
+    const removedCount = eLine - sLine + 1;
+
+    const isFullRange = sLine === 0 && eLine === oldLineCount - 1;
+    const effectiveLines =
+      replacementLines.length === 0 && isFullRange ? [''] : replacementLines;
+    const insertedCount = effectiveLines.length;
+    const newLineCount = oldLineCount - removedCount + insertedCount;
+
+    this.bumpVersion(sLine, {
+      startLine: sLine,
+      removedLogicalCount: removedCount,
+      insertedLogicalCount: insertedCount,
+    });
+
+    // 行配列を更新（大規模配列では spread-splice を使わず安全に構築）
+    if (insertedCount <= SPLICE_SAFE_LIMIT) {
+      this.lines.splice(sLine, removedCount, ...effectiveLines);
+    } else {
+      const nextLines = new Array<string>(newLineCount);
+      let dst = 0;
+      for (let i = 0; i < sLine; i++) nextLines[dst++] = this.lines[i];
+      for (let i = 0; i < insertedCount; i++) nextLines[dst++] = effectiveLines[i];
+      for (let i = eLine + 1; i < oldLineCount; i++) nextLines[dst++] = this.lines[i];
+      this.lines = nextLines;
+    }
+
+    // 改行コード配列を更新（範囲外の改行コードを厳密に保持）
+    const oldEndings = this.lineEndings;
+    const nextEndings = new Array<LineEnding>(Math.max(0, newLineCount - 1));
+    let eDst = 0;
+
+    // 1. 範囲より前の改行コード
+    const prefixEndCount =
+      insertedCount === 0 && eLine === oldLineCount - 1
+        ? Math.max(0, sLine - 1)
+        : sLine;
+    for (let i = 0; i < prefixEndCount; i++) {
+      nextEndings[eDst++] = oldEndings[i];
+    }
+
+    // 2. 置換区間内部の改行コード
+    if (insertedCount > 1) {
+      for (let k = 0; k < insertedCount - 1; k++) {
+        if (replacementEndings && k < replacementEndings.length) {
+          nextEndings[eDst++] = replacementEndings[k];
+        } else if (sLine + k < eLine && sLine + k < oldEndings.length) {
+          nextEndings[eDst++] = oldEndings[sLine + k];
+        } else {
+          nextEndings[eDst++] = this.defaultLineEnding;
+        }
+      }
+    }
+
+    // 3. 置換区間末尾と後続行の間の改行コード
+    if (insertedCount > 0 && eLine < oldLineCount - 1 && eLine < oldEndings.length) {
+      nextEndings[eDst++] = oldEndings[eLine];
+    }
+
+    // 4. 範囲より後ろの改行コード
+    for (let i = eLine + 1; i < oldEndings.length; i++) {
+      nextEndings[eDst++] = oldEndings[i];
+    }
+
+    this.lineEndings = nextEndings;
+
+    // modifiedLines を正確にシフト・更新
+    const delta = insertedCount - removedCount;
+    const nextModified = new Set<number>();
+    for (const l of this.modifiedLines) {
+      if (l < sLine) {
+        nextModified.add(l);
+      } else if (l > eLine) {
+        nextModified.add(l + delta);
+      }
+    }
+    for (let k = 0; k < insertedCount; k++) {
+      nextModified.add(sLine + k);
+    }
+    if (insertedCount === 0 && newLineCount > 0) {
+      nextModified.add(Math.min(sLine, newLineCount - 1));
+    }
+    this.modifiedLines = nextModified;
   }
 
   public deleteLines(lineIndices: number[]): void {

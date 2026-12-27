@@ -1,0 +1,112 @@
+import { describe, it, expect } from 'vitest';
+import {
+  DEFAULT_PAGE_SETUP_SETTINGS,
+  calculatePrintPages,
+  formatHeaderFooter,
+  getCharWidth,
+  getLineWidth,
+  getLinesPerPage,
+  getWrapColumn,
+  parseHeaderFooterSections,
+  wrapLineByWidth,
+} from '../PrintEngine';
+import { getCharWidth as layoutGetCharWidth } from '../../layout/LayoutEngine';
+
+describe('PrintEngine (C14 + C36)', () => {
+  it('escapes && before splitting &l/&c/&r and before macro expansion (C36)', () => {
+    // 'A&&rB' must NOT split on &r; it unescapes to literal 'A&rB'
+    expect(parseHeaderFooterSections('A&&rB', 1, 3, 'doc.txt')).toEqual({
+      left: 'A&rB',
+      center: '',
+      right: '',
+    });
+
+    // 'A&&&rB' has literal '&' followed by align macro '&r'
+    expect(parseHeaderFooterSections('A&&&rB', 1, 3, 'doc.txt')).toEqual({
+      left: 'A&',
+      center: '',
+      right: 'B',
+    });
+
+    // Escaped macros like &&f / &&p remain literal while unescaped macros expand
+    expect(parseHeaderFooterSections('&l&&f=&f&c&p/&P&r&&F', 2, 5, 'memo.txt')).toEqual({
+      left: '&f=memo.txt',
+      center: '2/5',
+      right: '&F',
+    });
+
+    // formatHeaderFooter also respects && escaping
+    expect(formatHeaderFooter('R&&D: &f', 1, 1, 'notes.txt')).toBe('R&D: notes.txt');
+  });
+
+  it('expands &F (full path), &D (date), &T (time) alongside &f, &p, &P, &d, &t, &w (C36)', () => {
+    const sec = parseHeaderFooterSections(
+      '&l&F&c&D &T&r&f (&p/&P)',
+      2,
+      10,
+      'readme.txt',
+      'left',
+      'C:\\work\\readme.txt'
+    );
+
+    expect(sec.left).toBe('C:\\work\\readme.txt');
+    expect(sec.center).toMatch(/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(sec.right).toBe('readme.txt (2/10)');
+
+    // When fullPath is omitted, &F falls back to title
+    expect(formatHeaderFooter('&F | &d | &t', 1, 1, 'fallback.txt')).toMatch(
+      /^fallback\.txt \| \d{4}\/\d{2}\/\d{2} \| \d{2}:\d{2}$/
+    );
+  });
+
+  it('delegates char width to LayoutEngine.getCharWidth including CJK Radicals/Compatibility blocks (C36)', () => {
+    const samples = ['A', 'あ', 'ｱ', '\u2E80', '\uF900', '🌸', '\t'];
+    for (const ch of samples) {
+      expect(getCharWidth(ch, 0, 4)).toBe(layoutGetCharWidth(ch, 0, 4));
+    }
+    expect(getCharWidth('\u2E80')).toBe(2);
+    expect(getCharWidth('\uF900')).toBe(2);
+  });
+
+  it('reflects fontSizePt and lineSpacingRatio in lines-per-page and wrap columns (C14)', () => {
+    const lines10pt = getLinesPerPage(DEFAULT_PAGE_SETUP_SETTINGS, { fontSizePt: 10 });
+    const lines20pt = getLinesPerPage(DEFAULT_PAGE_SETUP_SETTINGS, { fontSizePt: 20 });
+    const linesWideSpacing = getLinesPerPage(DEFAULT_PAGE_SETUP_SETTINGS, {
+      fontSizePt: 10,
+      lineSpacingRatio: 2.0,
+    });
+
+    expect(lines10pt).toBeGreaterThan(lines20pt);
+    expect(lines10pt).toBeGreaterThan(linesWideSpacing);
+    // Roughly half as many lines at double font size
+    expect(lines20pt).toBeLessThanOrEqual(Math.ceil(lines10pt / 2) + 1);
+
+    const wrap10pt = getWrapColumn(DEFAULT_PAGE_SETUP_SETTINGS, undefined, { fontSizePt: 10 });
+    const wrap20pt = getWrapColumn(DEFAULT_PAGE_SETUP_SETTINGS, undefined, { fontSizePt: 20 });
+    expect(wrap10pt).toBeGreaterThan(wrap20pt);
+
+    // Same document produces more pages at larger font size
+    const doc = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join('\n');
+    const pages10 = calculatePrintPages(doc, DEFAULT_PAGE_SETUP_SETTINGS, undefined, { fontSizePt: 10 });
+    const pages20 = calculatePrintPages(doc, DEFAULT_PAGE_SETUP_SETTINGS, undefined, { fontSizePt: 20 });
+    expect(pages20.length).toBeGreaterThan(pages10.length);
+  });
+
+  it('expands TAB to tab stop width when calculating line width and wrapping print lines (C14)', () => {
+    // 'A' (col 0->1), '\t' (col 1->4, width 3), 'BCD' (col 4->7) => total width 7
+    expect(getLineWidth('A\tBCD', 4)).toBe(7);
+    expect(getLineWidth('A\tBCD', 8)).toBe(11);
+
+    // In 5-column wrap with tabSize=4, 'A\tBCD' wraps into 'A   B' (5 cols) + 'CD' (2 cols)
+    const wrapped = wrapLineByWidth('A\tBCD', 5, 4);
+    expect(wrapped).toEqual(['A   B', 'CD']);
+
+    // calculatePrintPages passes customWrap (even small values like 5) and tabSize properly
+    const pages = calculatePrintPages('A\tBCD', DEFAULT_PAGE_SETUP_SETTINGS, 5, { tabSize: 4 });
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toEqual([
+      { lineNum: 1, text: 'A   B' },
+      { lineNum: 0, text: 'CD' },
+    ]);
+  });
+});

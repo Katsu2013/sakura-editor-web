@@ -8,32 +8,101 @@ export interface DecodedResult {
   hasBom: boolean;
 }
 
+export interface LosslessEncodingCheckResult {
+  lossless: boolean;
+  firstLossyChar?: string;
+  firstLossyIndex?: number;
+  lossyCount: number;
+}
+
+/**
+ * CP932 / JIS 間で同一バイト列に写像され意味的に欠落しない標準等価文字マッピング
+ * (例: 波ダッシュ U+301C -> 全角チルダ U+FF5E, マイナス記号 U+2212 -> 全角ハイフンマイナス U+FF0D 等)
+ */
+const CP932_CANONICAL_EQUIVALENTS: ReadonlyMap<number, number> = new Map<number, number>([
+  [0x301c, 0xff5e], // 〜 (WAVE DASH) <-> ～ (FULLWIDTH TILDE)
+  [0x2212, 0xff0d], // − (MINUS SIGN) <-> － (FULLWIDTH HYPHEN-MINUS)
+  [0x2016, 0x2225], // ‖ (DOUBLE VERTICAL LINE) <-> ∥ (PARALLEL TO)
+  [0x00a2, 0xffe0], // ¢ <-> ￠
+  [0x00a3, 0xffe1], // £ <-> ￡
+  [0x00ac, 0xffe2], // ¬ <-> ￢
+]);
+
+const SINGLE_CHAR_REPRESENTABLE_CACHE: Record<'SJIS' | 'EUCJP' | 'JIS', Map<number, boolean>> = {
+  SJIS: new Map<number, boolean>(),
+  EUCJP: new Map<number, boolean>(),
+  JIS: new Map<number, boolean>(),
+};
+
 export class CharEncoding {
   /**
-   * 単一 charCodeAt ループで主要な改行コードを高速・正確に判定する
-   * （先頭 '\n' や末尾 '\r' の見落とし・3回の正規表現全走査を排除）
+   * 本家サクラエディタ Ver. 2.4.3.7173 (HLP000285) 準拠:
+   * テキスト内で最初に出現した改行コードを採用し、改行がない場合は既定の CRLF とする
    */
   private static detectLineEnding(text: string): LineEnding {
-    let crlfCount = 0;
-    let lfCount = 0;
-    let crCount = 0;
     const len = text.length;
     for (let i = 0; i < len; i++) {
       const code = text.charCodeAt(i);
       if (code === 13) { // '\r'
-        if (i + 1 < len && text.charCodeAt(i + 1) === 10) {
-          crlfCount++;
-          i++;
-        } else {
-          crCount++;
-        }
-      } else if (code === 10) { // '\n'
-        lfCount++;
+        return i + 1 < len && text.charCodeAt(i + 1) === 10 ? 'CRLF' : 'CR';
+      }
+      if (code === 10) { // '\n'
+        return 'LF';
       }
     }
-    if (lfCount > crlfCount && lfCount > crCount) return 'LF';
-    if (crCount > crlfCount && crCount > lfCount) return 'CR';
     return 'CRLF';
+  }
+
+  /**
+   * 本家サクラエディタ Ver. 2.4.3.7173 の ECodeType 数値を CharacterEncoding へ変換する。
+   * 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(未サポート: null), 6=UTF-16BE
+   */
+  public static sakuraCodeTypeToEncoding(
+    codeType: number,
+    bom: boolean = false
+  ): CharacterEncoding | null {
+    switch (codeType) {
+      case 0:
+        return 'Shift_JIS';
+      case 1:
+        return 'ISO-2022-JP';
+      case 2:
+        return 'EUC-JP';
+      case 3:
+        return 'UTF-16LE';
+      case 4:
+        return bom ? 'UTF-8-BOM' : 'UTF-8';
+      case 5:
+        // ECodeType::CODE_UTF7 はブラウザ版未サポート
+        return null;
+      case 6:
+        return 'UTF-16BE';
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * CharacterEncoding を本家サクラエディタ Ver. 2.4.3.7173 の ECodeType 数値へ変換する。
+   */
+  public static encodingToSakuraCodeType(encoding: CharacterEncoding): number {
+    switch (encoding) {
+      case 'Shift_JIS':
+        return 0;
+      case 'ISO-2022-JP':
+        return 1;
+      case 'EUC-JP':
+        return 2;
+      case 'UTF-16LE':
+        return 3;
+      case 'UTF-8':
+      case 'UTF-8-BOM':
+        return 4;
+      case 'UTF-16BE':
+        return 6;
+      default:
+        return 0;
+    }
   }
 
   /**
@@ -58,19 +127,19 @@ export class CharEncoding {
     if (typeof TextDecoder !== 'undefined') {
       if (encoding === 'UTF-8' || encoding === 'UTF-8-BOM') {
         try {
-          return new TextDecoder('utf-8', { fatal: false }).decode(data);
+          return new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(data);
         } catch {
           // fallback below
         }
       } else if (encoding === 'UTF-16LE') {
         try {
-          return new TextDecoder('utf-16le', { fatal: false }).decode(data);
+          return new TextDecoder('utf-16le', { fatal: false, ignoreBOM: true }).decode(data);
         } catch {
           // fallback below
         }
       } else if (encoding === 'UTF-16BE') {
         try {
-          return new TextDecoder('utf-16be', { fatal: false }).decode(data);
+          return new TextDecoder('utf-16be', { fatal: false, ignoreBOM: true }).decode(data);
         } catch {
           // fallback below
         }
@@ -109,11 +178,12 @@ export class CharEncoding {
 
   /**
    * バイナリデータ（Uint8Array / ArrayBuffer）から文字コードと改行コードを自動判定してデコード
+   * ASCII のみ（BOM なし）の場合は fallbackEncoding（未指定時は 'UTF-8'）を採用する
    */
-  public static decode(buffer: Uint8Array): DecodedResult {
+  public static decode(buffer: Uint8Array, fallbackEncoding?: CharacterEncoding): DecodedResult {
     // 1. BOM チェック
     let hasBom = false;
-    let detectedEncoding: CharacterEncoding = 'UTF-8';
+    let detectedEncoding: CharacterEncoding = fallbackEncoding ?? 'UTF-8';
 
     if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
       hasBom = true;
@@ -145,8 +215,11 @@ export class CharEncoding {
           detectedEncoding = 'UTF-16BE';
           break;
         case 'UTF8':
-        default:
           detectedEncoding = 'UTF-8';
+          break;
+        case 'ASCII':
+        default:
+          detectedEncoding = fallbackEncoding ?? 'UTF-8';
           break;
       }
     }
@@ -237,38 +310,144 @@ export class CharEncoding {
       return encoded;
     }
 
+    // UTF-16LE / UTF-16BE は JS 内部表現から Uint8Array へ直接書き込み（中間 JS 配列確保ゼロ）
+    if (targetEncoding === 'UTF-16LE' || targetEncoding === 'UTF-16BE') {
+      const len = text.length;
+      const offset = addBom ? 2 : 0;
+      const result = new Uint8Array(len * 2 + offset);
+      if (targetEncoding === 'UTF-16LE') {
+        if (addBom) {
+          result[0] = 0xff;
+          result[1] = 0xfe;
+        }
+        for (let i = 0; i < len; i++) {
+          const code = text.charCodeAt(i);
+          const pos = offset + i * 2;
+          result[pos] = code & 0xff;
+          result[pos + 1] = code >>> 8;
+        }
+      } else {
+        if (addBom) {
+          result[0] = 0xfe;
+          result[1] = 0xff;
+        }
+        for (let i = 0; i < len; i++) {
+          const code = text.charCodeAt(i);
+          const pos = offset + i * 2;
+          result[pos] = code >>> 8;
+          result[pos + 1] = code & 0xff;
+        }
+      }
+      return result;
+    }
+
     const unicodeArray = Encoding.stringToCode(text);
     const converted = Encoding.convert(unicodeArray, {
       to: toEncoding,
       from: fromEncoding,
     });
 
-    if (addBom) {
-      if (targetEncoding === 'UTF-8-BOM' || targetEncoding === 'UTF-8') {
-        const result = new Uint8Array(converted.length + 3);
-        result[0] = 0xef;
-        result[1] = 0xbb;
-        result[2] = 0xbf;
-        result.set(converted, 3);
-        return result;
-      }
-      if (targetEncoding === 'UTF-16LE') {
-        const result = new Uint8Array(converted.length + 2);
-        result[0] = 0xff;
-        result[1] = 0xfe;
-        result.set(converted, 2);
-        return result;
-      }
-      if (targetEncoding === 'UTF-16BE') {
-        const result = new Uint8Array(converted.length + 2);
-        result[0] = 0xfe;
-        result[1] = 0xff;
-        result.set(converted, 2);
-        return result;
-      }
+    if (addBom && (targetEncoding === 'UTF-8-BOM' || targetEncoding === 'UTF-8')) {
+      const result = new Uint8Array(converted.length + 3);
+      result[0] = 0xef;
+      result[1] = 0xbb;
+      result[2] = 0xbf;
+      result.set(converted, 3);
+      return result;
     }
 
     return new Uint8Array(converted);
+  }
+
+  private static isBmpCodeRepresentable(code: number, toEnc: 'SJIS' | 'EUCJP' | 'JIS'): boolean {
+    if (code >= 0xd800 && code <= 0xdfff) return false;
+    if (code === 0x1b && toEnc === 'JIS') return false;
+    if (code < 0x80) return true;
+
+    const cache = SINGLE_CHAR_REPRESENTABLE_CACHE[toEnc];
+    const cached = cache.get(code);
+    if (cached !== undefined) return cached;
+
+    let ok = false;
+    try {
+      const encoded = Encoding.convert([code], { to: toEnc, from: 'UNICODE' });
+      if (encoded.length > 0 && !(encoded.length === 1 && encoded[0] === 0x3f)) {
+        const roundTrip = Encoding.convert(encoded, { to: 'UNICODE', from: toEnc });
+        if (roundTrip.length === 1) {
+          ok = roundTrip[0] === code || CP932_CANONICAL_EQUIVALENTS.get(code) === roundTrip[0];
+        }
+      }
+    } catch {
+      ok = false;
+    }
+
+    cache.set(code, ok);
+    return ok;
+  }
+
+  /**
+   * 指定エンコーディングで文字欠落が発生しないかを詳細に検査する。
+   * UTF-8 / UTF-8-BOM / UTF-16LE / UTF-16BE は常に lossless。
+   * Shift_JIS / EUC-JP / ISO-2022-JP は CP932 拡張文字・波ダッシュ等へ誤警告を出さず、
+   * 絵文字等の変換不能文字を確実に検出する。
+   */
+  public static checkLosslessEncoding(
+    text: string,
+    encoding: CharacterEncoding
+  ): LosslessEncodingCheckResult {
+    if (
+      encoding === 'UTF-8' ||
+      encoding === 'UTF-8-BOM' ||
+      encoding === 'UTF-16LE' ||
+      encoding === 'UTF-16BE'
+    ) {
+      return { lossless: true, lossyCount: 0 };
+    }
+
+    const toEnc: 'SJIS' | 'EUCJP' | 'JIS' =
+      encoding === 'EUC-JP' ? 'EUCJP' : encoding === 'ISO-2022-JP' ? 'JIS' : 'SJIS';
+
+    let lossyCount = 0;
+    let firstLossyChar: string | undefined;
+    let firstLossyIndex: number | undefined;
+    const len = text.length;
+
+    for (let i = 0; i < len; ) {
+      const code = text.charCodeAt(i);
+      // ASCII 高速スキップ (ISO-2022-JP の ESC=0x1B は除外)
+      if (code < 0x80 && (toEnc !== 'JIS' || code !== 0x1b)) {
+        i++;
+        continue;
+      }
+
+      const isSurrogatePair =
+        code >= 0xd800 &&
+        code <= 0xdbff &&
+        i + 1 < len &&
+        text.charCodeAt(i + 1) >= 0xdc00 &&
+        text.charCodeAt(i + 1) <= 0xdfff;
+      const step = isSurrogatePair ? 2 : 1;
+
+      const representable = !isSurrogatePair && CharEncoding.isBmpCodeRepresentable(code, toEnc);
+      if (!representable) {
+        if (lossyCount === 0) {
+          firstLossyChar = isSurrogatePair ? text.slice(i, i + 2) : text[i];
+          firstLossyIndex = i;
+        }
+        lossyCount++;
+      }
+      i += step;
+    }
+
+    if (lossyCount === 0) {
+      return { lossless: true, lossyCount: 0 };
+    }
+    return {
+      lossless: false,
+      firstLossyChar,
+      firstLossyIndex,
+      lossyCount,
+    };
   }
 
   /**
@@ -276,21 +455,7 @@ export class CharEncoding {
    * (Shift_JIS / EUC-JP / ISO-2022-JP で変換不能文字による破壊を防ぐ)
    */
   public static canEncodeLosslessly(text: string, targetEncoding: CharacterEncoding): boolean {
-    if (
-      targetEncoding === 'UTF-8' ||
-      targetEncoding === 'UTF-8-BOM' ||
-      targetEncoding === 'UTF-16LE' ||
-      targetEncoding === 'UTF-16BE'
-    ) {
-      return true;
-    }
-    try {
-      const encoded = this.encode(text, targetEncoding);
-      const decoded = this.decodeWithEncoding(encoded, targetEncoding);
-      return decoded.text === text;
-    } catch {
-      return false;
-    }
+    return CharEncoding.checkLosslessEncoding(text, targetEncoding).lossless;
   }
 
   /**

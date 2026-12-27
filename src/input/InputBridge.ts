@@ -1,8 +1,10 @@
 import type { Position } from '../core/buffer/types';
+import { normalizeShortcutCombo } from '../core/config/SakuraFunctionCodes';
 
 export interface InputBridgeHandlers {
   onInsertText: (text: string) => void;
   onDeleteChar: (direction: 'backspace' | 'delete') => void;
+  onDeleteWord?: (direction: 'left' | 'right') => void;
   onMoveCursor: (deltaLine: number, deltaCol: number, select: boolean, isBoxSelect: boolean) => void;
   onSetCursor: (pos: Position, select: boolean, isBoxSelect: boolean) => void;
   onBoxDrag: (startLine: number, endLine: number, startCol: number, endCol: number) => void;
@@ -38,6 +40,10 @@ export interface InputBridgeHandlers {
   onDeleteSelection?: () => void;
   /** 共通設定のカスタムキー割り当て取得（指定キーが上書きされている場合はグローバル側へ委譲） */
   getCustomKeyBindings?: () => Record<string, string> | undefined;
+  /** 共通設定の複数キー割り当て取得（1コマンド複数キー時のグローバル委譲用） */
+  getMultiKeyBindings?: () => Record<string, string[]> | undefined;
+  /** 共通設定で明示解除されたキー一覧（既定ショートカットの復活抑止用） */
+  getUnboundKeys?: () => string[] | undefined;
   /** 共通設定のホイール動作設定取得 */
   getWheelConfig?: () => { scrollLines: number; pageModifier: string; horizModifier: string } | undefined;
 }
@@ -233,21 +239,46 @@ export class InputBridge {
 
       if (this.isComposing || e.isComposing || e.keyCode === 229) return;
 
-      // 共通設定のカスタムキー割り当てで上書きされているキー組み合わせは App.tsx 側のグローバルハンドラへ委譲
+      // 共通設定のカスタムキー割り当てで上書きまたは明示解除されているキー組み合わせを判定
       const customBinds = this.handlers.getCustomKeyBindings?.();
-      if (customBinds && (isCtrl || isAlt || /^F\d+$/.test(e.key))) {
+      const multiBinds = this.handlers.getMultiKeyBindings?.();
+      const unboundKeys = this.handlers.getUnboundKeys?.();
+      if (
+        (customBinds || multiBinds || unboundKeys) &&
+        (isCtrl || isAlt || /^F\d+$|^Escape$|^Insert$|^Delete$/i.test(e.key))
+      ) {
         const parts: string[] = [];
         if (isCtrl) parts.push('Ctrl');
         if (isAlt) parts.push('Alt');
         if (isShift) parts.push('Shift');
-        const keyToken = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+        let keyToken = e.key;
+        if (keyToken === 'Escape') keyToken = 'Esc';
+        else if (keyToken === ' ') keyToken = 'Space';
+        else if (keyToken.length === 1) keyToken = keyToken.toUpperCase();
         parts.push(keyToken);
-        const comboUpper = parts.join('+').toUpperCase();
-        for (const boundVal of Object.values(customBinds)) {
-          if (boundVal && boundVal.replace(/ /g, '').toUpperCase() === comboUpper) {
-            // App.tsx のグローバルキーバインドで実行させるためここでは横取りしない
-            return;
+        const comboUpper = normalizeShortcutCombo(parts.join('+'));
+        if (multiBinds) {
+          for (const list of Object.values(multiBinds)) {
+            if (list.some((sc) => sc && normalizeShortcutCombo(sc) === comboUpper)) {
+              return;
+            }
           }
+        }
+        if (customBinds) {
+          for (const boundVal of Object.values(customBinds)) {
+            if (boundVal && normalizeShortcutCombo(boundVal) === comboUpper) {
+              // App.tsx のグローバルキーバインドで実行させるためここでは横取りしない
+              return;
+            }
+          }
+        }
+        if (
+          unboundKeys &&
+          unboundKeys.some((sc) => sc && normalizeShortcutCombo(sc) === comboUpper)
+        ) {
+          // 明示解除（0）されたキーは内蔵デフォルトを発火させない
+          e.preventDefault();
+          return;
         }
       }
 
@@ -368,6 +399,18 @@ export class InputBridge {
       if (e.key === 'Enter') {
         e.preventDefault();
         this.handlers.onInsertText('\n');
+        return;
+      }
+
+      // 単語単位削除 (Ctrl+Backspace / Ctrl+Delete)
+      if (isCtrl && !isAlt && e.key === 'Backspace') {
+        e.preventDefault();
+        this.handlers.onDeleteWord?.('left');
+        return;
+      }
+      if (isCtrl && !isAlt && e.key === 'Delete') {
+        e.preventDefault();
+        this.handlers.onDeleteWord?.('right');
         return;
       }
 

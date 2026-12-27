@@ -11,6 +11,7 @@ import {
 import { ALL_COMMANDS } from './CommandListDialog';
 import { PlatformService, type BackupItem } from '../../../core/platform/PlatformService';
 import { SakuraIni } from '../../../core/config/SakuraIni';
+import { normalizeShortcutCombo } from '../../../core/config/SakuraFunctionCodes';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 import {
@@ -759,7 +760,10 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
 
   // キー割り当て (*.key) エクスポート / インポート
   const handleExportKey = () => {
-    const content = SakuraIni.exportKeyBindingsToKey(data.keyBindings);
+    const content = SakuraIni.exportKeyBindingsToKey(data.keyBindings, {
+      multiKeyBindings: data.multiKeyBindings,
+      unboundKeys: data.unboundKeys,
+    });
     const blob = SakuraIni.createConfigBlob(content);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -778,13 +782,31 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
     }
     try {
       const text = await SakuraIni.readConfigFileText(file);
-      const parsed = SakuraIni.parseKeyBindingsFromKey(text);
+      const parsed = SakuraIni.parseKeyBindingsDetailed(text);
       if (!parsed) {
         alert('有効なキー割り当てファイル (.key) ではありません。');
         return;
       }
-      setData({ ...data, keyBindings: { ...data.keyBindings, ...parsed } });
-      alert(`キー割り当て (${Object.keys(parsed).length}件) をインポートしました。`);
+
+      const merged = SakuraIni.mergeImportedKeyBindings(
+        {
+          keyBindings: data.keyBindings,
+          multiKeyBindings: data.multiKeyBindings,
+          unboundKeys: data.unboundKeys,
+        },
+        parsed
+      );
+
+      setData({
+        ...data,
+        keyBindings: merged.keyBindings,
+        multiKeyBindings: merged.multiKeyBindings,
+        unboundKeys: merged.unboundKeys,
+      });
+      const totalAssigned = Object.values(parsed.multiKeyBindings).reduce((acc, arr) => acc + arr.length, 0);
+      alert(
+        `キー割り当て (${totalAssigned}件割り当て / ${parsed.unboundKeys.length}件解除) をインポートしました。`
+      );
     } catch {
       alert('キー割り当てファイルの読み込みに失敗しました。');
     } finally {
@@ -871,22 +893,61 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
 
   // キー割り当てハンドラ
   const handleAssignKey = () => {
-    if (!newShortcutInput.trim()) return;
+    const trimmed = newShortcutInput.trim();
+    if (!trimmed) return;
+    const normNew = normalizeShortcutCombo(trimmed);
+    const existingList =
+      data.multiKeyBindings?.[selectedKeyFunc] ||
+      (data.keyBindings[selectedKeyFunc] ? [data.keyBindings[selectedKeyFunc]] : []);
+    const nextList = existingList.some((k) => normalizeShortcutCombo(k) === normNew)
+      ? existingList
+      : [...existingList, trimmed];
+    const nextUnbound = (data.unboundKeys || []).filter(
+      (k) => normalizeShortcutCombo(k) !== normNew
+    );
     setData({
       ...data,
       keyBindings: {
         ...data.keyBindings,
-        [selectedKeyFunc]: newShortcutInput.trim(),
+        [selectedKeyFunc]: trimmed,
       },
+      multiKeyBindings: {
+        ...(data.multiKeyBindings || {}),
+        [selectedKeyFunc]: nextList,
+      },
+      unboundKeys: nextUnbound.length > 0 ? nextUnbound : undefined,
     });
   };
 
   const handleRemoveKey = () => {
     const nextBindings = { ...data.keyBindings };
-    delete nextBindings[selectedKeyFunc];
+    const nextMulti = data.multiKeyBindings ? { ...data.multiKeyBindings } : {};
+    const removedKeys: string[] = [];
+    if (nextMulti[selectedKeyFunc]) {
+      removedKeys.push(...nextMulti[selectedKeyFunc]);
+      delete nextMulti[selectedKeyFunc];
+    }
+    if (nextBindings[selectedKeyFunc]) {
+      removedKeys.push(nextBindings[selectedKeyFunc]);
+      delete nextBindings[selectedKeyFunc];
+    }
+    if (selectedCmd.shortcut) {
+      removedKeys.push(selectedCmd.shortcut);
+    }
+    const mergedUnbound = [...(data.unboundKeys || [])];
+    const seen = new Set(mergedUnbound.map(normalizeShortcutCombo));
+    for (const k of removedKeys) {
+      const u = normalizeShortcutCombo(k);
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        mergedUnbound.push(k);
+      }
+    }
     setData({
       ...data,
       keyBindings: nextBindings,
+      multiKeyBindings: Object.keys(nextMulti).length > 0 ? nextMulti : undefined,
+      unboundKeys: mergedUnbound.length > 0 ? mergedUnbound : undefined,
     });
     setNewShortcutInput('');
   };
@@ -896,6 +957,8 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
       setData({
         ...data,
         keyBindings: { ...DEFAULT_COMMON_SETTINGS.keyBindings },
+        multiKeyBindings: undefined,
+        unboundKeys: undefined,
       });
     }
   };
@@ -2770,7 +2833,35 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
               )}
 
               {/* ==================== 11. キー割り当て タブ ==================== */}
-              {activeTab === 'keybind' && (
+              {activeTab === 'keybind' && (() => {
+                const unboundUpper = new Set(
+                  (data.unboundKeys || []).map(normalizeShortcutCombo).filter(Boolean)
+                );
+                const assignedUpper = new Set<string>();
+                for (const list of Object.values(data.multiKeyBindings || {})) {
+                  for (const k of list) {
+                    const u = normalizeShortcutCombo(k);
+                    if (u) assignedUpper.add(u);
+                  }
+                }
+                for (const k of Object.values(data.keyBindings)) {
+                  const u = normalizeShortcutCombo(k);
+                  if (u) assignedUpper.add(u);
+                }
+                const resolveFallbackDefaultShortcut = (rawDefault: string): string => {
+                  if (!rawDefault) return '';
+                  const remaining = rawDefault
+                    .split('/')
+                    .map((s) => s.trim())
+                    .filter((part) => {
+                      if (!part) return false;
+                      const u = normalizeShortcutCombo(part);
+                      return !!u && !unboundUpper.has(u) && !assignedUpper.has(u);
+                    });
+                  return remaining.join(' / ');
+                };
+
+                return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                     <span>分類(C):</span>
@@ -2814,7 +2905,12 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       >
                         {filteredKeyCommands.map((f) => {
                           const isSel = f.id === selectedKeyFunc;
-                          const currentKey = data.keyBindings[f.id] || f.shortcut || '(なし)';
+                          const multiKeys = data.multiKeyBindings?.[f.id];
+                          const fallbackShortcut = resolveFallbackDefaultShortcut(f.shortcut);
+                          const currentKey =
+                            multiKeys && multiKeys.length > 0
+                              ? multiKeys.join(', ')
+                              : data.keyBindings[f.id] || fallbackShortcut || '(なし)';
                           return (
                             <div
                               key={f.id}
@@ -2829,7 +2925,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                               }}
                               onClick={() => {
                                 setSelectedKeyFunc(f.id);
-                                setNewShortcutInput(data.keyBindings[f.id] || f.shortcut || '');
+                                setNewShortcutInput(
+                                  data.keyBindings[f.id] || fallbackShortcut
+                                );
                               }}
                             >
                               <span>
@@ -2862,7 +2960,12 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                           <div style={{ fontSize: '11px' }}>
                             現在の割り当て:{' '}
                             <b style={{ color: '#0066cc' }}>
-                              {data.keyBindings[selectedKeyFunc] || selectedCmd.shortcut || '(なし)'}
+                              {(() => {
+                                const multiKeys = data.multiKeyBindings?.[selectedKeyFunc];
+                                if (multiKeys && multiKeys.length > 0) return multiKeys.join(', ');
+                                if (data.keyBindings[selectedKeyFunc]) return data.keyBindings[selectedKeyFunc];
+                                return resolveFallbackDefaultShortcut(selectedCmd.shortcut) || '(なし)';
+                              })()}
                             </b>
                           </div>
 
@@ -2924,7 +3027,8 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* ==================== 12. カスタムメニュー タブ ==================== */}
               {activeTab === 'custmenu' && (
@@ -3155,15 +3259,32 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                   }
                   try {
                     const text = await SakuraIni.readConfigFileText(file);
-                    const parsedWords = SakuraIni.parseKeywordsFromKwd(text);
+                    const parsedKwd = SakuraIni.parseKwdFile(text);
                     const existing = new Set(activeSet.keywords);
-                    const added = parsedWords.filter((w) => !existing.has(w));
-                    if (added.length > 0) {
+                    const added = parsedKwd.keywords.filter((w) => !existing.has(w));
+                    const caseChanged =
+                      parsedKwd.caseSensitive !== undefined &&
+                      parsedKwd.caseSensitive !== activeSet.caseSensitive;
+                    if (added.length > 0 || caseChanged) {
+                      const nextCaseSensitive =
+                        parsedKwd.caseSensitive !== undefined
+                          ? parsedKwd.caseSensitive
+                          : activeSet.caseSensitive;
                       const nextSets = data.keyword.sets.map((s) =>
-                        s.id === activeSet.id ? { ...s, keywords: [...s.keywords, ...added] } : s
+                        s.id === activeSet.id
+                          ? {
+                              ...s,
+                              caseSensitive: nextCaseSensitive,
+                              keywords: added.length > 0 ? [...s.keywords, ...added] : s.keywords,
+                            }
+                          : s
                       );
                       setData({ ...data, keyword: { ...data.keyword, sets: nextSets } });
-                      alert(`${added.length} 個のキーワード (.kwd) をインポートしました。`);
+                      const caseNote =
+                        parsedKwd.caseSensitive !== undefined
+                          ? `（英大文字小文字を区別: ${parsedKwd.caseSensitive ? 'ON' : 'OFF'}）`
+                          : '';
+                      alert(`${added.length} 個のキーワード (.kwd) をインポートしました。${caseNote}`);
                     } else {
                       alert('インポート可能な新しいキーワードは見つかりませんでした。');
                     }

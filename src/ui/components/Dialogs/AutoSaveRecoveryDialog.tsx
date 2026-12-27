@@ -1,9 +1,14 @@
 import React from 'react';
+import type { CharacterEncoding, LineEnding } from '../../../core/buffer/types';
 
 export interface AutoSaveItem {
   key: string;
+  docId?: string;
   title: string;
   text: string;
+  encoding?: CharacterEncoding;
+  lineEnding?: LineEnding;
+  hasBom?: boolean;
 }
 
 interface AutoSaveRecoveryDialogProps {

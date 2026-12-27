@@ -66,7 +66,7 @@ export class SymbolRenderer {
   }
 
   /**
-   * タブ文字記号（右矢印 ───>）を描画
+   * タブ文字記号（右矢印 ───> またはカスタム表示文字列）を描画
    */
   public static drawTab(
     ctx: CanvasRenderingContext2D,
@@ -74,12 +74,27 @@ export class SymbolRenderer {
     endX: number,
     y: number,
     lineHeight: number,
-    color: string = defaultSymbolColors.tabColor
+    color: string = defaultSymbolColors.tabColor,
+    tabViewString?: string
   ): void {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 1;
+
+    const trimmedCustom = tabViewString ? tabViewString.trimEnd() : '';
+    const trimmedBoth = trimmedCustom.trim();
+    if (trimmedBoth.length > 0 && trimmedBoth !== '→') {
+      const clipWidth = Math.max(1, endX - startX);
+      ctx.beginPath();
+      ctx.rect(Math.floor(startX), Math.floor(y), Math.ceil(clipWidth), Math.ceil(lineHeight));
+      ctx.clip();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(trimmedCustom, Math.floor(startX + 1), Math.floor(y + lineHeight * 0.78));
+      ctx.restore();
+      return;
+    }
 
     const midY = Math.floor(y + lineHeight / 2) + 0.5;
     const fromX = Math.floor(startX + 2);
@@ -100,6 +115,49 @@ export class SymbolRenderer {
       ctx.lineTo(toX - arrowSize, midY + arrowSize);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /**
+   * 制御文字 (0x00..0x1F (\t 除く), 0x7F) の可視記号を描画
+   */
+  public static drawControlChar(
+    ctx: CanvasRenderingContext2D,
+    code: number,
+    x: number,
+    y: number,
+    charWidth: number,
+    lineHeight: number,
+    color: string = '#ff8000'
+  ): void {
+    ctx.save();
+    const boxX = Math.floor(x + 0.5) + 0.5;
+    const boxY = Math.floor(y + Math.max(1, lineHeight * 0.14)) + 0.5;
+    const boxW = Math.max(4, Math.floor(charWidth - 2));
+    const boxH = Math.max(6, Math.floor(lineHeight * 0.72));
+
+    // 枠線 (控えめなボックス)
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.8;
+    ctx.globalAlpha = 0.65;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    // 内部グリフ (0x00..0x1F -> '@'..'_' / 0x7F -> '?'、極小幅時は中黒 '·')
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color;
+    const label =
+      charWidth < 6
+        ? '·'
+        : code === 0x7f
+          ? '?'
+          : code >= 0x00 && code <= 0x1f
+            ? String.fromCharCode(code + 0x40)
+            : '·';
+    const glyphSize = Math.max(7, Math.floor(Math.min(charWidth * 0.9, lineHeight * 0.56)));
+    ctx.font = `${glyphSize}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + charWidth / 2, y + lineHeight / 2 + 0.5);
     ctx.restore();
   }
 

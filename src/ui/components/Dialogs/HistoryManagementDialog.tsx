@@ -7,10 +7,16 @@ export interface HistoryItem {
   date?: string;
 }
 
+export const SAKURA_SEARCH_HISTORY_KEY = 'sakura_search_history';
+export const SAKURA_REPLACE_HISTORY_KEY = 'sakura_replace_history';
+export const SAKURA_RECENT_FOLDERS_KEY = 'sakura_recent_folders';
+export const SAKURA_RECENT_FILES_KEY = 'sakura_recent_files';
+
 interface HistoryManagementDialogProps {
   isOpen: boolean;
   onClose: () => void;
   recentFiles: string[];
+  onUpdateRecentFiles?: (nextFiles: string[]) => void;
   onOpenFile?: (path: string) => void;
 }
 
@@ -18,6 +24,7 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
   isOpen,
   onClose,
   recentFiles,
+  onUpdateRecentFiles,
   onOpenFile,
 }) => {
   const [activeTab, setActiveTab] = useState<'files' | 'folders' | 'search' | 'replace'>('files');
@@ -52,8 +59,8 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
     }));
     setFileList(files);
 
-    // フォルダー履歴のロード
-    const savedFolders = safeParseArray('sakura_history_folders', []);
+    // フォルダー履歴のロード (C34: 共通設定と同一キー sakura_recent_folders を参照)
+    const savedFolders = safeParseArray(SAKURA_RECENT_FOLDERS_KEY, []);
     const favFolders = safeParseArray('sakura_fav_folders', []);
     setFolderList(
       savedFolders.map((dir, idx) => ({
@@ -63,8 +70,8 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
       }))
     );
 
-    // 検索・置換履歴のロード
-    const savedSearch = safeParseArray('sakura_history_search', ['サクラエディタ', 'TextBuffer', 'function']);
+    // 検索・置換履歴のロード (C34: SearchDialog と同一キーを参照しハードコードダミーを廃止)
+    const savedSearch = safeParseArray(SAKURA_SEARCH_HISTORY_KEY, []);
     setSearchList(
       savedSearch.map((s, idx) => ({
         id: `s-${idx}-${s}`,
@@ -73,7 +80,7 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
       }))
     );
 
-    const savedReplace = safeParseArray('sakura_history_replace', ['Sakura Editor', 'TextBufferModel']);
+    const savedReplace = safeParseArray(SAKURA_REPLACE_HISTORY_KEY, []);
     setReplaceList(
       savedReplace.map((r, idx) => ({
         id: `r-${idx}-${r}`,
@@ -99,19 +106,30 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
   const updateCurrentList = (newList: HistoryItem[]) => {
     if (activeTab === 'files') {
       setFileList(newList);
+      const nextFiles = newList.map((item) => item.text);
       const favs = newList.filter((item) => item.isFavorite).map((item) => item.text);
-      localStorage.setItem('sakura_fav_files', JSON.stringify(favs));
+      try {
+        localStorage.setItem('sakura_fav_files', JSON.stringify(favs));
+        localStorage.setItem(SAKURA_RECENT_FILES_KEY, JSON.stringify(nextFiles));
+      } catch {}
+      onUpdateRecentFiles?.(nextFiles);
     } else if (activeTab === 'folders') {
       setFolderList(newList);
       const favs = newList.filter((item) => item.isFavorite).map((item) => item.text);
-      localStorage.setItem('sakura_fav_folders', JSON.stringify(favs));
-      localStorage.setItem('sakura_history_folders', JSON.stringify(newList.map((i) => i.text)));
+      try {
+        localStorage.setItem('sakura_fav_folders', JSON.stringify(favs));
+        localStorage.setItem(SAKURA_RECENT_FOLDERS_KEY, JSON.stringify(newList.map((i) => i.text)));
+      } catch {}
     } else if (activeTab === 'search') {
       setSearchList(newList);
-      localStorage.setItem('sakura_history_search', JSON.stringify(newList.map((i) => i.text)));
+      try {
+        localStorage.setItem(SAKURA_SEARCH_HISTORY_KEY, JSON.stringify(newList.map((i) => i.text)));
+      } catch {}
     } else {
       setReplaceList(newList);
-      localStorage.setItem('sakura_history_replace', JSON.stringify(newList.map((i) => i.text)));
+      try {
+        localStorage.setItem(SAKURA_REPLACE_HISTORY_KEY, JSON.stringify(newList.map((i) => i.text)));
+      } catch {}
     }
   };
 

@@ -13,37 +13,155 @@ export interface GrepReplaceTextResult {
   error?: string;
 }
 
+export interface CompiledGrepFileFilter {
+  readonly pattern: string;
+  readonly hasIncludePatterns: boolean;
+  matchesFile(filenameOrPath: string): boolean;
+  isFolderExcluded(folderNameOrPath: string): boolean;
+}
+
+function wildcardTokenToRegExp(token: string): RegExp | null {
+  const regexStr =
+    '^' +
+    token
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.') +
+    '$';
+  try {
+    return new RegExp(regexStr, 'i');
+  } catch {
+    return null;
+  }
+}
+
 /**
- * ファイル名パターン (例: "*.ts;*.tsx", "readme.*", "*.*") に一致するか判定する
+ * サクラエディタ Grep ファイルパターン文字列をトークン分割する（C09）。
+ * セミコロン・カンマ・空白区切り、およびダブルクォートで囲まれた空白付きパターンに対応。
+ */
+function tokenizeGrepPattern(rawPattern: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < rawPattern.length; i++) {
+    const ch = rawPattern[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (!inQuotes && (ch === ';' || ch === ',' || ch === ' ' || ch === '\t')) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+/**
+ * Grep ファイル・フォルダーパターンを 1 回だけ解析・コンパイルして再利用する（C09 / P10）。
+ * - `!パターン`: 除外ファイル指定（除外が優先）
+ * - `#パターン`: 除外フォルダー指定（除外が優先）
+ * - 通常パターン: 対象ファイル指定（省略時は全ファイル対象）
+ */
+export function compileGrepFileFilter(pattern: string): CompiledGrepFileFilter {
+  const trimmed = (pattern || '').trim();
+  const tokens = trimmed ? tokenizeGrepPattern(trimmed) : [];
+
+  const includeRegexes: RegExp[] = [];
+  const excludeFileRegexes: RegExp[] = [];
+  const excludeFolderRegexes: RegExp[] = [];
+  let matchAllIncluded = false;
+
+  for (const token of tokens) {
+    if (token.startsWith('!')) {
+      const sub = token.slice(1).trim();
+      if (sub) {
+        const re = wildcardTokenToRegExp(sub);
+        if (re) excludeFileRegexes.push(re);
+      }
+    } else if (token.startsWith('#')) {
+      const sub = token.slice(1).trim();
+      if (sub) {
+        const re = wildcardTokenToRegExp(sub);
+        if (re) excludeFolderRegexes.push(re);
+      }
+    } else if (token === '*' || token === '*.*') {
+      matchAllIncluded = true;
+    } else {
+      const re = wildcardTokenToRegExp(token);
+      if (re) includeRegexes.push(re);
+    }
+  }
+
+  const hasIncludePatterns = !matchAllIncluded && includeRegexes.length > 0;
+
+  const isFolderExcluded = (folderNameOrPath: string): boolean => {
+    if (excludeFolderRegexes.length === 0) return false;
+    const segments = folderNameOrPath.split(/[\\/]/).filter(Boolean);
+    for (const seg of segments) {
+      for (let i = 0; i < excludeFolderRegexes.length; i++) {
+        if (excludeFolderRegexes[i].test(seg)) return true;
+      }
+    }
+    return false;
+  };
+
+  const matchesFile = (filenameOrPath: string): boolean => {
+    const parts = filenameOrPath.split(/[\\/]/).filter(Boolean);
+    const baseName = parts.length > 0 ? parts[parts.length - 1] : filenameOrPath;
+
+    // 親フォルダーが除外指定に一致する場合は除外優先
+    if (excludeFolderRegexes.length > 0 && parts.length > 1) {
+      for (let p = 0; p < parts.length - 1; p++) {
+        for (let r = 0; r < excludeFolderRegexes.length; r++) {
+          if (excludeFolderRegexes[r].test(parts[p])) return false;
+        }
+      }
+    }
+
+    // 除外ファイル指定が優先
+    for (let i = 0; i < excludeFileRegexes.length; i++) {
+      if (excludeFileRegexes[i].test(baseName)) return false;
+    }
+
+    if (!hasIncludePatterns) return true;
+
+    for (let i = 0; i < includeRegexes.length; i++) {
+      if (includeRegexes[i].test(baseName)) return true;
+    }
+    return false;
+  };
+
+  return {
+    pattern: trimmed,
+    hasIncludePatterns,
+    matchesFile,
+    isFolderExcluded,
+  };
+}
+
+let cachedWildcardPattern: string | null = null;
+let cachedWildcardFilter: CompiledGrepFileFilter | null = null;
+
+/**
+ * ファイル名パターン (例: "*.ts;*.tsx", "*.cpp *.h !*.gen.cpp #node_modules") に一致するか判定する
  */
 export function matchesWildcardPattern(filename: string, pattern: string): boolean {
-  const trimmed = (pattern || '').trim();
-  if (!trimmed || trimmed === '*.*' || trimmed === '*') return true;
-
-  // パスが含まれている場合はベース名で比較
-  const baseName = filename.split(/[\\/]/).pop() || filename;
-  const patterns = trimmed
-    .split(/[;,]/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (patterns.length === 0) return true;
-
-  return patterns.some((p) => {
-    if (p === '*' || p === '*.*') return true;
-    const regexStr =
-      '^' +
-      p
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '.*')
-        .replace(/\?/g, '.') +
-      '$';
-    try {
-      return new RegExp(regexStr, 'i').test(baseName);
-    } catch {
-      return false;
-    }
-  });
+  const key = (pattern || '').trim();
+  if (!key || key === '*.*' || key === '*') return true;
+  if (cachedWildcardPattern !== key || !cachedWildcardFilter) {
+    cachedWildcardPattern = key;
+    cachedWildcardFilter = compileGrepFileFilter(key);
+  }
+  return cachedWildcardFilter.matchesFile(filename);
 }
 
 /**

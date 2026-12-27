@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SearchEngine, type SearchOptions } from '../../../core/search/SearchEngine';
 import {
-  matchesWildcardPattern,
+  compileGrepFileFilter,
   replaceTextForGrep,
   searchLinesForGrep,
+  type CompiledGrepFileFilter,
 } from '../../../core/search/GrepEngine';
 import { CharEncoding } from '../../../core/encoding/CharEncoding';
 import { MAX_GREP_FILE_SIZE_BYTES } from '../../../core/platform/FileLimits';
@@ -28,6 +29,10 @@ export interface GrepResultItem {
   column: number;
   encoding?: string;
   lineText: string;
+  /** C07: 検索元のタブ固有 ID（タブ検索時） */
+  tabId?: string;
+  /** C07: フォルダ検索時のファイルハンドル（未オープン時のオープン・同名識別用） */
+  fileHandle?: FileSystemFileHandle;
 }
 
 export interface GrepFolderSummary {
@@ -44,6 +49,13 @@ interface GrepDialogProps {
   isReplaceMode?: boolean;
   currentFileName: string;
   maxBackupGenerations?: number;
+  initialQuery?: string;
+  defaultMatchCase?: boolean;
+  defaultMatchWholeWord?: boolean;
+  defaultIsRegex?: boolean;
+  defaultSubFolders?: boolean;
+  searchHistoryMax?: number;
+  replaceHistoryMax?: number;
   onClose: () => void;
   onExecuteGrep: (
     params: GrepExecuteParams,
@@ -57,6 +69,13 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
   isReplaceMode = false,
   currentFileName,
   maxBackupGenerations = 5,
+  initialQuery,
+  defaultMatchCase = false,
+  defaultMatchWholeWord = false,
+  defaultIsRegex = false,
+  defaultSubFolders = true,
+  searchHistoryMax = 20,
+  replaceHistoryMax = 20,
   onClose,
   onExecuteGrep,
 }) => {
@@ -65,20 +84,53 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
   const [filePattern, setFilePattern] = useState('*.*');
   const [targetScope, setTargetScope] = useState<'all-tabs' | 'current-tab' | 'folder'>('all-tabs');
   const [folderPath, setFolderPath] = useState('(フォルダ選択ダイアログで指定)');
-  const [isRegex, setIsRegex] = useState(false);
-  const [matchCase, setMatchCase] = useState(false);
-  const [matchWholeWord, setMatchWholeWord] = useState(false);
-  const [subFolders, setSubFolders] = useState(true);
+  const [isRegex, setIsRegex] = useState(defaultIsRegex);
+  const [matchCase, setMatchCase] = useState(defaultMatchCase);
+  const [matchWholeWord, setMatchWholeWord] = useState(defaultMatchWholeWord);
+  const [subFolders, setSubFolders] = useState(defaultSubFolders);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  const [replaceHistory, setReplaceHistory] = useState<string[]>([]);
   const selectedDirHandleRef = useRef<any>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialQuery) setQuery(initialQuery);
+    setMatchCase(defaultMatchCase);
+    setMatchWholeWord(defaultMatchWholeWord);
+    setIsRegex(defaultIsRegex);
+    setSubFolders(defaultSubFolders);
+    try {
+      const sh = localStorage.getItem('sakura_search_history');
+      setSearchHistory(sh ? JSON.parse(sh) : []);
+      const rh = localStorage.getItem('sakura_replace_history');
+      setReplaceHistory(rh ? JSON.parse(rh) : []);
+    } catch {}
+  }, [isOpen, initialQuery, defaultMatchCase, defaultMatchWholeWord, defaultIsRegex, defaultSubFolders]);
+
   if (!isOpen) return null;
+
+  const saveGrepHistory = (q: string, r?: string) => {
+    try {
+      if (q) {
+        const nextSh = [q, ...searchHistory.filter((x) => x !== q)].slice(0, Math.max(1, searchHistoryMax || 20));
+        setSearchHistory(nextSh);
+        localStorage.setItem('sakura_search_history', JSON.stringify(nextSh));
+      }
+      if (isReplaceMode && r !== undefined && r !== '') {
+        const nextRh = [r, ...replaceHistory.filter((x) => x !== r)].slice(0, Math.max(1, replaceHistoryMax || 20));
+        setReplaceHistory(nextRh);
+        localStorage.setItem('sakura_replace_history', JSON.stringify(nextRh));
+      }
+    } catch {}
+  };
 
   const handleSearch = async () => {
     if (!query) {
       alert('検索条件を入力してください。');
       return;
     }
+    saveGrepHistory(query, replaceText);
 
     const searchOptions: SearchOptions = {
       query,
@@ -134,7 +186,17 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
             backedUpFileCount: 0,
           };
 
-          await scanDirectory(dirHandle, dirHandle.name, searchOptions, summary);
+          // C34: 選択フォルダーをフォルダー履歴へ記録
+          try {
+            const rawFolders = localStorage.getItem('sakura_recent_folders');
+            const prevFolders: string[] = rawFolders ? JSON.parse(rawFolders) : [];
+            const nextFolders = [dirHandle.name, ...prevFolders.filter((f) => f !== dirHandle.name)].slice(0, 20);
+            localStorage.setItem('sakura_recent_folders', JSON.stringify(nextFolders));
+          } catch {}
+
+          // C09 / P10: パターンを検索開始時に 1 回だけ解析・コンパイルして再利用
+          const compiledFilter = compileGrepFileFilter(filePattern);
+          await scanDirectory(dirHandle, dirHandle.name, searchOptions, summary, compiledFilter);
           setIsSearching(false);
           onClose();
           onExecuteGrep(
@@ -194,13 +256,15 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
     dirHandle: any,
     currentPath: string,
     options: SearchOptions,
-    summary: GrepFolderSummary
+    summary: GrepFolderSummary,
+    compiledFilter: CompiledGrepFileFilter
   ) => {
     for await (const entry of dirHandle.values()) {
       if (summary.results.length >= 2000 && !isReplaceMode) return;
 
       if (entry.kind === 'file') {
-        if (!matchesWildcardPattern(entry.name, filePattern)) continue;
+        const entryRelPath = `${currentPath}\\${entry.name}`;
+        if (!compiledFilter.matchesFile(entryRelPath)) continue;
         try {
           const file: File = await entry.getFile();
           if (file.size > MAX_GREP_FILE_SIZE_BYTES) {
@@ -220,7 +284,7 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
             if (repRes.replacedCount > 0 && repRes.newText !== decoded.text) {
               // Shift_JIS / EUC-JP / ISO-2022-JP 等で変換不能文字による文字化けが発生する場合は上書きを中止
               if (!CharEncoding.canEncodeLosslessly(repRes.newText, decoded.encoding)) {
-                summary.encodingSkippedFiles.push(`${currentPath}\\${entry.name} (${decoded.encoding})`);
+                summary.encodingSkippedFiles.push(`${entryRelPath} (${decoded.encoding})`);
                 summary.skippedFileCount++;
                 continue;
               }
@@ -238,7 +302,8 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
                 summary.backedUpFileCount++;
               }
 
-              const encoded = CharEncoding.encode(repRes.newText, decoded.encoding);
+              // S10: UTF-16 BOM 無しファイルの BOM 有無を保持してエンコード
+              const encoded = CharEncoding.encode(repRes.newText, decoded.encoding, { bom: decoded.hasBom });
               const writable = await entry.createWritable();
               await writable.write(encoded);
               await writable.close();
@@ -249,11 +314,12 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
                 if (summary.results.length >= 2000) break;
                 summary.results.push({
                   fileName: entry.name,
-                  filePath: `${currentPath}\\${entry.name}`,
+                  filePath: entryRelPath,
                   line: m.line,
                   column: m.column,
                   encoding: decoded.encoding,
                   lineText: m.lineText.trim(),
+                  fileHandle: entry,
                 });
               }
             }
@@ -263,11 +329,12 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
             for (const m of matches) {
               summary.results.push({
                 fileName: entry.name,
-                filePath: `${currentPath}\\${entry.name}`,
+                filePath: entryRelPath,
                 line: m.line,
                 column: m.column,
                 encoding: decoded.encoding,
                 lineText: m.lineText.trim(),
+                fileHandle: entry,
               });
               if (summary.results.length >= 2000) return;
             }
@@ -279,9 +346,10 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
         entry.kind === 'directory' &&
         subFolders &&
         !entry.name.startsWith('.') &&
-        entry.name !== 'node_modules'
+        entry.name !== 'node_modules' &&
+        !compiledFilter.isFolderExcluded(entry.name)
       ) {
-        await scanDirectory(entry, `${currentPath}\\${entry.name}`, options, summary);
+        await scanDirectory(entry, `${currentPath}\\${entry.name}`, options, summary, compiledFilter);
       }
     }
   };
@@ -306,13 +374,20 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
               placeholder="検索する文字列または正規表現"
               autoFocus
+              list="sakura-grep-search-history"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSearch();
               }}
               style={{ flex: 1, padding: '3px 6px', border: '1px solid #7f9db9', backgroundColor: '#ffffff' }}
             />
+            <datalist id="sakura-grep-search-history">
+              {searchHistory.map((item, idx) => (
+                <option key={idx} value={item} />
+              ))}
+            </datalist>
           </div>
 
           {/* 置換後文字列 (置換モード時) */}
@@ -324,11 +399,17 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
                 value={replaceText}
                 onChange={(e) => setReplaceText(e.target.value)}
                 placeholder="置換後の文字列"
+                list="sakura-grep-replace-history"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleSearch();
                 }}
                 style={{ flex: 1, padding: '3px 6px', border: '1px solid #7f9db9', backgroundColor: '#ffffff' }}
               />
+              <datalist id="sakura-grep-replace-history">
+                {replaceHistory.map((item, idx) => (
+                  <option key={idx} value={item} />
+                ))}
+              </datalist>
             </div>
           )}
 

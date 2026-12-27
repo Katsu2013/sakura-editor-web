@@ -48,13 +48,32 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    // C36: 用紙サイズに応じた余白上下限バリデーション
+    const clampMargin = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0);
+    const dims: Record<string, { w: number; h: number }> = {
+      A4: { w: 210, h: 297 },
+      A3: { w: 297, h: 420 },
+      B5: { w: 182, h: 257 },
+      Letter: { w: 216, h: 279 },
+    };
+    const base = dims[paperSize] || dims.A4;
+    const pageW = orientation === 'landscape' ? base.h : base.w;
+    const pageH = orientation === 'landscape' ? base.w : base.h;
+    const mt = clampMargin(marginTop);
+    const mb = clampMargin(marginBottom);
+    const ml = clampMargin(marginLeft);
+    const mr = clampMargin(marginRight);
+    if (mt + mb >= pageH - 20 || ml + mr >= pageW - 20) {
+      alert('余白が大きすぎます。印字領域が確保できるよう余白を小さくしてください。');
+      return;
+    }
     onApply?.({
       paperSize,
       orientation,
-      marginTop,
-      marginBottom,
-      marginLeft,
-      marginRight,
+      marginTop: mt,
+      marginBottom: mb,
+      marginLeft: ml,
+      marginRight: mr,
       showLineNumbers,
       headerText,
       footerText,
@@ -128,6 +147,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 上(T):
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={marginTop}
                   onChange={(e) => setMarginTop(Number(e.target.value))}
                   style={{ width: '60px', marginLeft: '6px', padding: '2px', border: '1px solid #7f9db9' }}
@@ -137,6 +158,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 下(B):
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={marginBottom}
                   onChange={(e) => setMarginBottom(Number(e.target.value))}
                   style={{ width: '60px', marginLeft: '6px', padding: '2px', border: '1px solid #7f9db9' }}
@@ -146,6 +169,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 左(M):
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={marginLeft}
                   onChange={(e) => setMarginLeft(Number(e.target.value))}
                   style={{ width: '60px', marginLeft: '6px', padding: '2px', border: '1px solid #7f9db9' }}
@@ -155,6 +180,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 右(R):
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={marginRight}
                   onChange={(e) => setMarginRight(Number(e.target.value))}
                   style={{ width: '60px', marginLeft: '6px', padding: '2px', border: '1px solid #7f9db9' }}

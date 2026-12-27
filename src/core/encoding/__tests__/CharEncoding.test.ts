@@ -81,4 +81,144 @@ describe('CharEncoding', () => {
     const leWithBom = CharEncoding.encode('AB', 'UTF-16LE', { bom: true });
     expect(Array.from(leWithBom.slice(0, 2))).toEqual([0xff, 0xfe]);
   });
+
+  it('detects the first line break on mixed-EOL inputs per Sakura Editor spec (C15)', () => {
+    expect(CharEncoding.decode(CharEncoding.encode('A\r\nB\nC\n', 'UTF-8')).lineEnding).toBe('CRLF');
+    expect(CharEncoding.decode(CharEncoding.encode('A\rB\nC', 'UTF-8')).lineEnding).toBe('CR');
+    expect(CharEncoding.decode(CharEncoding.encode('A\nB\r\nC\r\n', 'UTF-8')).lineEnding).toBe('LF');
+    expect(CharEncoding.decode(CharEncoding.encode('no-newline', 'UTF-8')).lineEnding).toBe('CRLF');
+  });
+
+  it('maps authentic Sakura Editor ECodeType values (6=UTF-16BE, 5=UTF-7 unsupported) (C16)', () => {
+    expect(CharEncoding.sakuraCodeTypeToEncoding(0)).toBe('Shift_JIS');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(1)).toBe('ISO-2022-JP');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(2)).toBe('EUC-JP');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(3)).toBe('UTF-16LE');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(4, false)).toBe('UTF-8');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(4, true)).toBe('UTF-8-BOM');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(5)).toBeNull();
+    expect(CharEncoding.sakuraCodeTypeToEncoding(6)).toBe('UTF-16BE');
+    expect(CharEncoding.encodingToSakuraCodeType('UTF-16BE')).toBe(6);
+  });
+
+  it('checkLosslessEncoding detects unrepresentable chars without false warnings on CP932 & wave dash (S08)', () => {
+    // Unicode encodings are always lossless
+    for (const enc of ['UTF-8', 'UTF-8-BOM', 'UTF-16LE', 'UTF-16BE'] as const) {
+      expect(CharEncoding.checkLosslessEncoding('A😀B①㈱髙～〜', enc)).toEqual({
+        lossless: true,
+        lossyCount: 0,
+      });
+    }
+
+    // Valid CP932 extended characters and wave dash / fullwidth tilde should NOT trigger false warnings
+    const cp932Valid = '日本語①②㈱髙～〜－―?ABC123';
+    for (const enc of ['Shift_JIS', 'EUC-JP', 'ISO-2022-JP'] as const) {
+      expect(CharEncoding.checkLosslessEncoding(cp932Valid, enc)).toEqual({
+        lossless: true,
+        lossyCount: 0,
+      });
+      expect(CharEncoding.canEncodeLosslessly(cp932Valid, enc)).toBe(true);
+    }
+
+    // Unrepresentable emoji and astral characters must be caught with exact position and count
+    for (const enc of ['Shift_JIS', 'EUC-JP', 'ISO-2022-JP'] as const) {
+      const res = CharEncoding.checkLosslessEncoding('A😀B', enc);
+      expect(res).toEqual({
+        lossless: false,
+        firstLossyChar: '😀',
+        firstLossyIndex: 1,
+        lossyCount: 1,
+      });
+      expect(CharEncoding.canEncodeLosslessly('A😀B', enc)).toBe(false);
+
+      const multi = CharEncoding.checkLosslessEncoding('あ😀い🌸€', enc);
+      expect(multi.lossless).toBe(false);
+      expect(multi.firstLossyChar).toBe('😀');
+      expect(multi.firstLossyIndex).toBe(1);
+      expect(multi.lossyCount).toBe(3);
+    }
+  });
+
+  it('uses fallbackEncoding for pure ASCII buffers without BOM and preserves BOM in decodeWithEncoding(UTF-8) (C29)', () => {
+    const asciiBytes = new Uint8Array([0x48, 0x65, 0x6c, 0x6c, 0x6f]); // "Hello"
+
+    // Default fallback remains UTF-8 for backward compatibility
+    const defaultDecoded = CharEncoding.decode(asciiBytes);
+    expect(defaultDecoded.encoding).toBe('UTF-8');
+    expect(defaultDecoded.text).toBe('Hello');
+    expect(defaultDecoded.hasBom).toBe(false);
+
+    // Explicit fallbackEncoding applies to ASCII-only and empty buffers
+    const sjisFallback = CharEncoding.decode(asciiBytes, 'Shift_JIS');
+    expect(sjisFallback.encoding).toBe('Shift_JIS');
+    expect(sjisFallback.text).toBe('Hello');
+    expect(sjisFallback.hasBom).toBe(false);
+
+    const emptyFallback = CharEncoding.decode(new Uint8Array(0), 'EUC-JP');
+    expect(emptyFallback.encoding).toBe('EUC-JP');
+    expect(emptyFallback.text).toBe('');
+
+    // Explicit BOM still overrides fallbackEncoding
+    const utf8BomBytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x41]);
+    const bomAuto = CharEncoding.decode(utf8BomBytes, 'Shift_JIS');
+    expect(bomAuto.encoding).toBe('UTF-8-BOM');
+    expect(bomAuto.hasBom).toBe(true);
+    expect(bomAuto.text).toBe('A');
+
+    // decodeWithEncoding(..., 'UTF-8') must NOT silently strip leading BOM
+    const forcedUtf8 = CharEncoding.decodeWithEncoding(utf8BomBytes, 'UTF-8');
+    expect(forcedUtf8.hasBom).toBe(false);
+    expect(forcedUtf8.text).toBe('\uFEFFA');
+
+    // decodeWithEncoding(..., 'UTF-8-BOM') strips BOM and reports hasBom: true
+    const forcedUtf8Bom = CharEncoding.decodeWithEncoding(utf8BomBytes, 'UTF-8-BOM');
+    expect(forcedUtf8Bom.hasBom).toBe(true);
+    expect(forcedUtf8Bom.text).toBe('A');
+  });
+
+  it('encodes UTF-16LE and UTF-16BE natively with exact bytes for surrogate pairs and BOM on/off (P17 + S10)', () => {
+    const sample = 'Aあ😀'; // 'A' (0x0041), 'あ' (0x3042), '😀' (0xD83D 0xDE00)
+
+    const leNoBom = CharEncoding.encode(sample, 'UTF-16LE', { bom: false });
+    expect(Array.from(leNoBom)).toEqual([
+      0x41, 0x00,
+      0x42, 0x30,
+      0x3d, 0xd8,
+      0x00, 0xde,
+    ]);
+    expect(CharEncoding.decodeWithEncoding(leNoBom, 'UTF-16LE').text).toBe(sample);
+    expect(CharEncoding.decodeWithEncoding(leNoBom, 'UTF-16LE').hasBom).toBe(false);
+
+    const leBom = CharEncoding.encode(sample, 'UTF-16LE', { bom: true });
+    expect(Array.from(leBom)).toEqual([
+      0xff, 0xfe,
+      0x41, 0x00,
+      0x42, 0x30,
+      0x3d, 0xd8,
+      0x00, 0xde,
+    ]);
+    expect(CharEncoding.decode(leBom).text).toBe(sample);
+    expect(CharEncoding.decode(leBom).hasBom).toBe(true);
+
+    const beNoBom = CharEncoding.encode(sample, 'UTF-16BE', { bom: false });
+    expect(Array.from(beNoBom)).toEqual([
+      0x00, 0x41,
+      0x30, 0x42,
+      0xd8, 0x3d,
+      0xde, 0x00,
+    ]);
+    expect(CharEncoding.decodeWithEncoding(beNoBom, 'UTF-16BE').text).toBe(sample);
+    expect(CharEncoding.decodeWithEncoding(beNoBom, 'UTF-16BE').hasBom).toBe(false);
+
+    const beBom = CharEncoding.encode(sample, 'UTF-16BE', { bom: true });
+    expect(Array.from(beBom)).toEqual([
+      0xfe, 0xff,
+      0x00, 0x41,
+      0x30, 0x42,
+      0xd8, 0x3d,
+      0xde, 0x00,
+    ]);
+    expect(CharEncoding.decode(beBom).text).toBe(sample);
+    expect(CharEncoding.decode(beBom).hasBom).toBe(true);
+  });
 });

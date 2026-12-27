@@ -2,12 +2,35 @@ import { LayoutEngine, type VisualLineSpan } from './LayoutEngine';
 import type { TextBuffer } from '../buffer/TextBuffer';
 import type { Position, VisualPosition } from '../buffer/types';
 
+/** spread-splice でコールスタック上限に達しない安全な閾値 */
+const SPLICE_SAFE_LIMIT = 4096;
+
+function replaceArrayRange<T>(
+  target: T[],
+  start: number,
+  deleteCount: number,
+  inserted: T[]
+): T[] {
+  if (inserted.length <= SPLICE_SAFE_LIMIT) {
+    target.splice(start, deleteCount, ...inserted);
+    return target;
+  }
+  const next = new Array<T>(target.length - deleteCount + inserted.length);
+  let dst = 0;
+  for (let i = 0; i < start; i++) next[dst++] = target[i];
+  for (let i = 0; i < inserted.length; i++) next[dst++] = inserted[i];
+  for (let i = start + deleteCount; i < target.length; i++) next[dst++] = target[i];
+  return next;
+}
+
 export class LineMap {
   private spans: VisualLineSpan[] = [];
-  private logicalToSpanIndex: number[] = []; // 各論理行の最初のspanインデックス
+  private logicalToSpanIndex: number[] = []; // 各論理行の最初の span インデックス
   private maxVisualColumn: number = 0;
   private layoutEngine: LayoutEngine;
   private buffer: TextBuffer;
+  private syncedBufferVersion: number = -1;
+  private lastWindowColumns: number = 80;
 
   constructor(buffer: TextBuffer, layoutEngine: LayoutEngine) {
     this.buffer = buffer;
@@ -20,7 +43,37 @@ export class LineMap {
     return cols.length > 0 ? (cols[cols.length - 1] ?? 0) : 0;
   }
 
-  public rebuildAll(windowColumns: number = 80): void {
+  /**
+   * 1 つの VisualLineSpan の visualColumns 配列から、二分探索 O(log N) で
+   * 指定表示桁に最も近い文字インデックスを返す（P08）。
+   */
+  public static visualColToCharIndex(
+    visualColumns: number[],
+    startCharIndex: number,
+    visualCol: number
+  ): number {
+    const n = visualColumns.length - 1;
+    if (n <= 0) return startCharIndex;
+
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const midIdx = (lo + hi) >>> 1;
+      const midVal = (visualColumns[midIdx] + visualColumns[midIdx + 1]) * 0.5;
+      if (visualCol < midVal) {
+        hi = midIdx;
+      } else {
+        lo = midIdx + 1;
+      }
+    }
+    return startCharIndex + lo;
+  }
+
+  public getSyncedBufferVersion(): number {
+    return this.syncedBufferVersion;
+  }
+
+  public rebuildAll(windowColumns: number = this.lastWindowColumns): void {
     const totalLines = this.buffer.getLineCount();
     const newSpans: VisualLineSpan[] = [];
     const newLogicalMap: number[] = new Array(totalLines);
@@ -30,7 +83,8 @@ export class LineMap {
       newLogicalMap[l] = newSpans.length;
       const lineText = this.buffer.getLine(l);
       const lineSpans = this.layoutEngine.layoutLogicalLine(l, lineText, windowColumns);
-      for (const s of lineSpans) {
+      for (let i = 0; i < lineSpans.length; i++) {
+        const s = lineSpans[i];
         newSpans.push(s);
         const endCol = LineMap.getSpanEndColumn(s);
         if (endCol > maxCol) maxCol = endCol;
@@ -40,12 +94,191 @@ export class LineMap {
     this.spans = newSpans;
     this.logicalToSpanIndex = newLogicalMap;
     this.maxVisualColumn = maxCol;
+    this.lastWindowColumns = windowColumns;
+    this.syncedBufferVersion = this.buffer.getVersion();
+  }
+
+  /**
+   * 複数行の挿入・削除・置換を差分レイアウト更新する（P01）。
+   * 影響のある論理行のみを再折り返しし、後続の span.logicalLine と logicalToSpanIndex のみを調整する。
+   */
+  public applyLogicalLineChange(
+    startLine: number,
+    removedLogicalCount: number,
+    insertedLogicalCount: number,
+    windowColumns: number = this.lastWindowColumns
+  ): void {
+    const newTotalLines = this.buffer.getLineCount();
+    const oldTotalLines = this.logicalToSpanIndex.length;
+
+    if (
+      startLine < 0 ||
+      removedLogicalCount < 0 ||
+      insertedLogicalCount < 0 ||
+      startLine > oldTotalLines ||
+      startLine + removedLogicalCount > oldTotalLines ||
+      oldTotalLines - removedLogicalCount + insertedLogicalCount !== newTotalLines ||
+      windowColumns !== this.lastWindowColumns
+    ) {
+      this.rebuildAll(windowColumns);
+      return;
+    }
+
+    if (removedLogicalCount === 0 && insertedLogicalCount === 0) {
+      this.syncedBufferVersion = this.buffer.getVersion();
+      return;
+    }
+
+    const startSpanIdx =
+      startLine < oldTotalLines ? (this.logicalToSpanIndex[startLine] ?? this.spans.length) : this.spans.length;
+    const oldEndLogical = startLine + removedLogicalCount;
+    const endSpanIdx =
+      oldEndLogical < oldTotalLines
+        ? (this.logicalToSpanIndex[oldEndLogical] ?? this.spans.length)
+        : this.spans.length;
+    const oldSpanCount = endSpanIdx - startSpanIdx;
+
+    let oldMaxCol = 0;
+    for (let i = startSpanIdx; i < endSpanIdx; i++) {
+      const s = this.spans[i];
+      if (s) {
+        const endCol = LineMap.getSpanEndColumn(s);
+        if (endCol > oldMaxCol) oldMaxCol = endCol;
+      }
+    }
+
+    const insertedSpans: VisualLineSpan[] = [];
+    const insertedLogicalMap: number[] = new Array(insertedLogicalCount);
+    let newMaxCol = 0;
+
+    for (let offset = 0; offset < insertedLogicalCount; offset++) {
+      const logicalLine = startLine + offset;
+      insertedLogicalMap[offset] = startSpanIdx + insertedSpans.length;
+      const lineText = this.buffer.getLine(logicalLine);
+      const lineSpans = this.layoutEngine.layoutLogicalLine(logicalLine, lineText, windowColumns);
+      for (let i = 0; i < lineSpans.length; i++) {
+        const s = lineSpans[i];
+        insertedSpans.push(s);
+        const endCol = LineMap.getSpanEndColumn(s);
+        if (endCol > newMaxCol) newMaxCol = endCol;
+      }
+    }
+
+    const spanDelta = insertedSpans.length - oldSpanCount;
+    const logicalDelta = insertedLogicalCount - removedLogicalCount;
+
+    // 1. spans を安全に差分置換
+    this.spans = replaceArrayRange(this.spans, startSpanIdx, oldSpanCount, insertedSpans);
+
+    // 2. 後続スパンの logicalLine をシフト（再折り返し不要）
+    if (logicalDelta !== 0) {
+      const afterInsertedStart = startSpanIdx + insertedSpans.length;
+      for (let i = afterInsertedStart; i < this.spans.length; i++) {
+        this.spans[i].logicalLine += logicalDelta;
+      }
+    }
+
+    // 3. logicalToSpanIndex を安全に差分置換し、後続行の表示行オフセットを調整
+    this.logicalToSpanIndex = replaceArrayRange(
+      this.logicalToSpanIndex,
+      startLine,
+      removedLogicalCount,
+      insertedLogicalMap
+    );
+
+    if (spanDelta !== 0) {
+      for (let l = startLine + insertedLogicalCount; l < newTotalLines; l++) {
+        this.logicalToSpanIndex[l] += spanDelta;
+      }
+    }
+
+    // 4. maxVisualColumn を更新
+    if (newMaxCol >= this.maxVisualColumn) {
+      this.maxVisualColumn = newMaxCol;
+    } else if (oldMaxCol >= this.maxVisualColumn) {
+      let recomputedMax = 0;
+      for (let i = 0; i < this.spans.length; i++) {
+        const endCol = LineMap.getSpanEndColumn(this.spans[i]);
+        if (endCol > recomputedMax) recomputedMax = endCol;
+      }
+      this.maxVisualColumn = recomputedMax;
+    }
+
+    this.lastWindowColumns = windowColumns;
+    this.syncedBufferVersion = this.buffer.getVersion();
+  }
+
+  /**
+   * バッファの最新バージョンと同期する（マルチペイン間での差分レイアウト同期）。
+   * 変更があった場合は true、既に同期済みの場合は false を返す。
+   */
+  public syncBufferVersion(windowColumns: number = this.lastWindowColumns): boolean {
+    const currentVersion = this.buffer.getVersion();
+    if (currentVersion === this.syncedBufferVersion && windowColumns === this.lastWindowColumns) {
+      return false;
+    }
+
+    if (windowColumns !== this.lastWindowColumns) {
+      this.rebuildAll(windowColumns);
+      return true;
+    }
+
+    const deltas = this.buffer.getLineDeltasSince(this.syncedBufferVersion);
+    if (deltas === null) {
+      this.rebuildAll(windowColumns);
+      return true;
+    }
+
+    if (deltas.length === 0) {
+      this.syncedBufferVersion = currentVersion;
+      return false;
+    }
+
+    // 複数回の差分を単一の最小包含範囲へマージしてから applyLogicalLineChange で適用
+    let hasLineEdit = false;
+    let start = 0;
+    let oldEnd = 0;
+    let newEnd = 0;
+
+    for (let i = 0; i < deltas.length; i++) {
+      const d = deltas[i];
+      if (d.removedLogicalCount === 0 && d.insertedLogicalCount === 0) {
+        continue;
+      }
+      if (!hasLineEdit) {
+        start = d.startLine;
+        oldEnd = d.startLine + d.removedLogicalCount;
+        newEnd = d.startLine + d.insertedLogicalCount;
+        hasLineEdit = true;
+      } else {
+        if (d.startLine < start) {
+          start = d.startLine;
+        }
+        const dEnd = d.startLine + d.removedLogicalCount;
+        if (dEnd > newEnd) {
+          oldEnd += dEnd - newEnd;
+          newEnd = dEnd;
+        }
+        newEnd += d.insertedLogicalCount - d.removedLogicalCount;
+      }
+    }
+
+    if (!hasLineEdit) {
+      this.syncedBufferVersion = currentVersion;
+      return false;
+    }
+
+    this.applyLogicalLineChange(start, oldEnd - start, newEnd - start, windowColumns);
+    return true;
   }
 
   /**
    * 指定論理行のレイアウトのみを再計算して差分更新（高速タイピング用）
    */
-  public updateLogicalLine(logicalLine: number, windowColumns: number = 80): void {
+  public updateLogicalLine(
+    logicalLine: number,
+    windowColumns: number = this.lastWindowColumns
+  ): void {
     const totalLines = this.buffer.getLineCount();
     if (
       logicalLine < 0 ||
@@ -55,54 +288,7 @@ export class LineMap {
       this.rebuildAll(windowColumns);
       return;
     }
-
-    const startSpanIdx = this.logicalToSpanIndex[logicalLine] ?? 0;
-    const nextStartSpanIdx =
-      logicalLine + 1 < totalLines
-        ? (this.logicalToSpanIndex[logicalLine + 1] ?? this.spans.length)
-        : this.spans.length;
-    const oldSpanCount = nextStartSpanIdx - startSpanIdx;
-
-    let oldMaxCol = 0;
-    for (let i = startSpanIdx; i < nextStartSpanIdx; i++) {
-      const s = this.spans[i];
-      if (s) {
-        const endCol = LineMap.getSpanEndColumn(s);
-        if (endCol > oldMaxCol) oldMaxCol = endCol;
-      }
-    }
-
-    const lineText = this.buffer.getLine(logicalLine);
-    const newSpans = this.layoutEngine.layoutLogicalLine(logicalLine, lineText, windowColumns);
-    let newMaxCol = 0;
-    for (const s of newSpans) {
-      const endCol = LineMap.getSpanEndColumn(s);
-      if (endCol > newMaxCol) newMaxCol = endCol;
-    }
-    const delta = newSpans.length - oldSpanCount;
-
-    // spans を差分置換
-    this.spans.splice(startSpanIdx, oldSpanCount, ...newSpans);
-
-    // 後続の logicalToSpanIndex をオフセット更新
-    if (delta !== 0) {
-      for (let l = logicalLine + 1; l < totalLines; l++) {
-        if (this.logicalToSpanIndex[l] !== undefined) {
-          this.logicalToSpanIndex[l] += delta;
-        }
-      }
-    }
-
-    if (newMaxCol >= this.maxVisualColumn) {
-      this.maxVisualColumn = newMaxCol;
-    } else if (oldMaxCol >= this.maxVisualColumn) {
-      let recomputedMax = 0;
-      for (const s of this.spans) {
-        const endCol = LineMap.getSpanEndColumn(s);
-        if (endCol > recomputedMax) recomputedMax = endCol;
-      }
-      this.maxVisualColumn = recomputedMax;
-    }
+    this.applyLogicalLineChange(logicalLine, 1, 1, windowColumns);
   }
 
   public getVisualLineCount(): number {
@@ -118,7 +304,26 @@ export class LineMap {
   }
 
   /**
-   * 表示行 + 表示桁 (visualCol: 半角換算) から論理位置への変換
+   * 指定論理行に対応する表示行インデックス範囲 [startVisualLine, endVisualLine]（両端含む）を返す
+   */
+  public getLogicalLineSpanRange(
+    logicalLine: number
+  ): { startVisualLine: number; endVisualLine: number } {
+    if (this.spans.length === 0 || this.logicalToSpanIndex.length === 0) {
+      return { startVisualLine: 0, endVisualLine: 0 };
+    }
+    const line = Math.max(0, Math.min(logicalLine, this.logicalToSpanIndex.length - 1));
+    const startVisualLine = this.logicalToSpanIndex[line] ?? 0;
+    const nextStart =
+      line + 1 < this.logicalToSpanIndex.length
+        ? (this.logicalToSpanIndex[line + 1] ?? this.spans.length)
+        : this.spans.length;
+    const endVisualLine = Math.max(startVisualLine, nextStart - 1);
+    return { startVisualLine, endVisualLine };
+  }
+
+  /**
+   * 表示行 + 表示桁 (visualCol: 半角換算) から論理位置への変換（二分探索 O(log N)）
    */
   public visualToLogical(visualRow: number, visualCol: number): Position {
     if (this.spans.length === 0) return { line: 0, column: 0 };
@@ -131,19 +336,22 @@ export class LineMap {
       return { line: span.logicalLine, column: span.startCharIndex };
     }
 
-    // visualColumns 配列から最も近い文字インデックスを特定
-    let closestCharIdx = span.startCharIndex;
+    let closestCharIdx = LineMap.visualColToCharIndex(
+      span.visualColumns,
+      span.startCharIndex,
+      visualCol
+    );
 
-    for (let i = 0; i < span.visualColumns.length - 1; i++) {
-      const vStart = span.visualColumns[i];
-      const vEnd = span.visualColumns[i + 1];
-      const mid = (vStart + vEnd) / 2;
-
-      if (visualCol < mid) {
-        closestCharIdx = span.startCharIndex + i;
-        break;
-      }
-      closestCharIdx = span.startCharIndex + i + 1;
+    // サロゲートペアの下位サロゲートに着地した場合はペア直後の境界へ補正
+    if (
+      closestCharIdx > 0 &&
+      closestCharIdx < lineText.length &&
+      lineText.charCodeAt(closestCharIdx) >= 0xdc00 &&
+      lineText.charCodeAt(closestCharIdx) <= 0xdfff &&
+      lineText.charCodeAt(closestCharIdx - 1) >= 0xd800 &&
+      lineText.charCodeAt(closestCharIdx - 1) <= 0xdbff
+    ) {
+      closestCharIdx++;
     }
 
     return {
@@ -153,31 +361,29 @@ export class LineMap {
   }
 
   /**
-   * 論理位置から表示位置（表示行, 表示桁）への変換
+   * 論理位置から表示位置（表示行, 表示桁）への変換（折り返し行内を二分探索 O(log K)）
    */
   public logicalToVisual(pos: Position): VisualPosition {
-    const line = Math.max(0, Math.min(pos.line, this.buffer.getLineCount() - 1));
-    const firstSpanIdx = this.logicalToSpanIndex[line] ?? 0;
+    if (this.spans.length === 0) {
+      return { visualLine: 0, visualColumn: 0 };
+    }
 
-    let targetSpanIdx = firstSpanIdx;
-    let lastSpanIdxForLine = firstSpanIdx;
-    while (
-      targetSpanIdx < this.spans.length &&
-      this.spans[targetSpanIdx].logicalLine === line
-    ) {
-      const span = this.spans[targetSpanIdx];
-      lastSpanIdxForLine = targetSpanIdx;
-      if (pos.column >= span.startCharIndex && pos.column <= span.endCharIndex) {
-        const offset = pos.column - span.startCharIndex;
-        const vCol = span.visualColumns[offset] ?? 0;
-        return { visualLine: targetSpanIdx, visualColumn: vCol };
-      }
-      targetSpanIdx++;
+    const lineCount = this.buffer.getLineCount();
+    const line = Math.max(0, Math.min(pos.line, lineCount - 1));
+    const { startVisualLine: firstSpanIdx, endVisualLine: lastSpanIdxForLine } =
+      this.getLogicalLineSpanRange(line);
+
+    if (pos.column < 0) {
+      return { visualLine: firstSpanIdx, visualColumn: 0 };
+    }
+
+    const lastSpan = this.spans[lastSpanIdxForLine];
+    if (!lastSpan) {
+      return { visualLine: firstSpanIdx, visualColumn: 0 };
     }
 
     // フリーカーソル等で行末を超えている場合は最終スパン末尾桁＋超過分で返す
-    const lastSpan = this.spans[lastSpanIdxForLine];
-    if (lastSpan && pos.column > lastSpan.endCharIndex) {
+    if (pos.column > lastSpan.endCharIndex) {
       const endVCol = LineMap.getSpanEndColumn(lastSpan);
       return {
         visualLine: lastSpanIdxForLine,
@@ -185,7 +391,37 @@ export class LineMap {
       };
     }
 
-    // 見つからなければ最初のspan
+    // 単一スパン高速パス
+    if (firstSpanIdx === lastSpanIdxForLine) {
+      const offset = pos.column - lastSpan.startCharIndex;
+      return { visualLine: firstSpanIdx, visualColumn: lastSpan.visualColumns[offset] ?? 0 };
+    }
+
+    // 複数折り返しスパンを二分探索: endCharIndex >= pos.column を満たす最小インデックスを特定
+    let lo = firstSpanIdx;
+    let hi = lastSpanIdxForLine;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.spans[mid].endCharIndex < pos.column) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+
+    const span = this.spans[lo];
+    if (span && pos.column >= span.startCharIndex && pos.column <= span.endCharIndex) {
+      const offset = pos.column - span.startCharIndex;
+      return { visualLine: lo, visualColumn: span.visualColumns[offset] ?? 0 };
+    }
+
     return { visualLine: firstSpanIdx, visualColumn: 0 };
+  }
+
+  /**
+   * logicalToVisual のエイリアス
+   */
+  public getVisualPos(pos: Position): VisualPosition {
+    return this.logicalToVisual(pos);
   }
 }

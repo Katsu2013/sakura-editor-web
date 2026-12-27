@@ -14,20 +14,31 @@ interface PrintDocumentProps {
   wrapColumn?: number;
   fontFamily?: string;
   fontSize?: number;
+  tabSize?: number;
+  enabled?: boolean;
 }
 
-export const PrintDocument: React.FC<PrintDocumentProps> = ({
+export const PrintDocument: React.FC<PrintDocumentProps> = React.memo(({
   buffer,
   title,
   pageSetup,
   wrapColumn,
   fontFamily = '"MS Gothic", "BIZ UDGothic", "Courier New", monospace',
   fontSize = 10,
+  tabSize = 4,
+  enabled = true,
 }) => {
+  const bufferVersion = buffer.getVersion();
   const pages = useMemo(() => {
-    return calculatePrintPages(buffer.getText(), pageSetup, wrapColumn);
-  }, [buffer, pageSetup, wrapColumn]);
+    if (!enabled) return [];
+    void bufferVersion;
+    return calculatePrintPages(buffer.getText(), pageSetup, wrapColumn, {
+      fontSizePt: fontSize,
+      tabSize,
+    });
+  }, [enabled, buffer, bufferVersion, pageSetup, wrapColumn, fontSize, tabSize]);
 
+  if (!enabled) return null;
   const targetEl = typeof document !== 'undefined' ? document.getElementById('sakura-print-area') : null;
   if (!targetEl) return null;
 
@@ -102,4 +113,4 @@ export const PrintDocument: React.FC<PrintDocumentProps> = ({
   );
 
   return ReactDOM.createPortal(content, targetEl);
-};
+});

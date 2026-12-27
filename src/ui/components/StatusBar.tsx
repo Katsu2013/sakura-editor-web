@@ -10,11 +10,15 @@ export interface StatusBarConfig {
   showLineEnding?: boolean;
   showCharCode?: boolean;
   showInsOvr?: boolean;
+  showZoom?: boolean;
+  showMacroRec?: boolean;
 }
 
 interface StatusBarProps {
   cursor: Position;
   visualCol: number;
+  displayLineNumber?: number;
+  lineNumberType?: 'logical' | 'visual';
   totalLines: number;
   selectedChars: number;
   selectedLines: number;
@@ -39,6 +43,8 @@ interface StatusBarProps {
 export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   cursor,
   visualCol,
+  displayLineNumber,
+  lineNumberType = 'logical',
   totalLines,
   selectedChars,
   selectedLines,
@@ -67,6 +73,9 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   const showEncoding = config.showEncoding !== false;
   const showInsOvr = config.showInsOvr !== false;
   const showCharCount = config.showCharCount !== false;
+  const showZoom = config.showZoom !== false;
+  const showMacroRec = config.showMacroRec !== false;
+  const resolvedLineNumber = displayLineNumber !== undefined ? displayLineNumber : cursor.line + 1;
 
   return (
     <div
@@ -127,15 +136,21 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div
           className="sakura-status-panel"
           style={{
-            width: '90px',
+            minWidth: '90px',
+            padding: '0 4px',
             textAlign: 'center',
             color: '#000000',
             cursor: onPositionClick ? 'pointer' : 'default',
+            whiteSpace: 'nowrap',
           }}
           onClick={onPositionClick}
-          title="クリックして指定行へジャンプ (Ctrl+J)"
+          title={
+            lineNumberType === 'visual'
+              ? '表示行番号 - クリックして指定行へジャンプ (Ctrl+J)'
+              : 'クリックして指定行へジャンプ (Ctrl+J)'
+          }
         >
-          {cursor.line + 1}行  {visualCol + 1}桁
+          {resolvedLineNumber}行  {visualCol + 1}桁
         </div>
       )}
 
@@ -156,13 +171,14 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         </div>
       )}
 
-      {/* 4. 文字コード値 (サクラエディタ標準: 16進文字コード表示) */}
+      {/* 4. 文字コード値 (サクラエディタ標準: 16進文字コード表示、絵文字 U+1F338 ('🌸') も省略せず表示) */}
       {showCharCode && (
         <div
           className="sakura-status-panel"
           style={{
-            minWidth: '96px',
-            padding: '0 4px',
+            minWidth: '100px',
+            flexShrink: 0,
+            padding: '0 6px',
             textAlign: 'center',
             color: '#000000',
             fontSize: '10px',
@@ -192,20 +208,22 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       )}
 
       {/* 6. REC (マクロ記録状態) - クリックで記録トグル */}
-      <div
-        className="sakura-status-panel"
-        style={{
-          width: '46px',
-          textAlign: 'center',
-          color: isRecordingMacro ? '#cc0000' : '#a0a0a0',
-          fontWeight: isRecordingMacro ? 'bold' : 'normal',
-          cursor: onMacroRecClick ? 'pointer' : 'default',
-        }}
-        onClick={onMacroRecClick}
-        title="クリックしてキーマクロ記録を開始/停止 (Ctrl+Shift+M)"
-      >
-        REC
-      </div>
+      {showMacroRec && (
+        <div
+          className="sakura-status-panel"
+          style={{
+            width: '46px',
+            textAlign: 'center',
+            color: isRecordingMacro ? '#cc0000' : '#a0a0a0',
+            fontWeight: isRecordingMacro ? 'bold' : 'normal',
+            cursor: onMacroRecClick ? 'pointer' : 'default',
+          }}
+          onClick={onMacroRecClick}
+          title="クリックしてキーマクロ記録を開始/停止 (Ctrl+Shift+M)"
+        >
+          REC
+        </div>
+      )}
 
       {/* 7. 挿入/上書きモード (サクラエディタ標準: 挿入 / 上書) */}
       {showInsOvr && (
@@ -226,19 +244,21 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       )}
 
       {/* 8. ズーム倍率 (100%) */}
-      <div
-        className="sakura-status-panel"
-        style={{
-          width: '50px',
-          textAlign: 'center',
-          color: '#000000',
-          cursor: onZoomClick ? 'pointer' : 'default',
-        }}
-        onClick={onZoomClick}
-        title="クリックして拡大率を変更"
-      >
-        {zoomPercent}%
-      </div>
+      {showZoom && (
+        <div
+          className="sakura-status-panel"
+          style={{
+            width: '50px',
+            textAlign: 'center',
+            color: '#000000',
+            cursor: onZoomClick ? 'pointer' : 'default',
+          }}
+          onClick={onZoomClick}
+          title="クリックして拡大率を変更"
+        >
+          {zoomPercent}%
+        </div>
+      )}
 
       {/* 9. 右端リサイズグリップ (Windows標準外観) */}
       <div

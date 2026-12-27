@@ -68,6 +68,8 @@ export interface SyntaxRule {
   regexKeywords?: RegexKeywordRule[];
   highlightNumbers?: boolean;
   lineComments?: string[];
+  /** 各 lineComments 要素に対応する 0-based 開始桁制限 (-1 または未指定は任意桁) */
+  lineCommentColumns?: number[];
   blockComments?: BlockCommentRule[];
   stringDelimiters?: string[];
   multilineStrings?: string[];
@@ -538,7 +540,8 @@ export class SyntaxHighlighter {
   }
 
   /**
-   * サクラエディタ形式 (/pattern/flags) または生正規表現文字列を安全にコンパイルする
+   * サクラエディタ / bregonig 形式 (/pattern/flags, m<delim>pattern<delim>flags) または
+   * 生正規表現文字列を安全にコンパイルする
    */
   public static compileRegexKeywordPattern(rawPattern: string): RegExp | null {
     const trimmed = (rawPattern || '').trim();
@@ -551,16 +554,75 @@ export class SyntaxHighlighter {
 
     let source = trimmed;
     let flags = 'g';
+    let parsedDelimited = false;
 
-    // サクラエディタ形式: /pattern/k, /pattern/ki 等
-    const slashMatch = trimmed.match(/^\/(.+)\/([a-zA-Z]*)$/);
-    if (slashMatch) {
-      source = slashMatch[1];
-      const rawFlags = slashMatch[2];
+    const appendValidJsFlags = (rawFlags: string) => {
       // 'k' はサクラエディタの正規表現キーワード識別フラグのため除外し、JS 標準フラグのみ反映
       if (rawFlags.includes('i')) flags += 'i';
       if (rawFlags.includes('m')) flags += 'm';
       if (rawFlags.includes('u')) flags += 'u';
+      if (rawFlags.includes('s')) flags += 's';
+    };
+
+    const unescapeNonMetaDelim = (patternBody: string, delim: string): string => {
+      // 正規表現メタ文字・バックスラッシュはそのまま残し、# / ! @ 等の非メタ区切り文字のみアンエスケープ
+      if ('^$*+?.()|[]{}\\'.includes(delim)) {
+        return patternBody;
+      }
+      let out = '';
+      for (let idx = 0; idx < patternBody.length; idx++) {
+        const ch = patternBody[idx];
+        if (ch === '\\' && idx + 1 < patternBody.length) {
+          const next = patternBody[idx + 1];
+          if (next === delim) {
+            out += delim;
+            idx++;
+            continue;
+          }
+          out += ch + next;
+          idx++;
+          continue;
+        }
+        out += ch;
+      }
+      return out;
+    };
+
+    // 1. bregonig 形式: m<delim>...<delim>[flags] (任意非英数・非空白・非バックスラッシュ区切り)
+    if (trimmed.length >= 3 && trimmed[0] === 'm') {
+      const delim = trimmed[1];
+      if (/^[^a-zA-Z0-9\s\\]$/.test(delim)) {
+        let closeIdx = -1;
+        for (let pos = 2; pos < trimmed.length; pos++) {
+          const ch = trimmed[pos];
+          if (ch === '\\') {
+            pos++;
+            continue;
+          }
+          if (ch === delim) {
+            closeIdx = pos;
+            break;
+          }
+        }
+        if (closeIdx !== -1) {
+          const rawFlags = trimmed.slice(closeIdx + 1);
+          if (/^[a-zA-Z]*$/.test(rawFlags)) {
+            if (closeIdx === 2) return null; // m##k 等の空パターン
+            source = unescapeNonMetaDelim(trimmed.slice(2, closeIdx), delim);
+            appendValidJsFlags(rawFlags);
+            parsedDelimited = true;
+          }
+        }
+      }
+    }
+
+    // 2. サクラエディタ形式: /pattern/k, /pattern/ki 等
+    if (!parsedDelimited && trimmed[0] === '/') {
+      const slashMatch = trimmed.match(/^\/(.+)\/([a-zA-Z]*)$/);
+      if (slashMatch) {
+        source = slashMatch[1];
+        appendValidJsFlags(slashMatch[2]);
+      }
     }
 
     if (!source) return null;
@@ -620,6 +682,12 @@ export class SyntaxHighlighter {
     // 1. コメントスタイルは typeItem.commentStyle の設定のみを使用（未設定言語に勝手なコメントを混入しない）
     const blockComments: BlockCommentRule[] = [];
     const lineComments: string[] = [];
+    const lineCommentColumns: number[] = [];
+    const typeWithCols = typeItem as TypeSettingItem & {
+      lineCommentColumn1?: number;
+      lineCommentColumn2?: number;
+      lineCommentColumn3?: number;
+    };
     if (typeItem.commentStyle) {
       const cs = typeItem.commentStyle;
       if (cs.block1?.start && cs.block1?.end) {
@@ -630,10 +698,16 @@ export class SyntaxHighlighter {
           blockComments.push({ start: cs.block2.start, end: cs.block2.end });
         }
       }
-      const customLines = [cs.line1, cs.line2, cs.line3].filter(Boolean) as string[];
-      for (const cl of customLines) {
-        if (!lineComments.includes(cl)) {
-          lineComments.push(cl);
+      const customLinePairs: Array<{ prefix?: string; col: number }> = [
+        { prefix: cs.line1, col: typeWithCols.lineCommentColumn1 ?? -1 },
+        { prefix: cs.line2, col: typeWithCols.lineCommentColumn2 ?? -1 },
+        { prefix: cs.line3, col: typeWithCols.lineCommentColumn3 ?? -1 },
+      ];
+      for (const pair of customLinePairs) {
+        if (!pair.prefix) continue;
+        if (!lineComments.some((existing, idx) => existing === pair.prefix && lineCommentColumns[idx] === pair.col)) {
+          lineComments.push(pair.prefix);
+          lineCommentColumns.push(pair.col);
         }
       }
     }
@@ -687,6 +761,7 @@ export class SyntaxHighlighter {
       keywords: new Set<string>(),
       keywords2: undefined,
       lineComments,
+      lineCommentColumns,
       blockComments,
       stringDelimiters,
       multilineStrings,
@@ -880,6 +955,7 @@ export class SyntaxHighlighter {
 
     // 後方互換性のためルール定義のコメント・区切り文字を正規化
     const lineComments = rule?.lineComments || (rule?.lineComment ? [rule.lineComment] : []);
+    const lineCommentColumns = rule?.lineCommentColumns;
     const blockComments = rule?.blockComments || (rule?.blockCommentStart && rule?.blockCommentEnd ? [{ start: rule.blockCommentStart, end: rule.blockCommentEnd }] : []);
     const stringDelims = rule?.stringDelimiters !== undefined ? rule.stringDelimiters : [];
     const multilineDelims = rule?.multilineStrings || [];
@@ -890,14 +966,18 @@ export class SyntaxHighlighter {
     const highlightNumbers = rule?.highlightNumbers !== false;
 
     // 正規表現キーワードの行内マッチ区間を事前収集（コンパイル済み RegExp を lastIndex=0 で再利用）
+    // occupied を start 昇順の非重複配列として維持し、2ポインタ走査＋線形マージで O(N^2) を解消する
     const regexMatchByStart = new Map<number, { end: number; tokenType: TokenType }>();
     if (rule?.regexKeywords && rule.regexKeywords.length > 0 && text.length > 0) {
-      const occupied: Array<{ start: number; end: number }> = [];
+      let occupied: Array<{ start: number; end: number }> = [];
       for (const rk of rule.regexKeywords) {
         const rx = rk.regex;
         rx.lastIndex = 0;
         let match: RegExpExecArray | null;
         let guard = 0;
+        let occIdx = 0;
+        const occLen = occupied.length;
+        let added: Array<{ start: number; end: number }> | null = null;
         while ((match = rx.exec(text)) !== null && guard < 1000) {
           guard++;
           const mStart = match.index;
@@ -906,13 +986,36 @@ export class SyntaxHighlighter {
             rx.lastIndex = mStart + 1;
             continue;
           }
-          const overlaps = occupied.some((o) => mStart < o.end && mEnd > o.start);
+          while (occIdx < occLen && occupied[occIdx].end <= mStart) {
+            occIdx++;
+          }
+          const overlaps = occIdx < occLen && occupied[occIdx].start < mEnd;
           if (!overlaps) {
-            occupied.push({ start: mStart, end: mEnd });
+            if (!added) added = [];
+            added.push({ start: mStart, end: mEnd });
             regexMatchByStart.set(mStart, { end: mEnd, tokenType: rk.tokenType });
           }
         }
         rx.lastIndex = 0;
+        if (added && added.length > 0) {
+          if (occLen === 0) {
+            occupied = added;
+          } else {
+            const merged: Array<{ start: number; end: number }> = [];
+            let a = 0;
+            let b = 0;
+            while (a < occLen && b < added.length) {
+              if (occupied[a].start < added[b].start) {
+                merged.push(occupied[a++]);
+              } else {
+                merged.push(added[b++]);
+              }
+            }
+            while (a < occLen) merged.push(occupied[a++]);
+            while (b < added.length) merged.push(added[b++]);
+            occupied = merged;
+          }
+        }
       }
     }
 
@@ -978,20 +1081,11 @@ export class SyntaxHighlighter {
       }
       if (matchedBlock) continue;
 
-      // 3.2. 行コメントの判定
-      let matchedLineComment = false;
-      for (const lc of lineComments) {
-        const isRem = lc.toLowerCase().startsWith('rem') || lc === '::';
-        const matches = isRem
-          ? text.substring(i).toLowerCase().startsWith(lc.toLowerCase())
-          : text.startsWith(lc, i);
-
-        if (matches) {
-          tokens.push({ type: 'comment', start: i, end: len });
-          return { tokens, nextState };
-        }
+      // 3.2. 行コメントの判定 (O(1) 比較 + REM 単語境界 + 桁制限対応)
+      if (SyntaxHighlighter.matchLineCommentAt(text, i, lineComments, lineCommentColumns)) {
+        tokens.push({ type: 'comment', start: i, end: len });
+        return { tokens, nextState };
       }
-      if (matchedLineComment) break;
 
       // 3.3. 複数行文字列の判定
       let matchedMultiline = false;
@@ -1111,12 +1205,21 @@ export class SyntaxHighlighter {
       }
 
       // 3.8. 数値（プログラミング言語タイプかつカラー表示 ON の場合のみ）
-      if (highlightNumbers && /[0-9]/.test(text[i])) {
+      if (highlightNumbers && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57) {
         const start = i;
-        while (i < len && /[0-9a-fA-FxX.eE_]/.test(text[i])) {
-          i++;
+        const numEnd = SyntaxHighlighter.scanNumericLiteral(text, start);
+        if (numEnd > start) {
+          tokens.push({ type: 'number', start, end: numEnd });
+          i = numEnd;
+          continue;
         }
-        tokens.push({ type: 'number', start, end: i });
+        // 不正サフィックス付き数値様トークン (例: 123abcdef, 10em, 0x10g) は識別子境界まで通常テキスト
+        let badEnd = start + 1;
+        while (badEnd < len && SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(badEnd))) {
+          badEnd++;
+        }
+        tokens.push({ type: 'text', start, end: badEnd });
+        i = badEnd;
         continue;
       }
 
@@ -1161,9 +1264,365 @@ export class SyntaxHighlighter {
     return { tokens, nextState };
   }
 
+  private static isAsciiDigit(code: number): boolean {
+    return code >= 48 && code <= 57;
+  }
+
+  private static isAsciiHexDigit(code: number): boolean {
+    return (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 70) ||
+      (code >= 97 && code <= 102)
+    );
+  }
+
+  private static isAsciiIdentChar(code: number): boolean {
+    return (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 95
+    );
+  }
+
+  /**
+   * 位置 i での行コメント一致判定 (O(1) 比較 / Batch REM 単語境界＆直後空白・行末 / 桁指定対応)
+   */
+  private static matchLineCommentAt(
+    text: string,
+    i: number,
+    lineComments: string[],
+    lineCommentColumns?: number[]
+  ): boolean {
+    const len = text.length;
+    for (let idx = 0; idx < lineComments.length; idx++) {
+      const lc = lineComments[idx];
+      if (!lc) continue;
+      const reqCol = lineCommentColumns && idx < lineCommentColumns.length ? lineCommentColumns[idx] : -1;
+      if (reqCol >= 0 && i !== reqCol) continue;
+
+      const lcLen = lc.length;
+      if (
+        (lcLen === 3 || (lcLen === 4 && lc.charCodeAt(3) === 32)) &&
+        (lc.charCodeAt(0) | 32) === 114 && // 'r'
+        (lc.charCodeAt(1) | 32) === 101 && // 'e'
+        (lc.charCodeAt(2) | 32) === 109    // 'm'
+      ) {
+        // 先行文字が識別子なら REM ではない
+        if (i > 0 && SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(i - 1))) continue;
+        if (i + 3 > len) continue;
+        if (
+          (text.charCodeAt(i) | 32) !== 114 ||
+          (text.charCodeAt(i + 1) | 32) !== 101 ||
+          (text.charCodeAt(i + 2) | 32) !== 109
+        ) {
+          continue;
+        }
+        // REM の直後は行末または半角空白/タブのみ許可 (remove_file.txt 等の誤検出を防止)
+        if (i + 3 === len) return true;
+        const nextCode = text.charCodeAt(i + 3);
+        if (nextCode === 32 || nextCode === 9) return true;
+        continue;
+      }
+
+      if (text.startsWith(lc, i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 位置 start の数値リテラル終端を返す。不正な数値（例: 123abcdef, 10em, 0x10g）は -1 を返す。
+   */
+  private static scanNumericLiteral(text: string, start: number): number {
+    const len = text.length;
+    if (start > 0 && SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(start - 1))) {
+      return -1;
+    }
+
+    const consumeIntSuffix = (pos: number): number => {
+      if (pos >= len) return pos;
+      const tail = text.slice(pos, pos + 4);
+      const m = tail.match(/^(?:[uU](?:[lL]{1,2})?|[lL]{1,2}[uU]?|n)(?![a-zA-Z0-9_])/);
+      return m ? pos + m[0].length : pos;
+    };
+
+    const consumeFloatSuffix = (pos: number): number => {
+      if (pos >= len) return pos;
+      const ch = text[pos];
+      if (
+        (ch === 'f' || ch === 'F' || ch === 'l' || ch === 'L') &&
+        (pos + 1 >= len || !SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(pos + 1)))
+      ) {
+        return pos + 1;
+      }
+      return pos;
+    };
+
+    // 1. 16 進リテラル: 0x / 0X
+    if (
+      text.charCodeAt(start) === 48 &&
+      start + 1 < len &&
+      (text.charCodeAt(start + 1) === 120 || text.charCodeAt(start + 1) === 88)
+    ) {
+      let p = start + 2;
+      if (p >= len || !SyntaxHighlighter.isAsciiHexDigit(text.charCodeAt(p))) return -1;
+      p++;
+      while (p < len) {
+        const c = text.charCodeAt(p);
+        if (SyntaxHighlighter.isAsciiHexDigit(c)) {
+          p++;
+        } else if (c === 95 && p + 1 < len && SyntaxHighlighter.isAsciiHexDigit(text.charCodeAt(p + 1))) {
+          p += 2;
+        } else {
+          break;
+        }
+      }
+      p = consumeIntSuffix(p);
+      if (p < len && SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(p))) return -1;
+      return p;
+    }
+
+    // 2. 2 進リテラル: 0b / 0B
+    if (
+      text.charCodeAt(start) === 48 &&
+      start + 1 < len &&
+      (text.charCodeAt(start + 1) === 98 || text.charCodeAt(start + 1) === 66)
+    ) {
+      let p = start + 2;
+      if (p >= len || (text.charCodeAt(p) !== 48 && text.charCodeAt(p) !== 49)) return -1;
+      p++;
+      while (p < len) {
+        const c = text.charCodeAt(p);
+        if (c === 48 || c === 49) {
+          p++;
+        } else if (c === 95 && p + 1 < len && (text.charCodeAt(p + 1) === 48 || text.charCodeAt(p + 1) === 49)) {
+          p += 2;
+        } else {
+          break;
+        }
+      }
+      p = consumeIntSuffix(p);
+      if (p < len && SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(p))) return -1;
+      return p;
+    }
+
+    // 3. 10 進リテラル (整数 / 小数 / 指数表記)
+    let p = start + 1;
+    let hasFractionOrExp = false;
+    while (p < len) {
+      const c = text.charCodeAt(p);
+      if (SyntaxHighlighter.isAsciiDigit(c)) {
+        p++;
+      } else if (c === 95 && p + 1 < len && SyntaxHighlighter.isAsciiDigit(text.charCodeAt(p + 1))) {
+        p += 2;
+      } else {
+        break;
+      }
+    }
+
+    // 小数部は最大 1 回、かつ '.' の直後が数字のときのみ
+    if (p + 1 < len && text.charCodeAt(p) === 46 && SyntaxHighlighter.isAsciiDigit(text.charCodeAt(p + 1))) {
+      hasFractionOrExp = true;
+      p += 2;
+      while (p < len) {
+        const c = text.charCodeAt(p);
+        if (SyntaxHighlighter.isAsciiDigit(c)) {
+          p++;
+        } else if (c === 95 && p + 1 < len && SyntaxHighlighter.isAsciiDigit(text.charCodeAt(p + 1))) {
+          p += 2;
+        } else {
+          break;
+        }
+      }
+    }
+
+    // 指数表記: e/E + 任意 [+-] + 1 桁以上の数字
+    if (p < len && (text.charCodeAt(p) === 101 || text.charCodeAt(p) === 69)) {
+      let expPos = p + 1;
+      if (expPos < len && (text.charCodeAt(expPos) === 43 || text.charCodeAt(expPos) === 45)) {
+        expPos++;
+      }
+      if (expPos < len && SyntaxHighlighter.isAsciiDigit(text.charCodeAt(expPos))) {
+        hasFractionOrExp = true;
+        p = expPos + 1;
+        while (p < len) {
+          const c = text.charCodeAt(p);
+          if (SyntaxHighlighter.isAsciiDigit(c)) {
+            p++;
+          } else if (c === 95 && p + 1 < len && SyntaxHighlighter.isAsciiDigit(text.charCodeAt(p + 1))) {
+            p += 2;
+          } else {
+            break;
+          }
+        }
+      }
+    }
+
+    p = hasFractionOrExp ? consumeFloatSuffix(p) : consumeIntSuffix(p);
+    if (p < len && SyntaxHighlighter.isAsciiIdentChar(text.charCodeAt(p))) return -1;
+    return p;
+  }
+
+  /**
+   * トークン配列を一切確保せずに複数行構文状態（ブロックコメント・複数行文字列）のみを高速遷移させる
+   */
+  public static scanLineStateOnly(
+    text: string,
+    rule?: SyntaxRule,
+    stateIn?: SyntaxLineState
+  ): SyntaxLineState {
+    const len = text.length;
+    let i = 0;
+    let blockCommentEnd = stateIn?.blockCommentEnd;
+    let multilineStringDelimiter = stateIn?.multilineStringDelimiter;
+
+    // 1. 継続中のブロックコメント
+    if (blockCommentEnd) {
+      const endIdx = text.indexOf(blockCommentEnd, 0);
+      if (endIdx === -1) {
+        return { blockCommentEnd };
+      }
+      i = endIdx + blockCommentEnd.length;
+      blockCommentEnd = undefined;
+    }
+
+    // 2. 継続中の複数行文字列
+    if (multilineStringDelimiter) {
+      const delim = multilineStringDelimiter;
+      const escMode = rule?.stringEscapeMode ?? 'backslash';
+      let foundEnd = -1;
+      if (delim.length === 1) {
+        let scan = i;
+        while (scan < len) {
+          if (escMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
+            scan += 2;
+            continue;
+          }
+          if (text[scan] === delim) {
+            if (escMode === 'double' && scan + 1 < len && text[scan + 1] === delim) {
+              scan += 2;
+              continue;
+            }
+            foundEnd = scan;
+            break;
+          }
+          scan++;
+        }
+      } else {
+        foundEnd = text.indexOf(delim, i);
+      }
+
+      if (foundEnd === -1) {
+        return { multilineStringDelimiter };
+      }
+      i = foundEnd + delim.length;
+      multilineStringDelimiter = undefined;
+    }
+
+    if (!rule) return {};
+
+    const blockComments =
+      rule.blockComments ||
+      (rule.blockCommentStart && rule.blockCommentEnd
+        ? [{ start: rule.blockCommentStart, end: rule.blockCommentEnd }]
+        : []);
+    const multilineDelims = rule.multilineStrings || [];
+    const stringDelims = rule.stringDelimiters !== undefined ? rule.stringDelimiters : [];
+    const stringLineOnly = rule.stringLineOnly ?? true;
+
+    // 新たに複数行状態を開始し得る構成要素が無ければ行内走査を省略
+    if (blockComments.length === 0 && multilineDelims.length === 0 && (stringLineOnly || stringDelims.length === 0)) {
+      return {};
+    }
+
+    const lineComments = rule.lineComments || (rule.lineComment ? [rule.lineComment] : []);
+    const lineCommentColumns = rule.lineCommentColumns;
+    const stringEscapeMode = rule.stringEscapeMode ?? 'backslash';
+    const stringEndLine = rule.stringEndLine ?? true;
+
+    while (i < len) {
+      // ブロックコメント開始
+      let matchedBlock = false;
+      for (let b = 0; b < blockComments.length; b++) {
+        const bc = blockComments[b];
+        if (text.startsWith(bc.start, i)) {
+          const endIdx = text.indexOf(bc.end, i + bc.start.length);
+          if (endIdx === -1) {
+            return { blockCommentEnd: bc.end };
+          }
+          i = endIdx + bc.end.length;
+          matchedBlock = true;
+          break;
+        }
+      }
+      if (matchedBlock) continue;
+
+      // 行コメント（行末までコメントのため以降の構文状態変化なし）
+      if (lineComments.length > 0 && SyntaxHighlighter.matchLineCommentAt(text, i, lineComments, lineCommentColumns)) {
+        return {};
+      }
+
+      // 複数行文字列
+      let matchedMultiline = false;
+      for (let m = 0; m < multilineDelims.length; m++) {
+        const ml = multilineDelims[m];
+        if (text.startsWith(ml, i)) {
+          const endIdx = text.indexOf(ml, i + ml.length);
+          if (endIdx === -1) {
+            return { multilineStringDelimiter: ml };
+          }
+          i = endIdx + ml.length;
+          matchedMultiline = true;
+          break;
+        }
+      }
+      if (matchedMultiline) continue;
+
+      // 文字列リテラル（内部の /* 等をコメントと誤認しないようスキップ＆stringLineOnly=false 時は次行継続）
+      if (stringDelims.length > 0 && stringDelims.includes(text[i])) {
+        const quote = text[i];
+        let scan = i + 1;
+        let closed = false;
+        while (scan < len) {
+          if (stringEscapeMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
+            scan += 2;
+            continue;
+          }
+          if (text[scan] === quote) {
+            if (stringEscapeMode === 'double' && scan + 1 < len && text[scan + 1] === quote) {
+              scan += 2;
+              continue;
+            }
+            scan++;
+            closed = true;
+            break;
+          }
+          scan++;
+        }
+        if (closed) {
+          i = scan;
+          continue;
+        }
+        if (!stringLineOnly) {
+          return { multilineStringDelimiter: quote };
+        }
+        if (stringEndLine) {
+          return {};
+        }
+        i++;
+        continue;
+      }
+
+      i++;
+    }
+
+    return {};
+  }
+
   public static scanLineEndState(text: string, rule?: SyntaxRule, stateIn?: SyntaxLineState): SyntaxLineState {
-    const res = SyntaxHighlighter.tokenizeLine(text, rule, stateIn);
-    return res.nextState;
+    return SyntaxHighlighter.scanLineStateOnly(text, rule, stateIn);
   }
 }
 
@@ -1172,16 +1631,49 @@ export class SyntaxHighlighter {
  */
 export class DocumentSyntaxStateTracker {
   private lineEndStates: SyntaxLineState[] = [];
-  private currentRuleName: string = '';
+  private currentRuleSig: string = '';
+  private dirtyFrom: number = Number.POSITIVE_INFINITY;
+  private dirtyEnd: number = -1;
+  private cachedLineCount: number = -1;
+
+  private static computeRuleSignature(rule: SyntaxRule): string {
+    const lineComments = rule.lineComments || (rule.lineComment ? [rule.lineComment] : []);
+    const blockComments =
+      rule.blockComments ||
+      (rule.blockCommentStart && rule.blockCommentEnd
+        ? [{ start: rule.blockCommentStart, end: rule.blockCommentEnd }]
+        : []);
+    return [
+      rule.name,
+      blockComments.map((b) => `${b.start}\u0001${b.end}`).join('\u0002'),
+      (rule.multilineStrings || []).join('\u0002'),
+      (rule.stringDelimiters || []).join('\u0002'),
+      rule.stringEscapeMode ?? 'backslash',
+      rule.stringLineOnly === false ? '0' : '1',
+      rule.stringEndLine === false ? '0' : '1',
+      lineComments.join('\u0002'),
+      (rule.lineCommentColumns || []).join(','),
+    ].join('\u0000');
+  }
 
   public reset(): void {
     this.lineEndStates = [];
-    this.currentRuleName = '';
+    this.currentRuleSig = '';
+    this.dirtyFrom = Number.POSITIVE_INFINITY;
+    this.dirtyEnd = -1;
+    this.cachedLineCount = -1;
   }
 
-  public invalidateFrom(lineIndex: number): void {
-    if (lineIndex < this.lineEndStates.length) {
-      this.lineEndStates.length = lineIndex;
+  public invalidateFrom(lineIndex: number, endLine?: number): void {
+    const start = Math.max(0, lineIndex);
+    const end = endLine !== undefined ? Math.max(start, endLine) : start;
+    if (start < this.lineEndStates.length) {
+      if (start < this.dirtyFrom) {
+        this.dirtyFrom = start;
+      }
+      if (end > this.dirtyEnd) {
+        this.dirtyEnd = end;
+      }
     }
   }
 
@@ -1194,21 +1686,71 @@ export class DocumentSyntaxStateTracker {
     if (lineIndex <= 0) return {};
     if (!rule) return {};
 
-    const sig = `${rule.name}|${(rule.blockComments || []).map((b) => `${b.start}:${b.end}`).join(',')}|${(rule.multilineStrings || []).join(',')}`;
-    if (sig !== this.currentRuleName) {
+    const sig = DocumentSyntaxStateTracker.computeRuleSignature(rule);
+    if (sig !== this.currentRuleSig) {
       this.reset();
-      this.currentRuleName = sig;
+      this.currentRuleSig = sig;
     }
 
-    const target = lineIndex - 1;
-    let scanIdx = this.lineEndStates.length;
-    let currentState: SyntaxLineState = scanIdx > 0 ? (this.lineEndStates[scanIdx - 1] || {}) : {};
+    // 行数が増減した場合は行インデックスがズレるため、変更開始位置以降を切り詰めて再計算する
+    if (this.cachedLineCount !== -1 && totalLineCount !== this.cachedLineCount) {
+      if (this.dirtyFrom < this.lineEndStates.length) {
+        this.lineEndStates.length = this.dirtyFrom;
+      } else if (totalLineCount < this.lineEndStates.length) {
+        this.lineEndStates.length = totalLineCount;
+      }
+      this.dirtyFrom = Number.POSITIVE_INFINITY;
+      this.dirtyEnd = -1;
+    }
+    this.cachedLineCount = totalLineCount;
 
-    while (scanIdx <= target && scanIdx < totalLineCount) {
-      const lineText = getLineText(scanIdx);
-      currentState = SyntaxHighlighter.scanLineEndState(lineText, rule, currentState);
-      this.lineEndStates[scanIdx] = currentState;
-      scanIdx++;
+    const target = Math.min(lineIndex - 1, totalLineCount - 1);
+    if (target < 0) return {};
+
+    // 1. 変更済み領域を再検証し、出力状態が既存キャッシュと一致した時点で後続キャッシュを再利用
+    if (this.dirtyFrom <= target && this.dirtyFrom < this.lineEndStates.length) {
+      let scanIdx = this.dirtyFrom;
+      let currentState: SyntaxLineState = scanIdx > 0 ? (this.lineEndStates[scanIdx - 1] || {}) : {};
+      const cachedLen = this.lineEndStates.length;
+
+      while (scanIdx <= target && scanIdx < cachedLen) {
+        const prevState = this.lineEndStates[scanIdx];
+        const newState = SyntaxHighlighter.scanLineStateOnly(getLineText(scanIdx), rule, currentState);
+        this.lineEndStates[scanIdx] = newState;
+        currentState = newState;
+
+        const converged =
+          scanIdx >= this.dirtyEnd &&
+          prevState !== undefined &&
+          prevState.blockCommentEnd === newState.blockCommentEnd &&
+          prevState.multilineStringDelimiter === newState.multilineStringDelimiter;
+        scanIdx++;
+        if (converged) {
+          this.dirtyFrom = Number.POSITIVE_INFINITY;
+          this.dirtyEnd = -1;
+          break;
+        }
+      }
+
+      if (this.dirtyFrom !== Number.POSITIVE_INFINITY) {
+        if (scanIdx >= cachedLen) {
+          this.dirtyFrom = Number.POSITIVE_INFINITY;
+          this.dirtyEnd = -1;
+        } else {
+          this.dirtyFrom = scanIdx;
+        }
+      }
+    }
+
+    // 2. 未キャッシュ領域を軽量状態スキャナで拡張
+    if (this.lineEndStates.length <= target) {
+      let scanIdx = this.lineEndStates.length;
+      let currentState: SyntaxLineState = scanIdx > 0 ? (this.lineEndStates[scanIdx - 1] || {}) : {};
+      while (scanIdx <= target) {
+        currentState = SyntaxHighlighter.scanLineStateOnly(getLineText(scanIdx), rule, currentState);
+        this.lineEndStates[scanIdx] = currentState;
+        scanIdx++;
+      }
     }
 
     return this.lineEndStates[target] || {};

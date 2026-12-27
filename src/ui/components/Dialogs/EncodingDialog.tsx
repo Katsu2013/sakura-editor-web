@@ -5,6 +5,7 @@ interface EncodingDialogProps {
   isOpen: boolean;
   currentEncoding: CharacterEncoding;
   currentLineEnding: LineEnding;
+  isReadOnly?: boolean;
   onClose: () => void;
   onApply: (encoding: CharacterEncoding, lineEnding: LineEnding) => void;
 }
@@ -13,6 +14,7 @@ export const EncodingDialog: React.FC<EncodingDialogProps> = ({
   isOpen,
   currentEncoding,
   currentLineEnding,
+  isReadOnly = false,
   onClose,
   onApply,
 }) => {
@@ -20,9 +22,10 @@ export const EncodingDialog: React.FC<EncodingDialogProps> = ({
   const [selectedLineEnding, setSelectedLineEnding] = useState<LineEnding>(currentLineEnding);
 
   useEffect(() => {
+    if (!isOpen) return;
     setSelectedEncoding(currentEncoding);
     setSelectedLineEnding(currentLineEnding);
-  }, [currentEncoding, currentLineEnding]);
+  }, [isOpen, currentEncoding, currentLineEnding]);
 
   if (!isOpen) return null;
 
@@ -69,10 +72,18 @@ export const EncodingDialog: React.FC<EncodingDialogProps> = ({
             </select>
           </div>
 
+          {isReadOnly && (
+            <div style={{ marginBottom: '10px', fontSize: '11px', color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', padding: '4px 6px' }}>
+              ビューモード（読み取り専用）のため、文字コード・改行コードの変換は適用できません。
+            </div>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
             <button
               className="sakura-dialog-btn primary"
+              disabled={isReadOnly}
               onClick={() => {
+                if (isReadOnly) return;
                 onApply(selectedEncoding, selectedLineEnding);
                 onClose();
               }}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { CloseIcon, SaveIcon, CopyIcon } from './Icons/SakuraIcons';
@@ -21,6 +21,8 @@ interface TabBarProps {
   onNewTab: () => void;
   onReorderTabs?: (fromIndex: number, toIndex: number) => void;
   showCloseButton?: boolean;
+  closeButtonMode?: 'auto' | 'none' | 'always';
+  sortTabs?: boolean;
   showModifiedMarker?: boolean;
   position?: 'top' | 'bottom';
   equalWidth?: boolean;
@@ -39,6 +41,8 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   onNewTab,
   onReorderTabs,
   showCloseButton = true,
+  closeButtonMode,
+  sortTabs = false,
   showModifiedMarker = true,
   position = 'top',
   equalWidth = false,
@@ -48,12 +52,24 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   const [isTabMenuOpen, setIsTabMenuOpen] = useState(false);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
     isOpen: boolean;
     x: number;
     y: number;
     tabId: string;
   } | null>(null);
+
+  const effectiveCloseMode: 'auto' | 'none' | 'always' =
+    closeButtonMode ?? (showCloseButton ? 'auto' : 'none');
+
+  const displayedTabs = useMemo(() => {
+    const indexed = tabs.map((tab, originalIndex) => ({ tab, originalIndex }));
+    if (!sortTabs) return indexed;
+    return [...indexed].sort((a, b) =>
+      a.tab.title.localeCompare(b.tab.title, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [tabs, sortTabs]);
 
   const contextMenuItems: ContextMenuItem[] = tabContextMenu
     ? [
@@ -102,11 +118,14 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
     <div
       className="sakura-tabbar"
       onWheel={(e) => {
-        if (!mouseWheelSwitch || tabs.length <= 1) return;
-        const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+        if (!mouseWheelSwitch || displayedTabs.length <= 1) return;
+        const curIdx = displayedTabs.findIndex((entry) => entry.tab.id === activeTabId);
         if (curIdx < 0) return;
-        const nextIdx = e.deltaY > 0 ? (curIdx + 1) % tabs.length : (curIdx - 1 + tabs.length) % tabs.length;
-        onSelectTab(tabs[nextIdx].id);
+        const nextIdx =
+          e.deltaY > 0
+            ? (curIdx + 1) % displayedTabs.length
+            : (curIdx - 1 + displayedTabs.length) % displayedTabs.length;
+        onSelectTab(displayedTabs[nextIdx].tab.id);
       }}
       style={{
         display: 'flex',
@@ -132,38 +151,49 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
           flexGrow: 1,
         }}
       >
-        {tabs.map((tab, idx) => {
+        {displayedTabs.map(({ tab, originalIndex }) => {
           const isActive = tab.id === activeTabId;
           const marker = (tab.isModified && showModifiedMarker) ? ' *' : '';
-          const isOver = dragOverIdx === idx;
-          const isDragging = draggedIdx === idx;
+          const isOver = !sortTabs && dragOverIdx === originalIndex;
+          const isDragging = !sortTabs && draggedIdx === originalIndex;
+          const showTabCloseBtn =
+            effectiveCloseMode === 'always' ||
+            (effectiveCloseMode === 'auto' && (isActive || hoveredTabId === tab.id));
           return (
             <div
               key={tab.id}
               className={`sakura-tab ${isActive ? 'active' : ''}`}
-              draggable
+              draggable={!sortTabs}
+              onMouseEnter={() => setHoveredTabId(tab.id)}
+              onMouseLeave={() => setHoveredTabId((prev) => (prev === tab.id ? null : prev))}
               onDragStart={(e) => {
-                e.dataTransfer.setData('text/plain', String(idx));
+                if (sortTabs) {
+                  e.preventDefault();
+                  return;
+                }
+                e.dataTransfer.setData('text/plain', String(originalIndex));
                 e.dataTransfer.effectAllowed = 'move';
-                setDraggedIdx(idx);
+                setDraggedIdx(originalIndex);
               }}
               onDragOver={(e) => {
+                if (sortTabs) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
-                if (dragOverIdx !== idx) {
-                  setDragOverIdx(idx);
+                if (dragOverIdx !== originalIndex) {
+                  setDragOverIdx(originalIndex);
                 }
               }}
               onDragLeave={() => {
-                if (dragOverIdx === idx) {
+                if (dragOverIdx === originalIndex) {
                   setDragOverIdx(null);
                 }
               }}
               onDrop={(e) => {
+                if (sortTabs) return;
                 e.preventDefault();
                 const from = draggedIdx ?? parseInt(e.dataTransfer.getData('text/plain'), 10);
-                if (!isNaN(from) && from !== idx) {
-                  onReorderTabs?.(from, idx);
+                if (!isNaN(from) && from !== originalIndex) {
+                  onReorderTabs?.(from, originalIndex);
                 }
                 setDraggedIdx(null);
                 setDragOverIdx(null);
@@ -193,8 +223,9 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
               style={{
                 display: 'flex',
                 alignItems: 'center',
+                gap: '4px',
                 padding: '2px 8px',
-                ...(equalWidth ? { width: '120px', flexShrink: 0 } : {}),
+                ...(equalWidth ? { width: '120px', flexShrink: 0, justifyContent: 'space-between' } : {}),
                 background: isOver ? '#d8e8ff' : isActive ? '#fffbf0' : '#e0e0e0',
                 border: isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
                 borderTop: isBottom && isActive ? '1px solid #fffbf0' : isOver ? '1px dashed #0066cc' : '1px solid #b0b0b0',
@@ -221,6 +252,40 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {tab.title}{marker}
               </span>
+              {showTabCloseBtn && (
+                <button
+                  type="button"
+                  title="このタブを閉じる"
+                  aria-label={`${tab.title}を閉じる`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseTab(tab.id);
+                  }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '0 1px',
+                    margin: '0 -3px 0 0',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    color: '#555555',
+                    borderRadius: '2px',
+                    flexShrink: 0,
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#ffcccc';
+                    e.currentTarget.style.color = '#990000';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.color = '#555555';
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              )}
             </div>
           );
         })}
@@ -248,7 +313,7 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
           <ChevronDown size={13} />
         </button>
 
-        {showCloseButton && (
+        {showCloseButton && effectiveCloseMode !== 'none' && (
           <button
             title="閉じる (Ctrl+F4)"
             style={{
@@ -285,7 +350,7 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
               boxShadow: '2px 2px 4px rgba(0,0,0,0.2)',
             }}
           >
-            {tabs.map((tab, idx) => (
+            {displayedTabs.map(({ tab }, idx) => (
               <div
                 key={tab.id}
                 className={`sakura-dropdown-item ${tab.id === activeTabId ? 'active' : ''}`}

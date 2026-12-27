@@ -13,6 +13,7 @@ interface SaveAsDialogProps {
   currentTitle: string;
   currentEncoding: CharacterEncoding;
   currentLineEnding: LineEnding;
+  currentHasBom?: boolean;
   onClose: () => void;
   onSave: (params: SaveAsParams) => void;
 }
@@ -30,8 +31,15 @@ function toBaseEncoding(enc: CharacterEncoding): BaseEncodingChoice {
   return enc;
 }
 
-function toInitialBom(enc: CharacterEncoding): boolean {
-  return enc === 'UTF-8-BOM' || enc === 'UTF-16LE' || enc === 'UTF-16BE';
+function toInitialBom(enc: CharacterEncoding, currentHasBom?: boolean): boolean {
+  if (enc === 'UTF-8-BOM') return true;
+  if (enc === 'UTF-16LE' || enc === 'UTF-16BE') {
+    return currentHasBom !== undefined ? currentHasBom : true;
+  }
+  if (enc === 'UTF-8') {
+    return currentHasBom !== undefined ? currentHasBom : false;
+  }
+  return false;
 }
 
 function defaultSuggestedFileName(title: string): string {
@@ -46,21 +54,22 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
   currentTitle,
   currentEncoding,
   currentLineEnding,
+  currentHasBom,
   onClose,
   onSave,
 }) => {
   const [fileName, setFileName] = useState<string>(defaultSuggestedFileName(currentTitle));
   const [baseEncoding, setBaseEncoding] = useState<BaseEncodingChoice>(toBaseEncoding(currentEncoding));
-  const [withBom, setWithBom] = useState<boolean>(toInitialBom(currentEncoding));
+  const [withBom, setWithBom] = useState<boolean>(toInitialBom(currentEncoding, currentHasBom));
   const [lineEnding, setLineEnding] = useState<LineEnding | 'keep'>('keep');
 
   useEffect(() => {
     if (!isOpen) return;
     setFileName(defaultSuggestedFileName(currentTitle));
     setBaseEncoding(toBaseEncoding(currentEncoding));
-    setWithBom(toInitialBom(currentEncoding));
+    setWithBom(toInitialBom(currentEncoding, currentHasBom));
     setLineEnding('keep');
-  }, [isOpen, currentTitle, currentEncoding, currentLineEnding]);
+  }, [isOpen, currentTitle, currentEncoding, currentLineEnding, currentHasBom]);
 
   if (!isOpen) return null;
 

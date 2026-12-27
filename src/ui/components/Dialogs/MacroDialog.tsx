@@ -61,7 +61,19 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
   const handleDownload = () => {
     const eol = macroLineEnding === 'LF' ? '\n' : macroLineEnding === 'CR' ? '\r' : '\r\n';
     const normalized = script.replace(/\r\n|\r|\n/g, eol);
-    const bytes = CharEncoding.encode(normalized, macroEncoding);
+    let targetEncoding: CharacterEncoding = macroEncoding;
+    // S15: Shift_JIS / EUC-JP / ISO-2022-JP で表現不能文字がある場合は無警告で ? 化せず確認する
+    if (!CharEncoding.canEncodeLosslessly(normalized, targetEncoding)) {
+      const switchToUtf8 = window.confirm(
+        `選択された文字コード（${targetEncoding}）で表現できない文字が含まれています。\n` +
+          `このまま保存すると「?」に置換されて文字化けします。\n\n` +
+          `[OK] UTF-8 で保存する\n[キャンセル] 保存を中止する`
+      );
+      if (!switchToUtf8) return;
+      targetEncoding = 'UTF-8';
+      setMacroEncoding('UTF-8');
+    }
+    const bytes = CharEncoding.encode(normalized, targetEncoding);
     const blob = new Blob([bytes as unknown as BlobPart], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

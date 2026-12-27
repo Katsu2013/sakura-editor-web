@@ -367,57 +367,89 @@ export class SearchEngine {
     if (!options.query) return null;
     const shouldWrap = options.wrapAround !== undefined ? options.wrapAround : wrapAround;
 
-    const isMultiLine = options.query.includes('\n') || (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
+    const isMultiLine =
+      options.query.includes('\n') ||
+      options.query.includes('\r') ||
+      (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
     if (isMultiLine) {
       return this.findNextMultiLine(buffer, options, fromPos, shouldWrap);
     }
 
     const lineCount = buffer.getLineCount();
-    const regex = this.buildRegex(options);
+    const regex = this.buildRegex(options, 'g');
     if (!regex) return null;
 
-    // 現在行のカーソル以降を検索
+    /**
+     * 元行全体に対して RegExp.lastIndex を検索起点にして exec を回し、
+     * 開始位置条件 [minStart, maxStartExclusive) を満たす最初の 1 件を返す。
+     * (substring 切り出しによる ^ / $ アンカー誤マッチ、後読み (?<=...) の欠落、
+     * 重なる候補の見落とし、循環時のカーソルまたぎ見落としを防止)
+     */
+    const findFirstInLine = (
+      lineText: string,
+      minStart: number,
+      maxStartExclusive: number
+    ): { start: number; end: number; text: string } | null => {
+      const startIndex = Math.max(0, minStart);
+      if (startIndex > lineText.length || startIndex >= maxStartExclusive) {
+        return null;
+      }
+      regex.lastIndex = startIndex;
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(lineText)) !== null) {
+        const start = m.index;
+        const end = start + m[0].length;
+        if (start >= maxStartExclusive) break;
+        if (start >= startIndex) {
+          return { start, end, text: m[0] };
+        }
+        if (m[0].length === 0) {
+          if (regex.lastIndex >= lineText.length) break;
+          regex.lastIndex++;
+        }
+      }
+      return null;
+    };
+
+    // 現在行のカーソル以降を検索（元行全体に対して判定）
     const currentLine = buffer.getLine(fromPos.line);
-    const afterText = currentLine.substring(fromPos.column);
-    const mFirst = afterText.match(regex);
-    if (mFirst && mFirst.index !== undefined) {
-      const matchStart = fromPos.column + mFirst.index;
+    const hitAfter = findFirstInLine(currentLine, fromPos.column, currentLine.length + 1);
+    if (hitAfter) {
       return {
         line: fromPos.line,
-        startCol: matchStart,
-        endCol: matchStart + mFirst[0].length,
-        matchedText: mFirst[0],
+        startCol: hitAfter.start,
+        endCol: hitAfter.end,
+        matchedText: hitAfter.text,
       };
     }
 
     // 次の行から文末まで
     for (let l = fromPos.line + 1; l < lineCount; l++) {
       const lineText = buffer.getLine(l);
-      const m = lineText.match(regex);
-      if (m && m.index !== undefined) {
+      const hit = findFirstInLine(lineText, 0, lineText.length + 1);
+      if (hit) {
         return {
           line: l,
-          startCol: m.index,
-          endCol: m.index + m[0].length,
-          matchedText: m[0],
+          startCol: hit.start,
+          endCol: hit.end,
+          matchedText: hit.text,
         };
       }
     }
 
     if (!shouldWrap) return null;
 
-    // ループして先頭行から現在位置まで
+    // ループして先頭行から現在位置より前まで（現在行でも元行全体に対して判定し $ 誤マッチを防止）
     for (let l = 0; l <= fromPos.line; l++) {
       const lineText = buffer.getLine(l);
-      const maxCol = l === fromPos.line ? fromPos.column : lineText.length;
-      const sub = lineText.substring(0, maxCol);
-      const m = sub.match(regex);
-      if (m && m.index !== undefined) {
+      const maxStartExclusive = l === fromPos.line ? fromPos.column : lineText.length + 1;
+      const hit = findFirstInLine(lineText, 0, maxStartExclusive);
+      if (hit) {
         return {
           line: l,
-          startCol: m.index,
-          endCol: m.index + m[0].length,
-          matchedText: m[0],
+          startCol: hit.start,
+          endCol: hit.end,
+          matchedText: hit.text,
           wrapped: true,
         };
       }
@@ -438,7 +470,10 @@ export class SearchEngine {
     if (!options.query) return null;
     const shouldWrap = options.wrapAround !== undefined ? options.wrapAround : wrapAround;
 
-    const isMultiLine = options.query.includes('\n') || (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
+    const isMultiLine =
+      options.query.includes('\n') ||
+      options.query.includes('\r') ||
+      (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
     if (isMultiLine) {
       return this.findPreviousMultiLine(buffer, options, fromPos, shouldWrap);
     }
@@ -449,21 +484,27 @@ export class SearchEngine {
     const lineCount = buffer.getLineCount();
 
     /**
-     * 行全体に対して exec ループを回し、開始位置・終端位置条件を満たす最後の 1 件だけを返す。
-     * (substring 切り出しによる ^ / $ アンカー誤マッチおよび matchAll 配列割り当てを排除)
+     * 行全体に対して minStart を RegExp.lastIndex として exec ループを回し、
+     * 開始位置・終端位置条件を満たす最後の 1 件だけを返す。
+     * (substring 切り出しによる ^ / $ アンカー誤マッチ、折り返し時の重なり見落とし、
+     * および matchAll 配列割り当てを排除)
      */
     const findLastInLine = (
       lineText: string,
       minStart: number,
       maxEnd: number
     ): { start: number; end: number; text: string } | null => {
-      regex.lastIndex = 0;
+      const startIndex = Math.max(0, minStart);
+      if (startIndex > lineText.length || startIndex > maxEnd) {
+        return null;
+      }
+      regex.lastIndex = startIndex;
       let lastHit: { start: number; end: number; text: string } | null = null;
       let m: RegExpExecArray | null;
       while ((m = regex.exec(lineText)) !== null) {
         const start = m.index;
         const end = start + m[0].length;
-        if (start >= minStart && end <= maxEnd) {
+        if (start >= startIndex && end <= maxEnd) {
           lastHit = { start, end, text: m[0] };
         }
         if (start > maxEnd) break;
@@ -578,45 +619,48 @@ export class SearchEngine {
     wrapAround: boolean
   ): SearchMatch | null {
     const fullText = buffer.getText();
-    const regex = this.buildRegex(options);
+    const regex = this.buildRegex(options, 'gm');
     if (!regex) return null;
 
-    // fromPos のオフセットを計算
+    // fromPos のオフセットを計算（フリーカーソル等の行長超過をクランプ）
     let fromOffset = 0;
     const lineCount = buffer.getLineCount();
-    for (let l = 0; l < fromPos.line && l < lineCount; l++) {
+    const clampedLine = Math.max(0, Math.min(fromPos.line, Math.max(0, lineCount - 1)));
+    for (let l = 0; l < clampedLine; l++) {
       const lineEndingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
       fromOffset += buffer.getLine(l).length + lineEndingLen;
     }
-    fromOffset += fromPos.column;
+    const clampedCol = Math.max(0, Math.min(fromPos.column, buffer.getLine(clampedLine).length));
+    fromOffset += clampedCol;
 
-    // fromOffset 以降を検索
-    const afterText = fullText.substring(fromOffset);
-    const m = afterText.match(regex);
-    let matchOffset = -1;
-    let matchedText = '';
-    let isWrapped = false;
-
-    if (m && m.index !== undefined) {
-      matchOffset = fromOffset + m.index;
-      matchedText = m[0];
-    } else if (wrapAround) {
-      const beforeText = fullText.substring(0, fromOffset);
-      const mWrap = beforeText.match(regex);
-      if (mWrap && mWrap.index !== undefined) {
-        matchOffset = mWrap.index;
-        matchedText = mWrap[0];
-        isWrapped = true;
+    // 元テキスト全体に対して RegExp.lastIndex を検索起点にして前方検索
+    // (substring 切り出しによる ^ / (?<=...) の誤判定および重なる候補の見落としを防ぐ)
+    const searchStart = Math.max(0, fromOffset);
+    if (searchStart <= fullText.length) {
+      regex.lastIndex = searchStart;
+      const hitAfter = regex.exec(fullText);
+      if (hitAfter) {
+        return this.offsetToMatch(buffer, hitAfter.index, hitAfter[0], false);
       }
     }
 
-    if (matchOffset < 0) return null;
+    if (!wrapAround) return null;
 
-    return this.offsetToMatch(buffer, matchOffset, matchedText, isWrapped);
+    // 循環検索時のみ先頭から起点より前に開始する一致を別に探す（元テキスト全体に対して判定し $ 誤マッチを防止）
+    const maxStartExclusive = Math.max(0, Math.min(fromOffset, fullText.length));
+    if (maxStartExclusive > 0) {
+      regex.lastIndex = 0;
+      const hitBefore = regex.exec(fullText);
+      if (hitBefore && hitBefore.index < maxStartExclusive) {
+        return this.offsetToMatch(buffer, hitBefore.index, hitBefore[0], true);
+      }
+    }
+
+    return null;
   }
 
   /**
-   * 複数行にまたがる後方検索
+   * 複数行にまたがる後方検索（P06: 全一致配列を作らず逐次走査、'gm' で行頭/行末アンカー対応）
    */
   private static findPreviousMultiLine(
     buffer: TextBuffer,
@@ -625,35 +669,119 @@ export class SearchEngine {
     wrapAround: boolean
   ): SearchMatch | null {
     const fullText = buffer.getText();
-    const regex = this.buildRegex(options, 'g');
+    const regex = this.buildRegex(options, 'gm');
     if (!regex) return null;
 
-    // fromPos のオフセットを計算
+    // fromPos のオフセットを計算（行長超過をクランプ）
     let fromOffset = 0;
     const lineCount = buffer.getLineCount();
-    for (let l = 0; l < fromPos.line && l < lineCount; l++) {
+    const clampedLine = Math.max(0, Math.min(fromPos.line, Math.max(0, lineCount - 1)));
+    for (let l = 0; l < clampedLine; l++) {
       const lineEndingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
       fromOffset += buffer.getLine(l).length + lineEndingLen;
     }
-    fromOffset += fromPos.column;
+    const clampedCol = Math.max(0, Math.min(fromPos.column, buffer.getLine(clampedLine).length));
+    fromOffset += clampedCol;
 
-    const matches = [...fullText.matchAll(regex)];
-    let targetMatch: RegExpExecArray | null = null;
-    let isWrapped = false;
-    for (const m of matches) {
-      if (m.index !== undefined && m.index < fromOffset) {
-        targetMatch = m;
+    let lastBefore: { index: number; text: string } | null = null;
+    let lastOverall: { index: number; text: string } | null = null;
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(fullText)) !== null) {
+      const hit = { index: m.index, text: m[0] };
+      lastOverall = hit;
+      if (m.index < fromOffset) {
+        lastBefore = hit;
+      } else if (!wrapAround) {
+        break;
+      }
+      if (m[0].length === 0) {
+        if (regex.lastIndex >= fullText.length) break;
+        regex.lastIndex++;
       }
     }
 
-    if (!targetMatch && wrapAround && matches.length > 0) {
-      targetMatch = matches[matches.length - 1];
-      isWrapped = true;
+    if (lastBefore) {
+      return this.offsetToMatch(buffer, lastBefore.index, lastBefore.text, false);
     }
 
-    if (!targetMatch || targetMatch.index === undefined) return null;
+    if (!wrapAround) return null;
 
-    return this.offsetToMatch(buffer, targetMatch.index, targetMatch[0], isWrapped);
+    // 循環時、fromOffset 以降で直前の一致と重なる候補も取りこぼさないよう fromOffset 起点も確認
+    let lastAfterOrAt: { index: number; text: string } | null = null;
+    if (fromOffset <= fullText.length) {
+      regex.lastIndex = fromOffset;
+      let m2: RegExpExecArray | null;
+      while ((m2 = regex.exec(fullText)) !== null) {
+        lastAfterOrAt = { index: m2.index, text: m2[0] };
+        if (m2[0].length === 0) {
+          if (regex.lastIndex >= fullText.length) break;
+          regex.lastIndex++;
+        }
+      }
+    }
+
+    const wrappedHit = lastAfterOrAt ?? lastOverall;
+    if (!wrappedHit) return null;
+    return this.offsetToMatch(buffer, wrappedHit.index, wrappedHit.text, true);
+  }
+
+  /**
+   * 正規表現置換文字列のサクラエディタ互換エスケープ (\n, \t, \r, \1..\9, $0, \$, \\) を
+   * JavaScript String.prototype.replace 置換テンプレートへ単一パス変換する
+   */
+  private static processRegexReplaceText(replaceText: string): string {
+    let out = '';
+    for (let i = 0; i < replaceText.length; i++) {
+      const ch = replaceText[i];
+      if (ch === '\\' && i + 1 < replaceText.length) {
+        const next = replaceText[i + 1];
+        if (next === 'n') {
+          out += '\n';
+          i++;
+          continue;
+        }
+        if (next === 't') {
+          out += '\t';
+          i++;
+          continue;
+        }
+        if (next === 'r') {
+          out += '\r';
+          i++;
+          continue;
+        }
+        if (next >= '1' && next <= '9') {
+          out += `$${next}`;
+          i++;
+          continue;
+        }
+        if (next === '$') {
+          out += '$$';
+          i++;
+          continue;
+        }
+        if (next === '\\') {
+          out += '\\';
+          i++;
+          continue;
+        }
+      } else if (ch === '$' && i + 1 < replaceText.length) {
+        const next = replaceText[i + 1];
+        if (next === '$') {
+          out += '$$';
+          i++;
+          continue;
+        }
+        if (next === '0') {
+          out += '$&';
+          i++;
+          continue;
+        }
+      }
+      out += ch;
+    }
+    return out;
   }
 
   /**
@@ -666,21 +794,18 @@ export class SearchEngine {
   ): number {
     if (!options.query) return 0;
 
-    let processedReplaceText = replaceText;
-    if (options.isRegex) {
-      processedReplaceText = processedReplaceText
-        .replace(/\\n/g, '\n')
-        .replace(/\\t/g, '\t')
-        .replace(/\\r/g, '\r');
-    }
+    const processedReplaceText = options.isRegex
+      ? this.processRegexReplaceText(replaceText)
+      : replaceText;
 
     const isMultiLine =
       options.query.includes('\n') ||
+      options.query.includes('\r') ||
       processedReplaceText.includes('\n') ||
       processedReplaceText.includes('\r') ||
       (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
 
-    const regex = this.buildRegex(options, 'g');
+    const regex = this.buildRegex(options, isMultiLine ? 'gm' : 'g');
     if (!regex) return 0;
 
     if (isMultiLine) {
@@ -689,7 +814,9 @@ export class SearchEngine {
       const matches = fullText.match(regex);
       if (!matches || matches.length === 0) return 0;
       regex.lastIndex = 0;
-      const newText = fullText.replace(regex, processedReplaceText);
+      const newText = options.isRegex
+        ? fullText.replace(regex, processedReplaceText)
+        : fullText.replace(regex, () => processedReplaceText);
       buffer.setText(newText);
       return matches.length;
     }
@@ -703,7 +830,9 @@ export class SearchEngine {
       if (matches && matches.length > 0) {
         totalCount += matches.length;
         regex.lastIndex = 0;
-        const newLineText = lineText.replace(regex, processedReplaceText);
+        const newLineText = options.isRegex
+          ? lineText.replace(regex, processedReplaceText)
+          : lineText.replace(regex, () => processedReplaceText);
         buffer.replaceLine(l, newLineText);
       }
     }
@@ -735,14 +864,54 @@ export class SearchEngine {
   }
 
   /**
-   * テキスト全体からマッチ数をカウント
+   * テキスト全体からマッチ数をカウント（P06: 全一致配列を確保せず逐次カウント）
    */
   public static countMatches(text: string, options: SearchOptions): number {
     if (!options.query) return 0;
+    const regex = this.buildRegex(options, 'gm');
+    if (!regex) return 0;
+    let count = 0;
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(text)) !== null) {
+      count++;
+      if (m[0].length === 0) {
+        if (regex.lastIndex >= text.length) break;
+        regex.lastIndex++;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * TextBuffer から直接マッチ数をカウント（単一行検索時は全文連結を回避）
+   */
+  public static countMatchesInBuffer(buffer: TextBuffer, options: SearchOptions): number {
+    if (!options.query) return 0;
+    const isMultiLine =
+      options.query.includes('\n') ||
+      options.query.includes('\r') ||
+      (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
+    if (isMultiLine) {
+      return this.countMatches(buffer.getText(), options);
+    }
     const regex = this.buildRegex(options, 'g');
     if (!regex) return 0;
-    const matches = text.match(regex);
-    return matches ? matches.length : 0;
+    let count = 0;
+    const lineCount = buffer.getLineCount();
+    for (let l = 0; l < lineCount; l++) {
+      const lineText = buffer.getLine(l);
+      regex.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(lineText)) !== null) {
+        count++;
+        if (m[0].length === 0) {
+          if (regex.lastIndex >= lineText.length) break;
+          regex.lastIndex++;
+        }
+      }
+    }
+    return count;
   }
 
   public static buildRegexWithError(
@@ -769,7 +938,19 @@ export class SearchEngine {
         ? query.replace(/\\R/g, '(?:\\r\\n|\\r|\\n)')
         : this.escapeRegExp(query);
       if (matchWholeWord) {
-        pattern = `\\b${pattern}\\b`;
+        const UNICODE_WORD_CLASS = 'a-zA-Z0-9_\\u3040-\\u309F\\u30A0-\\u30FF\\u4E00-\\u9FFF';
+        const NON_ASCII_WORD_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+        const startProbe = isRegex ? query.replace(/^(?:\(\?:|\()+/, '') : query;
+        const endProbe = isRegex ? query.replace(/(?:\)|[+*?]|\{\d+(?:,\d*)?\})+$/, '') : query;
+        const startBoundary =
+          startProbe.length > 0 && NON_ASCII_WORD_RE.test(startProbe[0])
+            ? `(?<![${UNICODE_WORD_CLASS}])`
+            : '\\b';
+        const endBoundary =
+          endProbe.length > 0 && NON_ASCII_WORD_RE.test(endProbe[endProbe.length - 1])
+            ? `(?![${UNICODE_WORD_CLASS}])`
+            : '\\b';
+        pattern = `${startBoundary}${pattern}${endBoundary}`;
       }
       return { regex: new RegExp(pattern, flagStr) };
     } catch (err: unknown) {
