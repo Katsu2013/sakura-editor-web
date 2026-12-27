@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { CloseIcon, SaveIcon, CopyIcon } from './Icons/SakuraIcons';
@@ -50,6 +50,7 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   mouseWheelSwitch = false,
 }) => {
   const [isTabMenuOpen, setIsTabMenuOpen] = useState(false);
+  const tabMenuRef = useRef<HTMLDivElement>(null);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
@@ -59,6 +60,28 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
     y: number;
     tabId: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isTabMenuOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (tabMenuRef.current && !tabMenuRef.current.contains(e.target as Node)) {
+        setIsTabMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsTabMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isTabMenuOpen]);
 
   const effectiveCloseMode: 'auto' | 'none' | 'always' =
     closeButtonMode ?? (showCloseButton ? 'auto' : 'none');
@@ -292,7 +315,7 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
       </div>
 
       {/* 右側: タブ一覧メニューボタン & アクティブタブ閉じるボタン (サクラエディタ標準) */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginBottom: isBottom ? '0px' : '2px', marginTop: isBottom ? '2px' : '0px', position: 'relative' }}>
+      <div ref={tabMenuRef} style={{ display: 'flex', alignItems: 'center', gap: '2px', marginBottom: isBottom ? '0px' : '2px', marginTop: isBottom ? '2px' : '0px', position: 'relative' }}>
         <button
           title="タブ一覧"
           style={{
@@ -341,7 +364,7 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
             className="sakura-dropdown"
             style={{
               position: 'absolute',
-              top: '100%',
+              ...(isBottom ? { bottom: '100%' } : { top: '100%' }),
               right: 0,
               minWidth: '160px',
               zIndex: 300,

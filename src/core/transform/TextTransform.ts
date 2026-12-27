@@ -38,6 +38,7 @@ const ZEN_TO_HAN_KANA_MAP: Record<string, string> = {
   'バ': 'ﾊﾞ', 'ビ': 'ﾋﾞ', 'ブ': 'ﾌﾞ', 'ベ': 'ﾍﾞ', 'ボ': 'ﾎﾞ',
   'パ': 'ﾊﾟ', 'ピ': 'ﾋﾟ', 'プ': 'ﾌﾟ', 'ペ': 'ﾍﾟ', 'ポ': 'ﾎﾟ',
   'ヴ': 'ｳﾞ', 'ー': 'ｰ', '・': '･', '「': '｢', '」': '｣',
+  '。': '｡', '、': '､', '゛': 'ﾞ', '゜': 'ﾟ',
 };
 
 const HAN_DAKUTEN_MAP: Record<string, string> = {
@@ -66,6 +67,7 @@ const HAN_TO_ZEN_KANA_MAP: Record<string, string> = {
   'ｧ': 'ァ', 'ｨ': 'ィ', 'ｩ': 'ゥ', 'ｪ': 'ェ', 'ｫ': 'ォ',
   'ｯ': 'ッ', 'ｬ': 'ャ', 'ｭ': 'ュ', 'ｮ': 'ョ',
   'ｰ': 'ー', '･': '・', '｢': '「', '｣': '」',
+  '｡': '。', '､': '、', 'ﾞ': '゛', 'ﾟ': '゜',
 };
 
 export class TextTransform {
@@ -74,10 +76,12 @@ export class TextTransform {
     return text
       // 全角英数字・記号
       .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      // 全角円記号 → 半角バックスラッシュ
+      .replace(/￥/g, '\\')
       // 全角スペース
       .replace(/　/g, ' ')
-      // 全角カタカナ・長音・中黒・鉤括弧 → 半角カタカナ
-      .replace(/[\u30a1-\u30f6ー・「」]/g, (ch) => ZEN_TO_HAN_KANA_MAP[ch] || ch);
+      // 全角カタカナ・長音・中黒・鉤括弧・句読点・濁点/半濁点 → 半角カタカナ
+      .replace(/[\u30a1-\u30f6ー・「」。、゛゜]/g, (ch) => ZEN_TO_HAN_KANA_MAP[ch] || ch);
   }
 
   // 半角 ↔ 全角
@@ -91,7 +95,7 @@ export class TextTransform {
       .replace(/([ｶ-ﾄﾊ-ﾎｳ])ﾞ/g, (_, ch) => HAN_DAKUTEN_MAP[ch] || ch + 'ﾞ')
       .replace(/([ﾊ-ﾎ])ﾟ/g, (_, ch) => HAN_HANDAKUTEN_MAP[ch] || ch + 'ﾟ')
       // 通常の半角カナ
-      .replace(/[ｦ-ﾝｧ-ｮｰ･｢｣]/g, (ch) => HAN_TO_ZEN_KANA_MAP[ch] || ch);
+      .replace(/[ｦ-ﾝｧ-ｮｰ･｢｣｡､ﾞﾟ]/g, (ch) => HAN_TO_ZEN_KANA_MAP[ch] || ch);
   }
 
   // ひらがな → カタカナ
@@ -133,7 +137,7 @@ export class TextTransform {
 
   // 全角カタカナ → 半角カタカナ
   public static zenKataToHan(text: string): string {
-    return text.replace(/[\u30a1-\u30f6ー・「」]/g, (ch) => ZEN_TO_HAN_KANA_MAP[ch] || ch);
+    return text.replace(/[\u30a1-\u30f6ー・「」。、゛゜]/g, (ch) => ZEN_TO_HAN_KANA_MAP[ch] || ch);
   }
 
   // 半角カタカナ → 全角カタカナ
@@ -141,7 +145,7 @@ export class TextTransform {
     return text
       .replace(/([ｶ-ﾄﾊ-ﾎｳ])ﾞ/g, (_, ch) => HAN_DAKUTEN_MAP[ch] || ch + 'ﾞ')
       .replace(/([ﾊ-ﾎ])ﾟ/g, (_, ch) => HAN_HANDAKUTEN_MAP[ch] || ch + 'ﾟ')
-      .replace(/[ｦ-ﾝｧ-ｮｰ･｢｣]/g, (ch) => HAN_TO_ZEN_KANA_MAP[ch] || ch);
+      .replace(/[ｦ-ﾝｧ-ｮｰ･｢｣｡､ﾞﾟ]/g, (ch) => HAN_TO_ZEN_KANA_MAP[ch] || ch);
   }
 
   // 半角カタカナ → 全角ひらがな
@@ -471,14 +475,14 @@ export class TextTransform {
     };
   }
 
-  // 行の昇順ソート
+  // 行の昇順ソート（サクラエディタ互換のコードポイント / バイナリ比較）
   public static sortLinesAsc(lines: string[]): string[] {
-    return [...lines].sort((a, b) => a.localeCompare(b));
+    return [...lines].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
 
-  // 行の降順ソート
+  // 行の降順ソート（サクラエディタ互換のコードポイント / バイナリ比較）
   public static sortLinesDesc(lines: string[]): string[] {
-    return [...lines].sort((a, b) => b.localeCompare(a));
+    return [...lines].sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
   }
 
   // 連番の生成

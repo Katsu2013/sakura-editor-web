@@ -16,12 +16,6 @@ function eolToString(eol: LineEnding): string {
   return eol === 'LF' ? '\n' : eol === 'CR' ? '\r' : '\r\n';
 }
 
-function unescapeReplacement(raw: string, isRegex: boolean): string {
-  return isRegex
-    ? raw.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r')
-    : raw;
-}
-
 function replaceSegment(
   segmentText: string,
   options: SearchOptions,
@@ -30,13 +24,8 @@ function replaceSegment(
   literalRegex: RegExp | null
 ): { text: string; count: number } {
   if (options.isRegex) {
-    const effectiveRepl =
-      target === 'head'
-        ? `${rawRepl}$&`
-        : target === 'tail'
-        ? `$&${rawRepl}`
-        : rawRepl;
-    const res = replaceTextForGrep(segmentText, options, effectiveRepl);
+    const wrapMode = target === 'head' || target === 'tail' ? target : undefined;
+    const res = replaceTextForGrep(segmentText, options, rawRepl, 2000, wrapMode);
     return { text: res.newText, count: res.replacedCount };
   }
 
@@ -80,7 +69,10 @@ export function replaceInSelection(
     return { status: 'invalid-regex', count: 0, error: regexRes.error };
   }
 
-  const rawRepl = unescapeReplacement(replaceText, options.isRegex);
+  const rawRepl = replaceText;
+  const processedRepl = options.isRegex
+    ? SearchEngine.processRegexReplaceText(replaceText)
+    : replaceText;
 
   // 1. 矩形選択 (BoxSelect)
   if (
@@ -214,7 +206,7 @@ export function replaceInSelection(
     options.query.includes('\n') ||
     options.query.includes('\r') ||
     (options.isRegex && (options.query.includes('\\n') || options.query.includes('\\r') || options.query.includes('\\R')));
-  const hasNewlineInRepl = rawRepl.includes('\n') || rawRepl.includes('\r');
+  const hasNewlineInRepl = processedRepl.includes('\n') || processedRepl.includes('\r');
 
   // 単一行検索かつ改行を挿入しない置換は行単位で適用し、混在改行コードを含めて完全保持する
   if (!isMultiLineQuery && !hasNewlineInRepl) {

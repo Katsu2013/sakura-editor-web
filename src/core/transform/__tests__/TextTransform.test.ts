@@ -111,4 +111,15 @@ describe('TextTransform', () => {
     TextTransform.transformLinesInSelection(buf4, null, TextTransform.trimLineStart);
     expect(buf4.getText()).toBe('C\r\nA\nB');
   });
+
+  it('converts punctuation/dakuten/yen mappings and sorts by code-point order (C50)', () => {
+    expect(TextTransform.zenKataToHan('。、゛゜')).toBe('｡､ﾞﾟ');
+    expect(TextTransform.hanKataToZen('｡､ﾞﾟ')).toBe('。、゛゜');
+    expect(TextTransform.toHalfWidth('￥test。、゛゜')).toBe('\\test｡､ﾞﾟ');
+    expect(TextTransform.toFullWidth('｡､ﾞﾟ')).toBe('。、゛゜');
+
+    // Binary/code-point sort: ASCII uppercase 'B' (0x42) precedes lowercase 'a' (0x61)
+    expect(TextTransform.sortLinesAsc(['a', 'B', 'c', 'A'])).toEqual(['A', 'B', 'a', 'c']);
+    expect(TextTransform.sortLinesDesc(['a', 'B', 'c', 'A'])).toEqual(['c', 'a', 'B', 'A']);
+  });
 });

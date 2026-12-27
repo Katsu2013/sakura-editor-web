@@ -59,6 +59,9 @@ export interface TypeSettingItem {
   keywordSet1?: string;
   keywordSets2to10?: string[];
   commentStyle?: CommentStyleSetting;
+  lineCommentColumn1?: number;
+  lineCommentColumn2?: number;
+  lineCommentColumn3?: number;
   stringEscape?: string;
   stringLineOnly?: boolean; // 本家 bStringLineOnly (文字列は行内のみ)
   stringEndLine?: boolean;  // 本家 bStringEndLine (終了文字がない場合行末まで色分け)
@@ -86,6 +89,16 @@ export interface TypeSettingItem {
   useHokanByKeyword?: boolean; // 本家 bUseHokanByKeyword (入力補完: 強調キーワードから候補を探す)
   hokanLoHiCase?: boolean;  // 本家 bHokanLoHiCase (入力補完: 英大文字小文字を同一視)
   hokanFile?: string;       // 本家 szHokanFile (入力補完単語ファイル)
+  /** S30: 支援タブ・キーワードヘルプタブの永続化フィールド */
+  useKeyWordHelp?: boolean;
+  keyHelpShowKeyword?: boolean;
+  keyHelpPrefixMatch?: boolean;
+  keyHelpHitNext?: boolean;
+  keyHelpDicts?: Array<{ id: string; name: string; desc: string; path: string }>;
+  supportExtHelp?: string;
+  supportExtHtmlHelp?: string;
+  supportSingleViewer?: boolean;
+  supportWarnMixedEol?: boolean;
   extraColorLines?: Record<string, string>; // 本家 C[UND]/C[EBK]/C[CTL] 等の補助色定義の往復保持用
   lineNumWidth?: number;    // 本家 nLineNumWidth (既定: 2)
   lineTermType?: number;    // 本家 nInts[8] nLineTermType (0=なし, 1=縦線, 2=任意)
@@ -222,6 +235,7 @@ const createTypeItem = (
     commentStyle: commentStyle || {},
     stringEscape: extras?.stringEscape ?? 'C/C++言語風 \\',
     stringLineOnly: extras?.stringLineOnly ?? false,
+    stringEndLine: false,
     smartIndent: extras?.smartIndent ?? 0,
     defaultOutline: extras?.defaultOutline ?? 0,
     outlineRuleFilename: extras?.outlineRuleFilename ?? '',

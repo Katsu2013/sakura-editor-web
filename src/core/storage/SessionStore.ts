@@ -579,6 +579,40 @@ export class SessionStore {
           state.persistedFingerprints = loadedFingerprints;
           state.textRefCache = loadedRefCache;
           state.legacyCleaned = true;
+
+          // S33: 孤立した tab_text:* キーを gc する（現在の live タブは保持）
+          if (typeof store.getAllKeys === 'function') {
+            try {
+              const liveKeys = new Set(sanitized.tabs.map((t) => `${TAB_TEXT_KEY_PREFIX}${t.id}`));
+              const allKeys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+                const req = store.getAllKeys();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => reject(req.error);
+              });
+              const orphanKeys = allKeys.filter(
+                (k): k is string =>
+                  typeof k === 'string' &&
+                  k.startsWith(TAB_TEXT_KEY_PREFIX) &&
+                  !liveKeys.has(k)
+              );
+              if (orphanKeys.length > 0 && db) {
+                const gcTx = db.transaction(STORE_NAME, 'readwrite');
+                const gcStore = gcTx.objectStore(STORE_NAME);
+                const gcDone = new Promise<void>((resolve, reject) => {
+                  gcTx.oncomplete = () => resolve();
+                  gcTx.onerror = () => reject(gcTx.error);
+                  gcTx.onabort = () => reject(gcTx.error);
+                });
+                for (const key of orphanKeys) {
+                  gcStore.delete(key);
+                }
+                await gcDone;
+              }
+            } catch {
+              // GC failure should not prevent session load
+            }
+          }
+
           return sanitized;
         }
       }

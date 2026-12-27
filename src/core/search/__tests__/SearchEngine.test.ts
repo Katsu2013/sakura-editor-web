@@ -86,16 +86,28 @@ describe('SearchEngine', () => {
 
   it('performs multi-line backward search (findPreviousMultiLine)', () => {
     const multiBuf = new TextBuffer('abc\r\ndef\r\nabc\r\ndef', 'CRLF');
+    // From { line: 1, column: 3 } (end of first match), finds first match without wrapping
     const match = SearchEngine.findPrevious(
       multiBuf,
       { query: 'abc\\r\\ndef', isRegex: true, matchCase: false, matchWholeWord: false },
-      { line: 1, column: 0 }
+      { line: 1, column: 3 }
     );
     expect(match).not.toBeNull();
     expect(match?.line).toBe(0);
     expect(match?.startCol).toBe(0);
     expect(match?.endLine).toBe(1);
     expect(match?.endCol).toBe(3);
+    expect(match?.wrapped).toBe(false);
+
+    // From { line: 1, column: 0 } (inside first match), first match does not end <= fromOffset so wraps to line 2
+    const wrapped = SearchEngine.findPrevious(
+      multiBuf,
+      { query: 'abc\\r\\ndef', isRegex: true, matchCase: false, matchWholeWord: false },
+      { line: 1, column: 0 }
+    );
+    expect(wrapped).not.toBeNull();
+    expect(wrapped?.line).toBe(2);
+    expect(wrapped?.wrapped).toBe(true);
   });
 
   it('replaces single-line pattern with newlines safely in replaceAll', () => {
@@ -562,5 +574,66 @@ describe('SearchEngine', () => {
       matchWholeWord: true,
     });
     expect(asciiCount).toBe(1);
+  });
+
+  it('uses document default EOL for regex \\n in replaceAll (S24)', () => {
+    const crlfBuf = new TextBuffer('a,b,c', 'CRLF');
+    const count = SearchEngine.replaceAll(
+      crlfBuf,
+      { query: ',', isRegex: true, matchCase: false, matchWholeWord: false },
+      '\\n'
+    );
+    expect(count).toBe(2);
+    expect(crlfBuf.getText()).toBe('a\r\nb\r\nc');
+    expect(crlfBuf.getLineEnding(0)).toBe('CRLF');
+    expect(crlfBuf.getLineEnding(1)).toBe('CRLF');
+  });
+
+  it('handles \\\\n and trailing $ in SelectionReplace regex head/tail modes (S24)', async () => {
+    const { replaceInSelection } = await import('../SelectionReplace');
+    const buf = new TextBuffer('foo bar', 'LF');
+    const sel = { start: { line: 0, column: 0 }, end: { line: 0, column: 7 }, isBoxSelect: false };
+
+    const headRes = replaceInSelection(
+      buf,
+      sel,
+      { query: 'foo', isRegex: true, matchCase: true, matchWholeWord: false },
+      '\\$',
+      'head'
+    );
+    expect(headRes.status).toBe('replaced');
+    expect(buf.getLine(0)).toBe('$foo bar');
+
+    const escBuf = new TextBuffer('foo', 'LF');
+    const escRes = replaceInSelection(
+      escBuf,
+      { start: { line: 0, column: 0 }, end: { line: 0, column: 3 }, isBoxSelect: false },
+      { query: 'foo', isRegex: true, matchCase: true, matchWholeWord: false },
+      '\\\\n',
+      'selected'
+    );
+    expect(escRes.status).toBe('replaced');
+    expect(escBuf.getLine(0)).toBe('\\n');
+  });
+
+  it('supports findAllInLineWithRegex with zero-length guards and single-pass replaceAll counting (P33)', () => {
+    const matches = SearchEngine.findAllInLineWithRegex('foo bar foo', /foo/g);
+    expect(matches).toEqual([
+      { startCol: 0, endCol: 3, matchText: 'foo' },
+      { startCol: 8, endCol: 11, matchText: 'foo' },
+    ]);
+
+    // Non-global regex and zero-length match pattern must not loop infinitely
+    const zeroLen = SearchEngine.findAllInLineWithRegex('a  b', /(?:\b|\s*)/);
+    expect(zeroLen.every((m) => m.endCol > m.startCol)).toBe(true);
+
+    const buf = new TextBuffer('id=1, id=2\r\nid=3', 'CRLF');
+    const count = SearchEngine.replaceAll(
+      buf,
+      { query: 'id=(\\d+)', isRegex: true, matchCase: true, matchWholeWord: false },
+      '[$1]'
+    );
+    expect(count).toBe(3);
+    expect(buf.getText()).toBe('[1], [2]\r\n[3]');
   });
 });

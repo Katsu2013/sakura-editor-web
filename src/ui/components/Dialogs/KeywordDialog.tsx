@@ -3,10 +3,20 @@ import { SakuraIni } from '../../../core/config/SakuraIni';
 import { DEFAULT_COMMON_SETTINGS } from '../../../core/config/CommonSettingsModel';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
 
+export interface KeywordSetEntry {
+  id: number;
+  name: string;
+  caseSensitive: boolean;
+  keywords: string[];
+}
+
 interface KeywordDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onApply?: (keywordSet: string) => void;
+  /** S31: CommonSettingsModel.keyword.sets を単一情報源として共有するための任意 props */
+  commonKeywordSets?: KeywordSetEntry[];
+  onUpdateCommonKeywordSets?: (sets: KeywordSetEntry[]) => void;
 }
 
 interface KeywordSetData {
@@ -274,23 +284,45 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
   isOpen,
   onClose,
   onApply,
+  commonKeywordSets,
+  onUpdateCommonKeywordSets,
 }) => {
-  const [sets, setSets] = useState<Record<string, KeywordSetData>>(() => {
+  const buildMergedSets = (): Record<string, KeywordSetData> => {
+    const merged: Record<string, KeywordSetData> = { ...DEFAULT_KEYWORD_SETS };
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        Object.assign(merged, JSON.parse(saved));
       }
     } catch {
       // fallback
     }
-    return DEFAULT_KEYWORD_SETS;
-  });
+    if (commonKeywordSets && commonKeywordSets.length > 0) {
+      for (const ks of commonKeywordSets) {
+        merged[ks.name] = {
+          matchCase: ks.caseSensitive,
+          keywords: [...ks.keywords],
+        };
+      }
+    }
+    return merged;
+  };
+
+  const [sets, setSets] = useState<Record<string, KeywordSetData>>(() => buildMergedSets());
+
+  useEffect(() => {
+    if (isOpen) {
+      setSets(buildMergedSets());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, commonKeywordSets]);
 
   const [selectedSet, setSelectedSet] = useState<string>('JavaScript');
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
+  const [keywordScrollTop, setKeywordScrollTop] = useState<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const keywordScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!sets[selectedSet]) {
@@ -308,19 +340,17 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
 
   const keywords = currentSetData.keywords;
 
-  // 4カラム形式にグリッド配置
+  // 4カラム形式にグリッド配置 (P32: 10,000語でも滑らかに描画できるよう仮想スクロール)
   const columnsCount = 4;
   const rowsCount = Math.ceil(keywords.length / columnsCount);
-  const columns: string[][] = Array.from({ length: columnsCount }, () => []);
-
-  for (let r = 0; r < rowsCount; r++) {
-    for (let c = 0; c < columnsCount; c++) {
-      const idx = c * rowsCount + r;
-      if (idx < keywords.length) {
-        columns[c].push(keywords[idx]);
-      }
-    }
-  }
+  const ROW_HEIGHT = 21;
+  const VIEWPORT_HEIGHT = 240;
+  const OVERSCAN = 4;
+  const startRow = Math.max(0, Math.floor(keywordScrollTop / ROW_HEIGHT) - OVERSCAN);
+  const visibleRowCount = Math.ceil(VIEWPORT_HEIGHT / ROW_HEIGHT) + OVERSCAN * 2;
+  const endRow = Math.min(rowsCount, startRow + visibleRowCount);
+  const topSpacerHeight = startRow * ROW_HEIGHT;
+  const bottomSpacerHeight = Math.max(0, (rowsCount - endRow) * ROW_HEIGHT);
 
   // セット名の変更
   const handleRenameSet = () => {
@@ -478,19 +508,26 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
     }
     try {
       const text = await SakuraIni.readConfigFileText(file);
-      const parsedWords = SakuraIni.parseKeywordsFromKwd(text);
+      const parsed = SakuraIni.parseKwdFile(text);
       const setWords = new Set(keywords);
-      const imported = parsedWords.filter((w) => !setWords.has(w));
+      const imported = parsed.keywords.filter((w) => !setWords.has(w));
+      const nextMatchCase =
+        parsed.caseSensitive !== undefined ? parsed.caseSensitive : currentSetData.matchCase;
 
-      if (imported.length > 0) {
+      if (imported.length > 0 || parsed.caseSensitive !== undefined) {
         setSets({
           ...sets,
           [selectedSet]: {
             ...currentSetData,
-            keywords: [...keywords, ...imported],
+            matchCase: nextMatchCase,
+            keywords: imported.length > 0 ? [...keywords, ...imported] : keywords,
           },
         });
-        alert(`${imported.length} 個のキーワード (.kwd) をインポートしました。`);
+        if (imported.length > 0) {
+          alert(`${imported.length} 個のキーワード (.kwd) をインポートしました。`);
+        } else {
+          alert('大文字・小文字の区別設定のみ更新しました（新しいキーワードはありませんでした）。');
+        }
       } else {
         alert('インポート可能な新しいキーワードは見つかりませんでした。');
       }
@@ -514,12 +551,36 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // OK (保存)
+  // OK (保存) - S31: commonKeywordSets がある場合は単一情報源へ書き戻して二系統分裂を防ぐ
   const handleOk = () => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(sets));
     } catch {
       // ignore
+    }
+    if (onUpdateCommonKeywordSets) {
+      const nextList: KeywordSetEntry[] = (commonKeywordSets || []).map((s) => ({ ...s }));
+      for (const [name, data] of Object.entries(sets)) {
+        const idx = nextList.findIndex(
+          (s) => s.name.trim().toLowerCase() === name.trim().toLowerCase()
+        );
+        if (idx >= 0) {
+          nextList[idx] = {
+            ...nextList[idx],
+            caseSensitive: data.matchCase,
+            keywords: [...data.keywords],
+          };
+        } else {
+          const maxId = nextList.reduce((m, s) => Math.max(m, s.id), 0);
+          nextList.push({
+            id: maxId + 1,
+            name,
+            caseSensitive: data.matchCase,
+            keywords: [...data.keywords],
+          });
+        }
+      }
+      onUpdateCommonKeywordSets(nextList);
     }
     onApply?.(selectedSet);
     onClose();
@@ -565,6 +626,8 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
               onChange={(e) => {
                 setSelectedSet(e.target.value);
                 setSelectedWord(null);
+                setKeywordScrollTop(0);
+                if (keywordScrollRef.current) keywordScrollRef.current.scrollTop = 0;
               }}
               style={{
                 flex: '1 1 120px',
@@ -597,10 +660,12 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
           >
             <legend>強調キーワード(K)</legend>
 
-            {/* 4カラム マルチカラムリストボックス (外側スクロール + 内側固定行高グリッドで行潰れ・間延びを完全防止) */}
+            {/* 4カラム マルチカラムリストボックス (P32: 固定行高21pxの仮想スクロール) */}
             <div
+              ref={keywordScrollRef}
+              onScroll={(e) => setKeywordScrollTop(e.currentTarget.scrollTop)}
               style={{
-                height: '240px',
+                height: `${VIEWPORT_HEIGHT}px`,
                 backgroundColor: '#ffffff',
                 border: '2px inset #d0d0d0',
                 overflowY: 'auto',
@@ -613,52 +678,58 @@ export const KeywordDialog: React.FC<KeywordDialogProps> = ({
                   登録されたキーワードはありません。「追加(A)...」または「インポート(I)...」から登録してください。
                 </div>
               ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                    gridAutoRows: '20px',
-                    alignContent: 'start',
-                    columnGap: '4px',
-                    rowGap: '1px',
-                    padding: '3px 4px',
-                    fontSize: '12px',
-                    boxSizing: 'border-box',
-                  }}
-                >
-                  {Array.from({ length: rowsCount }).map((_, rowIdx) => (
-                    <React.Fragment key={rowIdx}>
-                      {columns.map((col, colIdx) => {
-                        const word = col[rowIdx] || '';
-                        if (!word) return <div key={colIdx} style={{ height: '20px' }} />;
-                        const isSelected = selectedWord === word;
+                <div style={{ padding: '0 4px', boxSizing: 'border-box' }}>
+                  {topSpacerHeight > 0 && <div style={{ height: `${topSpacerHeight}px` }} />}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                      gridAutoRows: `${ROW_HEIGHT}px`,
+                      alignContent: 'start',
+                      columnGap: '4px',
+                      fontSize: '12px',
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    {Array.from({ length: Math.max(0, endRow - startRow) }).map((_, offset) => {
+                      const rowIdx = startRow + offset;
+                      return (
+                        <React.Fragment key={rowIdx}>
+                          {Array.from({ length: columnsCount }).map((__, colIdx) => {
+                            const idx = colIdx * rowsCount + rowIdx;
+                            const word = idx < keywords.length ? keywords[idx] : '';
+                            if (!word) return <div key={colIdx} style={{ height: `${ROW_HEIGHT}px` }} />;
+                            const isSelected = selectedWord === word;
 
-                        return (
-                          <div
-                            key={colIdx}
-                            onClick={() => setSelectedWord(word)}
-                            onDoubleClick={handleEditWord}
-                            title={word}
-                            style={{
-                              height: '20px',
-                              lineHeight: '20px',
-                              padding: '0 4px',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              cursor: 'default',
-                              userSelect: 'none',
-                              boxSizing: 'border-box',
-                              backgroundColor: isSelected ? '#000080' : 'transparent',
-                              color: isSelected ? '#ffffff' : '#000000',
-                            }}
-                          >
-                            {word}
-                          </div>
-                        );
-                      })}
-                    </React.Fragment>
-                  ))}
+                            return (
+                              <div
+                                key={colIdx}
+                                onClick={() => setSelectedWord(word)}
+                                onDoubleClick={handleEditWord}
+                                title={word}
+                                style={{
+                                  height: `${ROW_HEIGHT}px`,
+                                  lineHeight: `${ROW_HEIGHT}px`,
+                                  padding: '0 4px',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  cursor: 'default',
+                                  userSelect: 'none',
+                                  boxSizing: 'border-box',
+                                  backgroundColor: isSelected ? '#000080' : 'transparent',
+                                  color: isSelected ? '#ffffff' : '#000000',
+                                }}
+                              >
+                                {word}
+                              </div>
+                            );
+                          })}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                  {bottomSpacerHeight > 0 && <div style={{ height: `${bottomSpacerHeight}px` }} />}
                 </div>
               )}
             </div>

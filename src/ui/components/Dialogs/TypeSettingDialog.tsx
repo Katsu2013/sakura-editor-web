@@ -6,7 +6,7 @@ import {
   type CommentStyleSetting,
   type RegexKeywordEntry,
 } from '../../../core/config/TypeSettingsModel';
-import { KeywordDialog } from './KeywordDialog';
+import { KeywordDialog, type KeywordSetEntry } from './KeywordDialog';
 import { FontDialog } from './FontDialog';
 import { SakuraIni } from '../../../core/config/SakuraIni';
 import { checkConfigFileSize } from '../../../core/platform/FileLimits';
@@ -20,6 +20,9 @@ interface TypeSettingDialogProps {
   isOpen: boolean;
   typeItem: TypeSettingItem;
   initialTab?: TypeSettingTabKey;
+  /** S31: CommonSettingsModel.keyword.sets の単一情報源参照と更新コールバック */
+  commonKeywordSets?: KeywordSetEntry[];
+  onUpdateCommonKeywordSets?: (sets: KeywordSetEntry[]) => void;
   onClose: () => void;
   onSave: (updatedItem: TypeSettingItem) => void;
 }
@@ -30,6 +33,8 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   isOpen,
   typeItem,
   initialTab = 'screen',
+  commonKeywordSets,
+  onUpdateCommonKeywordSets,
   onClose,
   onSave,
 }) => {
@@ -95,6 +100,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   );
   const [keywordSet1, setKeywordSet1] = useState(typeItem.keywordSet1 ?? '');
   const [keywordSets2to10, setKeywordSets2to10] = useState<string[]>(typeItem.keywordSets2to10 || Array(9).fill(''));
+  const [keywordSets2to10Draft, setKeywordSets2to10Draft] = useState<string[]>(typeItem.keywordSets2to10 || Array(9).fill(''));
   const [commentStyle, setCommentStyle] = useState<CommentStyleSetting>(typeItem.commentStyle || {});
   const [isKeywordSets2to10Open, setIsKeywordSets2to10Open] = useState(false);
   const [bgImagePath, setBgImagePath] = useState('');
@@ -123,6 +129,25 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     setSelectedRegexId(syncedRegex[0]?.id || '');
     setRegexInputPattern(syncedRegex[0]?.pattern || '');
     setRegexInputColor(syncedRegex[0]?.colorName || '正規表現キーワード1');
+    // S30: 支援タブ・キーワードヘルプタブを typeItem から復元
+    setSupportWordFile(typeItem.hokanFile ?? '');
+    setSupportIgnoreCase(Boolean(typeItem.hokanLoHiCase));
+    setSupportCandidatesDoc(typeItem.useHokanByFile !== false);
+    setSupportCandidatesKeyword(Boolean(typeItem.useHokanByKeyword));
+    setSupportExtHelp(typeItem.supportExtHelp ?? '');
+    setSupportExtHtmlHelp(typeItem.supportExtHtmlHelp ?? '');
+    setSupportSingleViewer(typeItem.supportSingleViewer !== false);
+    setSupportWarnMixedEol(Boolean(typeItem.supportWarnMixedEol));
+    setUseKeywordHelp(Boolean(typeItem.useKeyWordHelp));
+    setDictHitNext(Boolean(typeItem.keyHelpHitNext));
+    setDictShowKeyword(Boolean(typeItem.keyHelpShowKeyword));
+    setDictPrefixMatch(Boolean(typeItem.keyHelpPrefixMatch));
+    if (typeItem.keyHelpDicts && typeItem.keyHelpDicts.length > 0) {
+      setDictList(typeItem.keyHelpDicts);
+      setSelectedDictId(typeItem.keyHelpDicts[0].id);
+      setDictInputDesc(typeItem.keyHelpDicts[0].desc);
+      setDictInputPath(typeItem.keyHelpDicts[0].path);
+    }
     if (initialTab) setActiveTab(initialTab);
     const standardNames = [
       'C/C++', 'HTML', 'JavaScript', 'Python', 'SQL', 'Java', 'C#', 'PHP', 'Ruby', 'Go', 'Rust',
@@ -130,17 +155,14 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       'Visual Basic', 'Pascal', 'COBOL', 'TeX', 'Assembler', 'AWK', 'JSON', '設定ファイル'
     ];
     try {
-      const savedKwd = localStorage.getItem('sakura_keyword_sets_data');
-      if (savedKwd) {
-        const customNames = Object.keys(JSON.parse(savedKwd));
-        setAvailableKeywordSetNames(Array.from(new Set([...standardNames, ...customNames])));
-      } else {
-        setAvailableKeywordSetNames(standardNames);
-      }
+      const commonNames = (commonKeywordSets || []).map((s) => s.name);
+      const savedKwd = !commonKeywordSets ? localStorage.getItem('sakura_keyword_sets_data') : null;
+      const customNames = savedKwd ? Object.keys(JSON.parse(savedKwd)) : [];
+      setAvailableKeywordSetNames(Array.from(new Set([...standardNames, ...commonNames, ...customNames])));
     } catch {
       setAvailableKeywordSetNames(standardNames);
     }
-  }, [typeItem, isOpen, initialTab]);
+  }, [typeItem, isOpen, initialTab, commonKeywordSets]);
 
   if (!isOpen) return null;
 
@@ -149,6 +171,24 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     key: 'text',
     fg: '#000000',
     bg: '#ffffff',
+  };
+
+  const syncThemeFromColors = (
+    colorSettings: Record<string, ColorItemSetting>,
+    prevTheme: TypeSettingItem['theme']
+  ): TypeSettingItem['theme'] => {
+    const nextTheme = { ...prevTheme };
+    if (colorSettings.text?.fg) nextTheme.textColor = colorSettings.text.fg;
+    if (colorSettings.text?.bg) nextTheme.background = colorSettings.text.bg;
+    if (colorSettings.lineNumber?.bg) nextTheme.gutterBackground = colorSettings.lineNumber.bg;
+    if (colorSettings.lineNumber?.fg) nextTheme.gutterTextColor = colorSettings.lineNumber.fg;
+    if (colorSettings.keyword?.fg) nextTheme.keywordColor = colorSettings.keyword.fg;
+    if (colorSettings.comment?.fg) nextTheme.commentColor = colorSettings.comment.fg;
+    if (colorSettings.string?.fg) nextTheme.stringColor = colorSettings.string.fg;
+    if (colorSettings.number?.fg) nextTheme.numberColor = colorSettings.number.fg;
+    if (colorSettings.url?.fg) nextTheme.urlColor = colorSettings.url.fg;
+    if (colorSettings.selection?.bg) nextTheme.selectionColor = colorSettings.selection.bg;
+    return nextTheme;
   };
 
   const updateColorByKey = (targetKey: string, updater: Partial<ColorItemSetting>) => {
@@ -162,22 +202,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     const newColorSettings = { ...data.colorSettings, [targetKey]: updatedItem };
 
     // theme にも即時同期
-    const newTheme = { ...data.theme };
-    if (targetKey === 'text') {
-      if (updatedItem.fg) newTheme.textColor = updatedItem.fg;
-      if (updatedItem.bg) newTheme.background = updatedItem.bg;
-    } else if (targetKey === 'lineNumber') {
-      if (updatedItem.bg) newTheme.gutterBackground = updatedItem.bg;
-      if (updatedItem.fg) newTheme.gutterTextColor = updatedItem.fg;
-    } else if (targetKey === 'keyword' && updatedItem.fg) {
-      newTheme.keywordColor = updatedItem.fg;
-    } else if (targetKey === 'comment' && updatedItem.fg) {
-      newTheme.commentColor = updatedItem.fg;
-    } else if (targetKey === 'string' && updatedItem.fg) {
-      newTheme.stringColor = updatedItem.fg;
-    } else if (targetKey === 'selection' && updatedItem.bg) {
-      newTheme.selectionColor = updatedItem.bg;
-    }
+    const newTheme = syncThemeFromColors(newColorSettings, data.theme);
 
     // showSymbols にも同期
     const newSymbols = { ...data.showSymbols };
@@ -265,19 +290,22 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
 
   // 辞書エクスポート (本家サクラエディタ .khp / UTF-8 BOM + CRLF)
   const handleExportDict = () => {
-    const header = '// キーワードヘルプ辞書設定 Ver1\r\n';
-    const body = dictList.map((d) => `${d.name}\t${d.desc}\t${d.path}`).join('\r\n');
-    const blob = SakuraIni.createConfigBlob(header + body + '\r\n');
+    const entries = dictList.map((d) => ({
+      keyword: d.name,
+      description: d.path ? `${d.desc} [${d.path}]` : d.desc,
+    }));
+    const khpText = SakuraIni.exportKeyHelpToKhp(entries, data.name);
+    const blob = SakuraIni.createConfigBlob(khpText);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const safeName = data.name.replace(/[\\/:*?"<>|]/g, '_');
+    const safeName = SakuraIni.sanitizeConfigFileName(data.name);
     a.download = `${safeName}.khp`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  // 辞書インポート (.khp / .txt)
+  // 辞書インポート (.khp / .txt / .dict)
   const handleImportDict = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -287,25 +315,38 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     }
     try {
       const text = await SakuraIni.readConfigFileText(file);
-      const lines = text
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0 && !l.startsWith('//') && !l.startsWith(';'));
-      const imported = lines.map((l, i) => {
-        const parts = l.split('\t');
-        return {
+      const khpEntries = SakuraIni.parseKeyHelpFromKhp(text);
+      let imported: { id: string; name: string; desc: string; path: string }[] = [];
+      if (khpEntries.length > 0) {
+        imported = khpEntries.map((entry, i) => ({
           id: `dict-${Date.now()}-${i}`,
-          name: parts[0] || `辞書${i + 1}`,
-          desc: parts[1] || '辞書の説明',
-          path: parts[2] || '(カスタム辞書)',
-        };
-      });
+          name: entry.keyword,
+          desc: entry.description || '辞書の説明',
+          path: file.name,
+        }));
+      } else {
+        const lines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0 && !l.startsWith('//') && !l.startsWith(';'));
+        imported = lines.map((l, i) => {
+          const parts = l.split('\t');
+          return {
+            id: `dict-${Date.now()}-${i}`,
+            name: parts[0] || `辞書${i + 1}`,
+            desc: parts[1] || '辞書の説明',
+            path: parts[2] || '(カスタム辞書)',
+          };
+        });
+      }
       if (imported.length > 0) {
         setDictList(imported);
         setSelectedDictId(imported[0].id);
         setDictInputDesc(imported[0].desc);
         setDictInputPath(imported[0].path);
         alert(`${imported.length}件の辞書設定をインポートしました。`);
+      } else {
+        alert('有効な辞書エントリが見つかりませんでした。');
       }
     } catch {
       alert('辞書設定ファイルの読み込みに失敗しました。');
@@ -325,7 +366,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       Object.keys(updatedColors).forEach((k) => {
         updatedColors[k] = { ...updatedColors[k], fg: newFg };
       });
-      setData({ ...data, colorSettings: updatedColors });
+      setData({
+        ...data,
+        colorSettings: updatedColors,
+        theme: syncThemeFromColors(updatedColors, data.theme),
+      });
     };
     input.click();
   };
@@ -341,7 +386,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       Object.keys(updatedColors).forEach((k) => {
         updatedColors[k] = { ...updatedColors[k], bg: newBg };
       });
-      setData({ ...data, colorSettings: updatedColors });
+      setData({
+        ...data,
+        colorSettings: updatedColors,
+        theme: syncThemeFromColors(updatedColors, data.theme),
+      });
     };
     input.click();
   };
@@ -372,14 +421,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       const validated = SakuraIni.parseColorsFromCol(text);
       if (validated) {
         const mergedColors = { ...data.colorSettings, ...validated };
-        const nextTheme = { ...data.theme };
-        if (mergedColors.text?.fg) nextTheme.textColor = mergedColors.text.fg;
-        if (mergedColors.text?.bg) nextTheme.background = mergedColors.text.bg;
-        if (mergedColors.keyword?.fg) nextTheme.keywordColor = mergedColors.keyword.fg;
-        if (mergedColors.comment?.fg) nextTheme.commentColor = mergedColors.comment.fg;
-        if (mergedColors.string?.fg) nextTheme.stringColor = mergedColors.string.fg;
-        if (mergedColors.number?.fg) nextTheme.numberColor = mergedColors.number.fg;
-        if (mergedColors.url?.fg) nextTheme.urlColor = mergedColors.url.fg;
+        const nextTheme = syncThemeFromColors(mergedColors, data.theme);
         setData({ ...data, colorSettings: mergedColors, theme: nextTheme });
         alert('色設定ファイル (.col) をインポートしました。');
       } else {
@@ -457,6 +499,20 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       commentStyle,
       useRegexKeywords,
       regexKeywords: regexList,
+      // S30: 支援タブ・キーワードヘルプタブの永続化
+      hokanFile: supportWordFile,
+      hokanLoHiCase: supportIgnoreCase,
+      useHokanByFile: supportCandidatesDoc,
+      useHokanByKeyword: supportCandidatesKeyword,
+      supportExtHelp,
+      supportExtHtmlHelp,
+      supportSingleViewer,
+      supportWarnMixedEol,
+      useKeyWordHelp: useKeywordHelp,
+      keyHelpHitNext: dictHitNext,
+      keyHelpShowKeyword: dictShowKeyword,
+      keyHelpPrefixMatch: dictPrefixMatch,
+      keyHelpDicts: dictList,
     };
     onSave(updatedItem);
     onClose();
@@ -1186,7 +1242,10 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '4px', marginTop: '4px' }}>
                           <button
                             className="sakura-dialog-btn"
-                            onClick={() => setIsKeywordSets2to10Open(true)}
+                            onClick={() => {
+                              setKeywordSets2to10Draft([...keywordSets2to10]);
+                              setIsKeywordSets2to10Open(true);
+                            }}
                           >
                             2〜10...
                           </button>
@@ -2320,7 +2379,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                             <input
                               ref={fileInputDictRef}
                               type="file"
-                              accept=".txt,.dict"
+                              accept=".khp,.txt,.dict"
                               style={{ display: 'none' }}
                               onChange={handleImportDict}
                             />
@@ -2475,11 +2534,11 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                     <div key={setNum} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <label style={{ width: '130px', fontSize: '11px' }}>強調キーワード{setNum}:</label>
                       <select
-                        value={keywordSets2to10[i] || ''}
+                        value={keywordSets2to10Draft[i] || ''}
                         onChange={(e) => {
-                          const updated = [...keywordSets2to10];
+                          const updated = [...keywordSets2to10Draft];
                           updated[i] = e.target.value;
-                          setKeywordSets2to10(updated);
+                          setKeywordSets2to10Draft(updated);
                         }}
                         style={{ flex: 1, padding: '2px', fontSize: '11px' }}
                       >
@@ -2495,7 +2554,10 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '12px' }}>
                 <button
                   className="sakura-dialog-btn primary"
-                  onClick={() => setIsKeywordSets2to10Open(false)}
+                  onClick={() => {
+                    setKeywordSets2to10([...keywordSets2to10Draft]);
+                    setIsKeywordSets2to10Open(false);
+                  }}
                 >
                   OK
                 </button>
@@ -2514,8 +2576,15 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
       {/* 共通設定 - 強調キーワード 子ダイアログ */}
       <KeywordDialog
         isOpen={isKeywordDialogDocOpen}
+        commonKeywordSets={commonKeywordSets}
+        onUpdateCommonKeywordSets={onUpdateCommonKeywordSets}
         onClose={() => setIsKeywordDialogDocOpen(false)}
-        onApply={(kwSet) => setKeywordSet1(kwSet)}
+        onApply={(kwSet) => {
+          setKeywordSet1(kwSet);
+          if (kwSet && !availableKeywordSetNames.includes(kwSet)) {
+            setAvailableKeywordSetNames((prev) => [...prev, kwSet]);
+          }
+        }}
       />
 
       {/* タイプ別フォント選択 子ダイアログ (単一フォント名1種類のみ設定) */}

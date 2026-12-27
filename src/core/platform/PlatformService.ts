@@ -824,6 +824,34 @@ export class PlatformService {
     } catch {}
   }
 
+  private static writeAutoSaveWithQuotaRetry(
+    key: string,
+    serialized: string,
+    now: number
+  ): boolean {
+    try {
+      this.pruneAutoSaves(now);
+      localStorage.setItem(key, serialized);
+      this.pruneAutoSaves(now);
+      return true;
+    } catch {
+      // QuotaExceededError 等: 最も古い自動保存エントリを退避して 1 回だけ再試行する
+      try {
+        const existing = this.listAutoSaves(now).filter((it) => it.key !== key);
+        if (existing.length > 0) {
+          const oldest = existing[existing.length - 1];
+          localStorage.removeItem(oldest.key);
+          localStorage.setItem(key, serialized);
+          this.pruneAutoSaves(now);
+          return true;
+        }
+      } catch {
+        // 退避後の再試行でも失敗
+      }
+      return false;
+    }
+  }
+
   /**
    * 文書固有 ID (`docId`) でキー付けした自動保存データの保存 (S05)
    * 同名ファイルが別タブに存在しても上書き衝突せず、文字コード・改行コード・BOM を保持する。
@@ -854,13 +882,7 @@ export class PlatformService {
     }
 
     const key = `${AUTOSAVE_V2_PREFIX}${cleanDocId}`;
-    try {
-      localStorage.setItem(key, JSON.stringify(envelope));
-      this.pruneAutoSaves(now);
-      return true;
-    } catch {
-      return false;
-    }
+    return this.writeAutoSaveWithQuotaRetry(key, JSON.stringify(envelope), now);
   }
 
   /**
@@ -897,13 +919,7 @@ export class PlatformService {
     }
     const key = `${AUTOSAVE_PREFIX}${title}`;
     const envelope: AutoSaveEnvelopeV1 = { v: 1, savedAt: now, text };
-    try {
-      localStorage.setItem(key, JSON.stringify(envelope));
-      this.pruneAutoSaves(now);
-      return true;
-    } catch {
-      return false;
-    }
+    return this.writeAutoSaveWithQuotaRetry(key, JSON.stringify(envelope), now);
   }
 
   /**

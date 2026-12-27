@@ -115,7 +115,7 @@ export class CharEncoding {
   ): string {
     let data = buffer;
     if (stripBom) {
-      if (encoding === 'UTF-8-BOM' && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+      if ((encoding === 'UTF-8' || encoding === 'UTF-8-BOM') && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
         data = buffer.subarray(3);
       } else if (encoding === 'UTF-16LE' && buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
         data = buffer.subarray(2);
@@ -140,6 +140,24 @@ export class CharEncoding {
       } else if (encoding === 'UTF-16BE') {
         try {
           return new TextDecoder('utf-16be', { fatal: false, ignoreBOM: true }).decode(data);
+        } catch {
+          // fallback below
+        }
+      } else if (encoding === 'Shift_JIS') {
+        try {
+          return new TextDecoder('shift_jis', { fatal: false }).decode(data);
+        } catch {
+          // fallback below
+        }
+      } else if (encoding === 'EUC-JP') {
+        try {
+          return new TextDecoder('euc-jp', { fatal: false }).decode(data);
+        } catch {
+          // fallback below
+        }
+      } else if (encoding === 'ISO-2022-JP') {
+        try {
+          return new TextDecoder('iso-2022-jp', { fatal: false }).decode(data);
         } catch {
           // fallback below
         }
@@ -240,7 +258,7 @@ export class CharEncoding {
    */
   public static decodeWithEncoding(buffer: Uint8Array, encoding: CharacterEncoding): DecodedResult {
     const hasBom =
-      (encoding === 'UTF-8-BOM' && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) ||
+      ((encoding === 'UTF-8' || encoding === 'UTF-8-BOM') && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) ||
       (encoding === 'UTF-16LE' && buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) ||
       (encoding === 'UTF-16BE' && buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff);
 
@@ -484,17 +502,29 @@ export class CharEncoding {
       }
     }
     const sampleLen = Math.min(buffer.length, 8192);
+    let evenNulls = 0;
+    let oddNulls = 0;
     for (let i = 0; i < sampleLen; i++) {
       if (buffer[i] === 0x00) {
-        // UTF-16 特有の 1 バイト置きの NULL か判定
-        const isLikelyUtf16 =
-          (i % 2 === 1 && buffer[i] === 0 && buffer[i - 1] !== 0) ||
-          (i % 2 === 0 && buffer[i] === 0 && i + 1 < sampleLen && buffer[i + 1] !== 0);
-        if (!isLikelyUtf16) {
-          return true;
-        }
+        if ((i & 1) === 0) evenNulls++;
+        else oddNulls++;
       }
     }
-    return false;
+    const totalNulls = evenNulls + oddNulls;
+    if (totalNulls === 0) return false;
+
+    // UTF-16LE / BE (BOMなし) 判定: 偶バイト長かつ偶数/奇数インデックスに強く偏っている場合
+    if (buffer.length % 2 === 0 && sampleLen >= 4) {
+      const halfPairs = Math.floor(sampleLen / 2);
+      const dominant = Math.max(evenNulls, oddNulls);
+      const minority = Math.min(evenNulls, oddNulls);
+      if (minority === 0 && dominant >= 2 && dominant >= halfPairs * 0.4) {
+        return false;
+      }
+      if (dominant >= 4 && minority <= dominant * 0.1 && dominant >= halfPairs * 0.3) {
+        return false;
+      }
+    }
+    return true;
   }
 }

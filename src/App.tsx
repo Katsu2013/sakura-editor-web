@@ -496,6 +496,7 @@ export const App: React.FC = () => {
 
   // ステータス表示情報
   const [visualCol, setVisualCol] = useState(0);
+  const [visualLineNum, setVisualLineNum] = useState(0);
   const [currentCharCode, setCurrentCharCode] = useState('');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const statusTimerRef = useRef<any>(null);
@@ -633,7 +634,17 @@ export const App: React.FC = () => {
 
   // ドキュメント更新トリガー
   const updateCurrentDoc = useCallback((updater: (doc: TabDoc) => TabDoc) => {
-    setTabs((prev) => prev.map((t) => (t.id === activeTabId ? updater(t) : t)));
+    // P23: 更新結果が同一参照なら tabs を置換せず不要な全体再描画を抑止
+    setTabs((prev) => {
+      let changed = false;
+      const next = prev.map((t) => {
+        if (t.id !== activeTabId) return t;
+        const updated = updater(t);
+        if (updated !== t) changed = true;
+        return updated;
+      });
+      return changed ? next : prev;
+    });
   }, [activeTabId]);
 
   const setActivePaneState = useCallback(
@@ -705,6 +716,40 @@ export const App: React.FC = () => {
     },
     [extractInitialSearchQuery]
   );
+
+  // S20: タブ切替時は分割ペイン(2〜4)のカーソル・選択を初期化し、別文書の座標を引き継がない
+  useEffect(() => {
+    const origin: Position = { line: 0, column: 0 };
+    setCursor2(origin);
+    setCursor3(origin);
+    setCursor4(origin);
+    setSelection2(null);
+    setSelection3(null);
+    setSelection4(null);
+  }, [activeTabId]);
+
+  // S20: 他ペイン編集・Undo/Redo・置換等でバッファが縮んだ場合に分割ペインのカーソル・選択を範囲内へ補正
+  const paneBufferVersion = currentDoc.buffer.getVersion();
+  const freeCursorForPanes = commonSettings.general.freeCursor;
+  useEffect(() => {
+    void paneBufferVersion;
+    const buf = currentDoc.buffer;
+    const lc = Math.max(1, buf.getLineCount());
+    const clampPos = (p: Position): Position => {
+      const line = Math.min(p.line, lc - 1);
+      const len = buf.getLine(line).length;
+      const column = line !== p.line ? len : freeCursorForPanes ? p.column : Math.min(p.column, len);
+      return line === p.line && column === p.column ? p : { line, column };
+    };
+    const clampSel = (s: SelectionRange | null): SelectionRange | null =>
+      !s || (s.start.line < lc && s.end.line < lc) ? s : null;
+    setCursor2((p) => clampPos(p));
+    setCursor3((p) => clampPos(p));
+    setCursor4((p) => clampPos(p));
+    setSelection2((s) => clampSel(s));
+    setSelection3((s) => clampSel(s));
+    setSelection4((s) => clampSel(s));
+  }, [currentDoc.buffer, paneBufferVersion, freeCursorForPanes]);
 
   // §5.3: ダークモード / Undo上限 / ファイル履歴上限の共通設定を即時反映
   useEffect(() => {
@@ -874,24 +919,7 @@ export const App: React.FC = () => {
     return { chars, lines };
   }, [activeSelection, currentDoc.buffer]);
 
-  // §5.5.4: 行番号表示方式が「折り返し単位(visual)」の場合に表示行番号を算出
-  const currentBufferVersionForStatus = currentDoc.buffer.getVersion();
-  const statusDisplayLineNumber = useMemo(() => {
-    if (activeTypeSetting.lineNumberType !== 'visual') return undefined;
-    void currentBufferVersionForStatus;
-    if (activeTypeSetting.wrapConfig.wrapMode === 'none') {
-      return activeCursor.line + 1;
-    }
-    const eng = new LayoutEngine(activeTypeSetting.wrapConfig);
-    const lm = new LineMap(currentDoc.buffer, eng);
-    return lm.logicalToVisual(activeCursor).visualLine + 1;
-  }, [
-    activeTypeSetting.lineNumberType,
-    activeTypeSetting.wrapConfig,
-    currentDoc.buffer,
-    currentBufferVersionForStatus,
-    activeCursor,
-  ]);
+  // §5.5.4 / P25: 行番号表示が「折り返し単位(visual)」の表示行番号は EditorView の実 LineMap から onCursorChange 経由で受け取る（全文 LineMap 再構築を廃止）
 
   // §5.1.3: キーワードヘルプ自動表示辞書 (.khp / 共通設定辞書 + 基本内蔵リファレンス)
   const keywordHelpLookup = useMemo(() => {
@@ -968,21 +996,21 @@ export const App: React.FC = () => {
   const pushUndoState = useCallback(() => {
     currentDoc.undoManager.pushState({
       text: currentDoc.buffer.getText(),
-      cursor: { ...currentDoc.cursor },
-      selection: currentDoc.selection ? { ...currentDoc.selection } : null,
+      cursor: { ...activeCursor },
+      selection: activeSelection ? { ...activeSelection } : null,
       lineEnding: currentDoc.lineEnding,
       encoding: currentDoc.encoding,
       hasBom: currentDoc.hasBom,
     });
-  }, [currentDoc]);
+  }, [currentDoc, activeCursor, activeSelection]);
 
   // 元に戻す (Ctrl+Z) (S17: 改行コード・文字コード・BOM も復元)
   const handleUndo = useCallback(() => {
     if (currentDoc.isReadOnly) return;
     const prev = currentDoc.undoManager.undo({
       text: currentDoc.buffer.getText(),
-      cursor: { ...currentDoc.cursor },
-      selection: currentDoc.selection ? { ...currentDoc.selection } : null,
+      cursor: { ...activeCursor },
+      selection: activeSelection ? { ...activeSelection } : null,
       lineEnding: currentDoc.lineEnding,
       encoding: currentDoc.encoding,
       hasBom: currentDoc.hasBom,
@@ -994,25 +1022,25 @@ export const App: React.FC = () => {
         currentDoc.buffer.setDefaultLineEnding(prev.lineEnding);
       }
       const isClean = currentDoc.undoManager.isClean(prev.text);
+      // S20: 復元先はアクティブペインのカーソル／選択
+      setActivePaneState({ cursor: prev.cursor, selection: prev.selection });
       updateCurrentDoc((d) => ({
         ...d,
-        cursor: prev.cursor,
-        selection: prev.selection,
         lineEnding: prev.lineEnding ?? d.lineEnding,
         encoding: prev.encoding ?? d.encoding,
         hasBom: prev.hasBom !== undefined ? prev.hasBom : d.hasBom,
         isModified: !isClean,
       }));
     }
-  }, [currentDoc, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, isRecordingMacro]);
 
   // やり直し (Ctrl+Y) (S17: 改行コード・文字コード・BOM も復元)
   const handleRedo = useCallback(() => {
     if (currentDoc.isReadOnly) return;
     const next = currentDoc.undoManager.redo({
       text: currentDoc.buffer.getText(),
-      cursor: { ...currentDoc.cursor },
-      selection: currentDoc.selection ? { ...currentDoc.selection } : null,
+      cursor: { ...activeCursor },
+      selection: activeSelection ? { ...activeSelection } : null,
       lineEnding: currentDoc.lineEnding,
       encoding: currentDoc.encoding,
       hasBom: currentDoc.hasBom,
@@ -1024,17 +1052,16 @@ export const App: React.FC = () => {
         currentDoc.buffer.setDefaultLineEnding(next.lineEnding);
       }
       const isClean = currentDoc.undoManager.isClean(next.text);
+      setActivePaneState({ cursor: next.cursor, selection: next.selection });
       updateCurrentDoc((d) => ({
         ...d,
-        cursor: next.cursor,
-        selection: next.selection,
         lineEnding: next.lineEnding ?? d.lineEnding,
         encoding: next.encoding ?? d.encoding,
         hasBom: next.hasBom !== undefined ? next.hasBom : d.hasBom,
         isModified: !isClean,
       }));
     }
-  }, [currentDoc, updateCurrentDoc, isRecordingMacro]);
+  }, [currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, isRecordingMacro]);
 
   // 切り取り (Ctrl+X / F7) - S04: クリップボード書き込み成功＋文書・版数一致確認後に削除
   const handleCut = useCallback(async () => {
@@ -3376,7 +3403,7 @@ export const App: React.FC = () => {
   };
 
   // 検索処理 (サクラエディタ標準 F3/Shift+F3 対応・直前の詳細検索オプションを保持)
-  const handleFindNext = (options?: SearchOptions, quiet: boolean = false) => {
+  const handleFindNext = (options?: SearchOptions, quiet: boolean = false, startPosOverride?: Position) => {
     if (options && options.query) {
       setLastSearchOptions(options);
     }
@@ -3408,7 +3435,7 @@ export const App: React.FC = () => {
       matchCase: opts.matchCase,
       matchWholeWord: opts.matchWholeWord,
     });
-    const match = SearchEngine.findNext(currentDoc.buffer, opts, activeCursor);
+    const match = SearchEngine.findNext(currentDoc.buffer, opts, startPosOverride ?? activeCursor);
     if (match) {
       const endLine = match.endLine ?? match.line;
       const newPos = { line: endLine, column: match.endCol };
@@ -3571,6 +3598,7 @@ export const App: React.FC = () => {
         ? raw.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r')
         : raw;
 
+    let nextSearchStart: Position | undefined;
     const applyToSelection = (sel: SelectionRange): boolean => {
       if (!testRegex) return false;
       const selText = currentDoc.buffer.getTextInRange(sel);
@@ -3585,12 +3613,12 @@ export const App: React.FC = () => {
         for (let l = sLine; l <= eLine; l++) indices.push(l);
         currentDoc.buffer.deleteLines(indices);
         const nextLine = Math.min(sLine, Math.max(0, currentDoc.buffer.getLineCount() - 1));
-        updateCurrentDoc((d) => ({
-          ...d,
+        nextSearchStart = { line: nextLine, column: 0 };
+        setActivePaneState({
           isModified: true,
           selection: null,
           cursor: { line: nextLine, column: 0 },
-        }));
+        });
         return true;
       }
 
@@ -3608,12 +3636,12 @@ export const App: React.FC = () => {
 
       const res = currentDoc.buffer.deleteRange(sel);
       const newPos = currentDoc.buffer.insert(res.newPos, processedReplaceText);
-      updateCurrentDoc((d) => ({
-        ...d,
+      nextSearchStart = newPos;
+      setActivePaneState({
         isModified: true,
         selection: null,
         cursor: newPos,
-      }));
+      });
       return true;
     };
 
@@ -3634,7 +3662,8 @@ export const App: React.FC = () => {
       }
     }
 
-    handleFindNext(options, false);
+    // S22: 置換後の位置（React 再描画前の古いカーソルではなく）から次を検索する
+    handleFindNext(options, false, nextSearchStart);
   };
 
   const handleReplaceAll = (
@@ -3944,12 +3973,8 @@ export const App: React.FC = () => {
         }
       }
     } else {
-      // 選択範囲なし: 全体変換 (TAB展開などの場合)
-      pushUndoState();
-      const fullText = currentDoc.buffer.getText();
-      const newText = transformFn(fullText, 0);
-      currentDoc.buffer.setText(newText);
-      updateCurrentDoc((d) => ({ ...d, isModified: true }));
+      // C43: 選択範囲なし時は誤って文書全体を変換せず無動作とする（メニュー無効状態・本家仕様と整合）
+      return;
     }
   };
 
@@ -4655,32 +4680,65 @@ export const App: React.FC = () => {
       case 'font-setting':
       case 'font-dialog': setIsFontOpen(true); break;
       case 'toggle-toolbar':
-        setCommonSettings((prev) => ({
-          ...prev,
-          toolbar: { ...prev.toolbar, showToolbar: !prev.toolbar.showToolbar },
-        }));
+        setCommonSettings((prev) => {
+          const nextShow = !prev.toolbar.showToolbar;
+          const updated = {
+            ...prev,
+            window: { ...prev.window, showToolbar: nextShow },
+            toolbar: { ...prev.toolbar, showToolbar: nextShow },
+          };
+          try {
+            localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
         break;
       case 'toggle-fnkey':
-        setCommonSettings((prev) => ({
-          ...prev,
-          functionKey: {
-            ...prev.functionKey,
-            showFunctionKey: !prev.functionKey?.showFunctionKey,
-            position: prev.functionKey?.position || 'bottom',
-          },
-        }));
+        setCommonSettings((prev) => {
+          const curShow =
+            prev.functionKey?.showFunctionKey !== false &&
+            prev.window.showFunctionKey !== false;
+          const nextShow = !curShow;
+          const updated = {
+            ...prev,
+            window: { ...prev.window, showFunctionKey: nextShow },
+            functionKey: {
+              ...prev.functionKey,
+              showFunctionKey: nextShow,
+              position: prev.functionKey?.position || prev.window.fnKeyPosition || 'bottom',
+            },
+          };
+          try {
+            localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
         break;
       case 'toggle-tabbar':
-        setCommonSettings((prev) => ({
-          ...prev,
-          tabbar: { ...prev.tabbar, showTabbar: !prev.tabbar.showTabbar },
-        }));
+        setCommonSettings((prev) => {
+          const updated = {
+            ...prev,
+            tabbar: { ...prev.tabbar, showTabbar: !prev.tabbar.showTabbar },
+          };
+          try {
+            localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
         break;
       case 'toggle-statusbar':
-        setCommonSettings((prev) => ({
-          ...prev,
-          statusbar: { ...prev.statusbar, showStatusbar: !prev.statusbar.showStatusbar },
-        }));
+        setCommonSettings((prev) => {
+          const nextShow = !prev.statusbar.showStatusbar;
+          const updated = {
+            ...prev,
+            window: { ...prev.window, showStatusbar: nextShow },
+            statusbar: { ...prev.statusbar, showStatusbar: nextShow },
+          };
+          try {
+            localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
         break;
       case 'toggle-minimap':
         setShowMiniMap((prev) => !prev);
@@ -4811,6 +4869,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      // S19: IME 変換中の F6〜F10 / Esc 等は IME が消費するためエディタコマンドへ流さない
+      if (e.isComposing || e.keyCode === 229) return;
       // F5 / Shift+F5 / Ctrl+F5 によるブラウザ再読み込みの確実な防止（カスタム割り当て・明示解除は優先）
       if (e.key === 'F5' && !e.altKey) {
         e.preventDefault();
@@ -5000,6 +5060,7 @@ export const App: React.FC = () => {
         'Ctrl+Shift+Tab': 'prev-tab',
         'Shift+Ctrl+Tab': 'prev-tab',
         'Ctrl+Alt+F5': 'tab-to-space',
+        'Ctrl+Alt+Shift+F5': 'space-to-tab',
         'Shift+Ctrl+Alt+F5': 'space-to-tab',
         'Ctrl+Shift+Alt+F5': 'space-to-tab',
         'Ctrl+1': 'toggle-toolbar',
@@ -5019,7 +5080,7 @@ export const App: React.FC = () => {
         'Escape': 'cancel-mode',
       };
 
-      const matchedCmd = defaultMap[pressedCombo];
+      const matchedCmd = defaultMap[pressedCombo] || defaultMap[pressedUpper];
       if (matchedCmd) {
         e.preventDefault();
         handleExecuteCommandRef.current(matchedCmd);
@@ -5100,7 +5161,7 @@ export const App: React.FC = () => {
         { id: 'undo', label: '元に戻す(U)', shortcut: 'Ctrl+Z', icon: <UndoIcon size={16} />, action: handleUndo, disabled: !currentDoc.undoManager.canUndo() },
         { id: 'redo', label: 'やり直し(R)', shortcut: 'Ctrl+Y', icon: <RedoIcon size={16} />, action: handleRedo, disabled: !currentDoc.undoManager.canRedo() },
         { id: 'e-sep1', label: '', separator: true },
-        { id: 'cut', label: '切り取り(T)', shortcut: 'F7', icon: <CutIcon size={16} />, action: handleCut, disabled: !activeSelection },
+        { id: 'cut', label: '切り取り(T)', shortcut: 'F7', icon: <CutIcon size={16} />, action: handleCut, disabled: !!currentDoc.isReadOnly || (!activeSelection && commonSettings.edit.copyLineWhenNoSelection === false) },
         { id: 'copy', label: 'コピー(C)', shortcut: 'F8', icon: <CopyIcon size={16} />, action: handleCopy },
         { id: 'paste', label: '貼り付け(P)', shortcut: 'F9', icon: <PasteIcon size={16} />, action: handlePaste },
         { id: 'del', label: '削除(D)', shortcut: 'Del', icon: <DeleteIcon size={16} />, action: handleDelete },
@@ -5427,7 +5488,7 @@ export const App: React.FC = () => {
           shortcut: 'Ctrl+5',
           icon: <TypeSettingsIcon size={16} />,
           action: () => {
-            setEditingTypeItem(activeTypeSetting);
+            setEditingTypeItem(baseActiveTypeSetting);
             setTypeSettingInitialTab('screen');
             setIsTypeSettingsOpen(true);
           },
@@ -5628,6 +5689,20 @@ export const App: React.FC = () => {
     },
   ];
 
+  // C44: DiffDialog 用タブ一覧をメモ化し、buffer を遅延読み出しして無関係な再描画による差分結果消失を防ぐ
+  const diffOtherTabsSig = tabs
+    .filter((t) => t.id !== activeTabId)
+    .map((t) => `${t.id}\u0000${t.title}`)
+    .join('\u0001');
+  const diffOtherTabs = useMemo(
+    () =>
+      tabs
+        .filter((t) => t.id !== activeTabId)
+        .map((t) => ({ id: t.id, title: t.title, buffer: t.buffer })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [diffOtherTabsSig]
+  );
+
   // タブバー・ファイルツリー表示用の軽量タブ一覧 (カーソル移動のみで再生成しないようメモ化)
   const tabSummaryKey = tabs.map((t) => `${t.id}\u0000${t.title}\u0000${t.isModified ? 1 : 0}`).join('\u0001');
   const tabBarItems = useMemo(
@@ -5645,11 +5720,16 @@ export const App: React.FC = () => {
   // 共通設定のメインメニューカスタマイズ / .mnu インポート / アイコン表示・アクセスキー括弧表示設定を反映
   const showMenuIcons = commonSettings.window.menuIcon !== false;
   const showMenuParens = commonSettings.mainMenu.showAccessKeyInParens !== false;
+  const extractMenuKey = (lbl: string) => {
+    const m = lbl.match(/\(([A-Za-z0-9])\)/);
+    return m ? m[1].toUpperCase() : undefined;
+  };
   const formatMenuLabel = (lbl: string) =>
     showMenuParens ? lbl : lbl.replace(/\([A-Za-z0-9]\)/, '');
   const applyMenuVisualPrefs = (items: MenuAction[]): MenuAction[] =>
     items.map((it) => ({
       ...it,
+      accessKey: it.accessKey ?? extractMenuKey(it.label),
       label: formatMenuLabel(it.label),
       icon: showMenuIcons ? it.icon : undefined,
       children: it.children ? applyMenuVisualPrefs(it.children) : undefined,
@@ -5742,31 +5822,66 @@ export const App: React.FC = () => {
     });
   }
 
+  // P26: メニュー構造（ラベル・無効・チェック状態）が変わらない間は同一参照を MenuBar へ渡し、
+  // 毎打鍵・毎カーソル移動でのグローバル keydown リスナー着脱とメニュー再構築を抑止する。
+  // 実行時はトランポリン経由で「最新レンダーのアクション」を呼ぶため古いクロージャを実行しない。
+  const latestMenuActionsRef = useRef<Map<string, () => void>>(new Map());
+  const menuSigParts: string[] = [];
+  const latestMenuActions = new Map<string, () => void>();
+  const collectMenuSig = (items: MenuAction[], prefix: string) => {
+    items.forEach((it, i) => {
+      const key = `${prefix}.${i}`;
+      menuSigParts.push(
+        `${key}|${it.id}|${it.label}|${it.shortcut ?? ''}|${it.disabled ? 1 : 0}|${
+          it.checked === undefined ? '-' : it.checked ? 1 : 0
+        }|${it.separator ? 1 : 0}|${it.action ? 1 : 0}`
+      );
+      if (it.action) latestMenuActions.set(key, it.action);
+      if (it.children) collectMenuSig(it.children, key);
+    });
+  };
+  effectiveMenuGroups.forEach((g, gi) => {
+    menuSigParts.push(`G${gi}|${g.title}|${g.accessKey}`);
+    collectMenuSig(g.items, `g${gi}`);
+  });
+  const menuSignature = menuSigParts.join('\u0001');
+  useEffect(() => {
+    latestMenuActionsRef.current = latestMenuActions;
+  });
+  const stableMenuGroups = useMemo<MenuGroup[]>(() => {
+    const wrap = (items: MenuAction[], prefix: string): MenuAction[] =>
+      items.map((it, i) => {
+        const key = `${prefix}.${i}`;
+        return {
+          ...it,
+          action: it.action ? () => latestMenuActionsRef.current.get(key)?.() : undefined,
+          children: it.children ? wrap(it.children, key) : undefined,
+        };
+      });
+    return effectiveMenuGroups.map((g, gi) => ({ ...g, items: wrap(g.items, `g${gi}`) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuSignature]);
+
   const effectiveFnKeyShow =
     commonSettings.functionKey?.showFunctionKey !== false &&
     commonSettings.window.showFunctionKey !== false;
   const effectiveFnKeyPos =
     commonSettings.functionKey?.position || commonSettings.window.fnKeyPosition || 'bottom';
 
-  // 該当行マーク (検索に一致した全行にブックマークを設定)
+  // 該当行マーク (検索に一致した全行にブックマークを設定) - P28: ループ前に 1 回のみ正規表現コンパイル・ReDoS 検証・単語単位対応
   const handleMarkAll = (options: SearchOptions) => {
     if (!options.query) return;
+    const regexRes = SearchEngine.buildRegexWithError(options, '');
+    if (!regexRes.regex) {
+      if (regexRes.error) alert(regexRes.error);
+      return;
+    }
     const lineCount = currentDoc.buffer.getLineCount();
     let markCount = 0;
     for (let i = 0; i < lineCount; i++) {
       const lineText = currentDoc.buffer.getLine(i);
-      let matched = false;
-      if (options.isRegex) {
-        try {
-          const reg = new RegExp(options.query, options.matchCase ? 'g' : 'gi');
-          matched = reg.test(lineText);
-        } catch {}
-      } else {
-        matched = options.matchCase
-          ? lineText.includes(options.query)
-          : lineText.toLowerCase().includes(options.query.toLowerCase());
-      }
-      if (matched) {
+      regexRes.regex.lastIndex = 0;
+      if (regexRes.regex.test(lineText)) {
         if (!currentDoc.bookmarkManager.isBookmarked(i)) {
           currentDoc.bookmarkManager.toggle(i);
         }
@@ -5790,7 +5905,7 @@ export const App: React.FC = () => {
       />
 
       {/* メニューバー (真正 Win32 アイコン・カスタム .mnu 対応) */}
-      <MenuBar groups={effectiveMenuGroups} />
+      <MenuBar groups={stableMenuGroups} />
 
       {/* ツールバー (真正 Win32 アイコン付き) */}
       {commonSettings.toolbar.showToolbar && (
@@ -5818,7 +5933,7 @@ export const App: React.FC = () => {
           onBookmarkClear={() => handleExecuteCommand('bm-clear')}
           onTypeList={() => setIsTypeListOpen(true)}
           onTypeSettings={() => {
-            setEditingTypeItem(activeTypeSetting);
+            setEditingTypeItem(baseActiveTypeSetting);
             setTypeSettingInitialTab('screen');
             setIsTypeSettingsOpen(true);
           }}
@@ -5829,7 +5944,7 @@ export const App: React.FC = () => {
           canUndo={currentDoc.undoManager.canUndo()}
           canRedo={currentDoc.undoManager.canRedo()}
           canSave={currentDoc.isModified}
-          canCut={!!activeSelection}
+          canCut={!currentDoc.isReadOnly && (!!activeSelection || commonSettings.edit.copyLineWhenNoSelection !== false)}
           canCopy={true}
           flatButtons={commonSettings.toolbar.flatButtons}
           showTooltips={commonSettings.toolbar.showTooltips}
@@ -5897,7 +6012,7 @@ export const App: React.FC = () => {
             if (doc) setActiveTypeId(doc.typeSettingId || detectTypeFromFilename(doc.title, doc.buffer.getText()));
           }}
           bookmarkedLines={fileTreeBookmarks}
-          onJumpToLine={(line) => updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 } }))}
+          onJumpToLine={(line) => setActivePaneState({ cursor: { line: line - 1, column: 0 }, selection: null })}
         />
 
         {/* エディタ分割コンテナ */}
@@ -5917,6 +6032,7 @@ export const App: React.FC = () => {
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-1`}
+                    isActivePane={effectivePane === 1}
                     buffer={currentDoc.buffer}
                     settings={activeTypeSetting}
                     cursor={currentDoc.cursor}
@@ -5932,12 +6048,13 @@ export const App: React.FC = () => {
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
-                    onCursorChange={(pos, vCol, charCode) => {
-                      updateCurrentDoc((d) => ({ ...d, cursor: pos }));
+                    onCursorChange={(pos, vCol, charCode, vLine) => {
+                      updateCurrentDoc((d) => (d.cursor.line === pos.line && d.cursor.column === pos.column ? d : { ...d, cursor: pos }));
                       setVisualCol(vCol);
+                      setVisualLineNum(vLine ?? pos.line);
                       setCurrentCharCode(charCode);
                     }}
-                    onSelectionChange={(sel) => updateCurrentDoc((d) => ({ ...d, selection: sel }))}
+                    onSelectionChange={(sel) => updateCurrentDoc((d) => (d.selection === sel || (!d.selection && !sel) ? d : { ...d, selection: sel }))}
                     onBeforeChange={pushUndoState}
                     onContentChange={() => {
                       updateCurrentDoc((d) => ({ ...d, isModified: true }));
@@ -5999,6 +6116,7 @@ export const App: React.FC = () => {
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-2`}
+                    isActivePane={effectivePane === 2}
                     buffer={currentDoc.buffer}
                     settings={activeTypeSetting}
                     cursor={cursor2}
@@ -6014,9 +6132,10 @@ export const App: React.FC = () => {
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
-                    onCursorChange={(pos, vCol, charCode) => {
-                      setCursor2(pos);
+                    onCursorChange={(pos, vCol, charCode, vLine) => {
+                      setCursor2((prev) => (prev.line === pos.line && prev.column === pos.column ? prev : pos));
                       setVisualCol(vCol);
+                      setVisualLineNum(vLine ?? pos.line);
                       setCurrentCharCode(charCode);
                     }}
                     onSelectionChange={(sel) => setSelection2(sel)}
@@ -6087,6 +6206,7 @@ export const App: React.FC = () => {
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-3`}
+                    isActivePane={effectivePane === 3}
                     buffer={currentDoc.buffer}
                     settings={activeTypeSetting}
                     cursor={cursor3}
@@ -6102,9 +6222,10 @@ export const App: React.FC = () => {
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
-                    onCursorChange={(pos, vCol, charCode) => {
-                      setCursor3(pos);
+                    onCursorChange={(pos, vCol, charCode, vLine) => {
+                      setCursor3((prev) => (prev.line === pos.line && prev.column === pos.column ? prev : pos));
                       setVisualCol(vCol);
+                      setVisualLineNum(vLine ?? pos.line);
                       setCurrentCharCode(charCode);
                     }}
                     onSelectionChange={(sel) => setSelection3(sel)}
@@ -6169,6 +6290,7 @@ export const App: React.FC = () => {
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-4`}
+                    isActivePane={effectivePane === 4}
                     buffer={currentDoc.buffer}
                     settings={activeTypeSetting}
                     cursor={cursor4}
@@ -6184,9 +6306,10 @@ export const App: React.FC = () => {
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
-                    onCursorChange={(pos, vCol, charCode) => {
-                      setCursor4(pos);
+                    onCursorChange={(pos, vCol, charCode, vLine) => {
+                      setCursor4((prev) => (prev.line === pos.line && prev.column === pos.column ? prev : pos));
                       setVisualCol(vCol);
+                      setVisualLineNum(vLine ?? pos.line);
                       setCurrentCharCode(charCode);
                     }}
                     onSelectionChange={(sel) => setSelection4(sel)}
@@ -6256,6 +6379,7 @@ export const App: React.FC = () => {
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                   <EditorView
                     key={currentDoc.id}
+                    isActivePane={effectivePane === 1}
                     buffer={currentDoc.buffer}
                     settings={activeTypeSetting}
                     cursor={currentDoc.cursor}
@@ -6271,12 +6395,13 @@ export const App: React.FC = () => {
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
-                  onCursorChange={(pos, vCol, charCode) => {
-                    updateCurrentDoc((d) => ({ ...d, cursor: pos }));
+                  onCursorChange={(pos, vCol, charCode, vLine) => {
+                    updateCurrentDoc((d) => (d.cursor.line === pos.line && d.cursor.column === pos.column ? d : { ...d, cursor: pos }));
                     setVisualCol(vCol);
+                      setVisualLineNum(vLine ?? pos.line);
                     setCurrentCharCode(charCode);
                   }}
-                  onSelectionChange={(sel) => updateCurrentDoc((d) => ({ ...d, selection: sel }))}
+                  onSelectionChange={(sel) => updateCurrentDoc((d) => (d.selection === sel || (!d.selection && !sel) ? d : { ...d, selection: sel }))}
                   onBeforeChange={pushUndoState}
                   onContentChange={() => {
                     updateCurrentDoc((d) => ({ ...d, isModified: true }));
@@ -6372,6 +6497,7 @@ export const App: React.FC = () => {
                   <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                     <EditorView
                       key={`${currentDoc.id}-split-pane`}
+                      isActivePane={effectivePane === 2}
                       buffer={currentDoc.buffer}
                       settings={activeTypeSetting}
                       cursor={cursor2}
@@ -6387,9 +6513,10 @@ export const App: React.FC = () => {
                       useCompletion={commonSettings.helper.useCompletion}
                       compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                       compFromKeyword={commonSettings.helper.compFromKeyword}
-                      onCursorChange={(pos, vCol, charCode) => {
-                        setCursor2(pos);
+                      onCursorChange={(pos, vCol, charCode, vLine) => {
+                        setCursor2((prev) => (prev.line === pos.line && prev.column === pos.column ? prev : pos));
                         setVisualCol(vCol);
+                      setVisualLineNum(vLine ?? pos.line);
                         setCurrentCharCode(charCode);
                       }}
                       onSelectionChange={(sel) => setSelection2(sel)}
@@ -6557,7 +6684,7 @@ export const App: React.FC = () => {
       {commonSettings.statusbar.showStatusbar && (
         <StatusBar
           cursor={activeCursor}
-          displayLineNumber={statusDisplayLineNumber}
+          displayLineNumber={activeTypeSetting.lineNumberType === 'visual' ? visualLineNum + 1 : undefined}
           lineNumberType={activeTypeSetting.lineNumberType}
           visualCol={visualCol}
           totalLines={currentDoc.buffer.getLineCount()}
@@ -6700,6 +6827,19 @@ export const App: React.FC = () => {
               isOpen={isTypeSettingsOpen}
               typeItem={editingTypeItem || baseActiveTypeSetting}
               initialTab={typeSettingInitialTab}
+              commonKeywordSets={commonSettings.keyword.sets}
+              onUpdateCommonKeywordSets={(nextSets) => {
+                setCommonSettings((prev) => {
+                  const updated = {
+                    ...prev,
+                    keyword: { ...prev.keyword, sets: nextSets },
+                  };
+                  try {
+                    localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+                  } catch {}
+                  return updated;
+                });
+              }}
               onClose={() => {
                 setIsTypeSettingsOpen(false);
                 setEditingTypeItem(null);
@@ -6743,6 +6883,7 @@ export const App: React.FC = () => {
                   localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
                 } catch {}
               }}
+              onClearRecentFiles={() => setRecentFiles([])}
               onImportTypeSettings={(importedTypes) => {
                 setTypeSettingsList(importedTypes);
                 try {
@@ -6924,12 +7065,10 @@ export const App: React.FC = () => {
               isOpen={isDiffOpen}
               currentTitle={currentDoc.title}
               currentText={currentDoc.buffer.getText()}
-              otherTabs={tabs
-                .filter((t) => t.id !== activeTabId)
-                .map((t) => ({ id: t.id, title: t.title, text: t.buffer.getText() }))}
+              otherTabs={diffOtherTabs}
               onClose={() => { setIsDiffOpen(false); restoreEditorFocus(); }}
               onJumpToLine={(line) => {
-                updateCurrentDoc((d) => ({ ...d, cursor: { line: line - 1, column: 0 }, selection: null }));
+                setActivePaneState({ cursor: { line: line - 1, column: 0 }, selection: null });
               }}
               onApplyDiffMarks={(marks) => {
                 updateCurrentDoc((d) => ({ ...d, diffMarks: marks }));

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 
 export interface CommandItem {
   id: string;
@@ -74,7 +74,7 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'toggle-search-mark', category: '検索', name: '検索マークの切替え', shortcut: 'Ctrl+F3', description: '検索文字列の強調ハイライト表示を切り替えます。' },
   { id: 'search-start-pos', category: '検索', name: '検索開始位置へ戻る', shortcut: 'Shift+Ctrl+F3', description: '検索を実行する直前のカーソル位置に戻ります。' },
   { id: 'inc-search', category: '検索', name: 'インクリメンタルサーチ', shortcut: 'Ctrl+I', description: '入力した文字をリアルタイムに即座に検索します。' },
-  { id: 'bm-toggle', category: '検索', name: 'ブックマーク設定・解除', shortcut: 'F11', description: '現在行のブックマークを設定または解除します。' },
+  { id: 'bm-toggle', category: '検索', name: 'ブックマーク設定・解除', shortcut: 'Ctrl+F2', description: '現在行のブックマークを設定または解除します。' },
   { id: 'bm-next', category: '検索', name: '次のブックマーク', shortcut: 'F2', description: '次のブックマーク行へジャンプします。' },
   { id: 'bm-prev', category: '検索', name: '前のブックマーク', shortcut: 'Shift+F2', description: '前のブックマーク行へジャンプします。' },
   { id: 'bm-clear', category: '検索', name: '全ブックマーク解除', shortcut: '', description: '設定されているすべてのブックマークを解除します。' },
@@ -88,7 +88,7 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'tag-file-create', category: '検索', name: 'タグファイルの作成', shortcut: '', description: 'シンボル定義のtagsファイルを生成します。' },
   { id: 'toggle-header', category: '検索', name: '同名のヘッダー/ソースを開く', shortcut: 'Shift+Ctrl+C', description: 'C/C++の.c/.cppと.hを相互に切り替えます。' },
   { id: 'diff-cmp', category: '検索', name: 'ファイル内容比較 (DIFF)', shortcut: 'Ctrl+Enter', description: '別ファイルや別タブとの差分を比較します。' },
-  { id: 'diff-next', category: '検索', name: '次の差分へ', shortcut: 'F7', description: '次の差分行へジャンプします。' },
+  { id: 'diff-next', category: '検索', name: '次の差分へ', shortcut: '', description: '次の差分行へジャンプします。' },
   { id: 'diff-prev', category: '検索', name: '前の差分へ', shortcut: 'Shift+F7', description: '前の差分行へジャンプします。' },
   { id: 'diff-clear', category: '検索', name: '差分表示の全解除', shortcut: '', description: 'エディタ上の差分マーク表示をクリアします。' },
   { id: 'match-bracket', category: '検索', name: '対括弧の検索', shortcut: 'Ctrl+[', description: 'カーソル位置に対応する括弧の位置へジャンプします。' },
@@ -138,6 +138,7 @@ export const CommandListDialog: React.FC<CommandListDialogProps> = ({
   const [filterText, setFilterText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('すべて');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
 
   const categories = ['すべて', 'ファイル', '編集', '変換', '検索', 'ツール', '設定', 'ウィンドウ', 'ヘルプ'];
 
@@ -156,6 +157,14 @@ export const CommandListDialog: React.FC<CommandListDialogProps> = ({
     });
   }, [selectedCategory, filterText]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const row = rowRefs.current[selectedIndex];
+    if (row) {
+      row.scrollIntoView({ block: 'nearest' });
+    }
+  }, [isOpen, selectedIndex, filteredCommands.length]);
+
   if (!isOpen) return null;
 
   const handleExecute = () => {
@@ -166,6 +175,26 @@ export const CommandListDialog: React.FC<CommandListDialogProps> = ({
     }
   };
 
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (e.target instanceof HTMLSelectElement) return;
+      if (filteredCommands.length === 0) return;
+      e.preventDefault();
+      setSelectedIndex((prev) => {
+        if (e.key === 'ArrowDown') {
+          return Math.min(prev + 1, filteredCommands.length - 1);
+        }
+        return Math.max(prev - 1, 0);
+      });
+    } else if (e.key === 'Enter') {
+      if (e.target instanceof HTMLButtonElement) return;
+      if (filteredCommands.length === 0) return;
+      e.preventDefault();
+      handleExecute();
+    }
+  };
+
   const selectedCommand = filteredCommands[selectedIndex];
 
   return (
@@ -173,6 +202,7 @@ export const CommandListDialog: React.FC<CommandListDialogProps> = ({
       <div
         className="sakura-dialog-window"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={handleDialogKeyDown}
         style={{ width: '660px', height: '480px', display: 'flex', flexDirection: 'column' }}
       >
         <div className="sakura-dialog-titlebar">
@@ -267,6 +297,9 @@ export const CommandListDialog: React.FC<CommandListDialogProps> = ({
                     return (
                       <tr
                         key={cmd.id}
+                        ref={(el) => {
+                          rowRefs.current[idx] = el;
+                        }}
                         onClick={() => setSelectedIndex(idx)}
                         onDoubleClick={handleExecute}
                         style={{

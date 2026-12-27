@@ -96,6 +96,14 @@ function createMockIdbFactory(): MockIdbControls {
               });
               return getReq;
             },
+            getAllKeys: () => {
+              const getKeysReq: Record<string, any> = {};
+              queueMicrotask(() => {
+                getKeysReq.result = Array.from(map.keys());
+                getKeysReq.onsuccess?.();
+              });
+              return getKeysReq;
+            },
             delete: (key: string) => {
               pendingOps.push(() => {
                 deletes.push(key);
@@ -421,5 +429,43 @@ describe('SessionStore (IndexedDB workspace persistence: P05 + S10 + S11)', () =
     expect(cleaned!.tabs[0].lineEnding).toBe('CRLF');
     expect(cleaned!.tabs[0].cursor).toEqual({ line: 0, column: 0 });
     expect(cleaned!.tabs[0].bookmarks).toEqual([1, 3]);
+  });
+
+  it('garbage-collects orphaned tab_text:* keys on loadSession while preserving live tabs (S33)', async () => {
+    const mock = createMockIdbFactory();
+    await SessionStore.saveSession(
+      {
+        activeTabId: 'live-1',
+        splitMode: 'none',
+        tabs: [
+          {
+            id: 'live-1',
+            title: 'live.txt',
+            text: 'still alive',
+            encoding: 'UTF-8',
+            lineEnding: 'CRLF',
+            isModified: true,
+            cursor: { line: 0, column: 0 },
+            bookmarks: [],
+          },
+        ],
+      },
+      mock.factory
+    );
+
+    mock.rawStore.set('tab_text:orphan-1', {
+      key: 'tab_text:orphan-1',
+      tabId: 'orphan-1',
+      text: 'stale orphan',
+      fingerprint: 'x',
+      savedAt: Date.now(),
+    });
+    expect(mock.rawStore.has('tab_text:orphan-1')).toBe(true);
+
+    const loaded = await SessionStore.loadSession(mock.factory);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.tabs.map((t) => t.id)).toEqual(['live-1']);
+    expect(mock.rawStore.has('tab_text:live-1')).toBe(true);
+    expect(mock.rawStore.has('tab_text:orphan-1')).toBe(false);
   });
 });

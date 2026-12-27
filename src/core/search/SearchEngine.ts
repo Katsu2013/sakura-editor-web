@@ -79,6 +79,80 @@ export class SearchEngine {
       }
     };
 
+    const parseSimpleClass = (atom: string): {
+      negated: boolean;
+      body: string;
+      hasDigit: boolean;
+      hasLower: boolean;
+      hasUpper: boolean;
+      hasUnderscore: boolean;
+      hasSpace: boolean;
+      hasOther: boolean;
+    } | null => {
+      if (!atom.startsWith('[') || !atom.endsWith(']')) return null;
+      let body = atom.slice(1, -1);
+      const negated = body.startsWith('^');
+      if (negated) body = body.slice(1);
+      if (!body) return null;
+      let hasDigit = false;
+      let hasLower = false;
+      let hasUpper = false;
+      let hasUnderscore = false;
+      let hasSpace = false;
+      let hasOther = false;
+      for (let k = 0; k < body.length; k++) {
+        if (body[k] === '\\' && k + 1 < body.length) {
+          const esc = body[k + 1];
+          k++;
+          if (esc === 'd') hasDigit = true;
+          else if (esc === 's') hasSpace = true;
+          else if (esc === 'w') {
+            hasDigit = true;
+            hasLower = true;
+            hasUpper = true;
+            hasUnderscore = true;
+          } else if (esc === 'D' || esc === 'S' || esc === 'W') return null;
+          else if (esc === 't' || esc === 'r' || esc === 'n' || esc === 'f' || esc === 'v') hasSpace = true;
+          else if (esc >= '0' && esc <= '9') hasDigit = true;
+          else if (esc >= 'a' && esc <= 'z') hasLower = true;
+          else if (esc >= 'A' && esc <= 'Z') hasUpper = true;
+          else if (esc === '_') hasUnderscore = true;
+          else hasOther = true;
+          continue;
+        }
+        if (k + 2 < body.length && body[k + 1] === '-' && body[k + 2] !== '\\') {
+          const cStart = body.charCodeAt(k);
+          const cEnd = body.charCodeAt(k + 2);
+          k += 2;
+          if (cStart > cEnd) return null;
+          if (cStart <= 57 && cEnd >= 48) hasDigit = true;
+          if (cStart <= 122 && cEnd >= 97) hasLower = true;
+          if (cStart <= 90 && cEnd >= 65) hasUpper = true;
+          if (cStart <= 95 && cEnd >= 95) hasUnderscore = true;
+          if (cStart <= 32 && cEnd >= 32) hasSpace = true;
+          if (
+            cStart < 32 ||
+            (cStart > 32 && cStart < 48) ||
+            (cEnd > 57 && cStart < 65) ||
+            (cEnd > 90 && cStart < 95) ||
+            (cEnd > 95 && cStart < 97) ||
+            cEnd > 122
+          ) {
+            hasOther = true;
+          }
+          continue;
+        }
+        const ch = body[k];
+        if (ch >= '0' && ch <= '9') hasDigit = true;
+        else if (ch >= 'a' && ch <= 'z') hasLower = true;
+        else if (ch >= 'A' && ch <= 'Z') hasUpper = true;
+        else if (ch === '_') hasUnderscore = true;
+        else if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') hasSpace = true;
+        else hasOther = true;
+      }
+      return { negated, body, hasDigit, hasLower, hasUpper, hasUnderscore, hasSpace, hasOther };
+    };
+
     const atomsCanOverlap = (a: string, b: string, isTrailingDotWildcard = false): boolean => {
       if (a === b) return true;
       if (a === '.' || b === '.') {
@@ -88,11 +162,38 @@ export class SearchEngine {
       }
       // よく使われる重なり得る文字クラス shorthand
       if ((a === '\\w' && b === '\\d') || (a === '\\d' && b === '\\w')) return true;
-      if (a.startsWith('[') && b.startsWith('[')) return true;
+      if (a.startsWith('[') && b.startsWith('[')) {
+        const ca = parseSimpleClass(a);
+        const cb = parseSimpleClass(b);
+        if (ca && cb) {
+          if (ca.negated !== cb.negated) {
+            if (ca.body === cb.body) return false;
+            return true;
+          }
+          if (!ca.negated && !cb.negated) {
+            return (
+              (ca.hasDigit && cb.hasDigit) ||
+              (ca.hasLower && cb.hasLower) ||
+              (ca.hasUpper && cb.hasUpper) ||
+              (ca.hasUnderscore && cb.hasUnderscore) ||
+              (ca.hasSpace && cb.hasSpace) ||
+              (ca.hasOther && cb.hasOther)
+            );
+          }
+        }
+        return true;
+      }
       if ((a === '\\w' || a === '\\d' || a === '\\s') && (b.startsWith('[') || b.length === 1)) {
         if (b.startsWith('[')) {
-          if (a === '\\d') return /[0-9]|\\d|\\w/.test(b);
-          if (a === '\\s') return /\s|\\s/.test(b);
+          const cb = parseSimpleClass(b);
+          if (cb && cb.negated) {
+            if (a === '\\s' && cb.body === '\\s') return false;
+            if (a === '\\d' && cb.body === '\\d') return false;
+            if (a === '\\w' && cb.body === '\\w') return false;
+          }
+          if (a === '\\d') return cb && !cb.negated ? cb.hasDigit : /[0-9]|\\d|\\w/.test(b);
+          if (a === '\\s') return cb && !cb.negated ? cb.hasSpace : /\s|\\s/.test(b);
+          if (a === '\\w') return cb && !cb.negated ? cb.hasDigit || cb.hasLower || cb.hasUpper || cb.hasUnderscore : true;
           return true;
         }
         if (a === '\\w') return /\w/.test(b);
@@ -101,8 +202,15 @@ export class SearchEngine {
       }
       if ((b === '\\w' || b === '\\d' || b === '\\s') && (a.startsWith('[') || a.length === 1)) {
         if (a.startsWith('[')) {
-          if (b === '\\d') return /[0-9]|\\d|\\w/.test(a);
-          if (b === '\\s') return /\s|\\s/.test(a);
+          const ca = parseSimpleClass(a);
+          if (ca && ca.negated) {
+            if (b === '\\s' && ca.body === '\\s') return false;
+            if (b === '\\d' && ca.body === '\\d') return false;
+            if (b === '\\w' && ca.body === '\\w') return false;
+          }
+          if (b === '\\d') return ca && !ca.negated ? ca.hasDigit : /[0-9]|\\d|\\w/.test(a);
+          if (b === '\\s') return ca && !ca.negated ? ca.hasSpace : /\s|\\s/.test(a);
+          if (b === '\\w') return ca && !ca.negated ? ca.hasDigit || ca.hasLower || ca.hasUpper || ca.hasUnderscore : true;
           return true;
         }
         if (b === '\\w') return /\w/.test(a);
@@ -690,7 +798,7 @@ export class SearchEngine {
     while ((m = regex.exec(fullText)) !== null) {
       const hit = { index: m.index, text: m[0] };
       lastOverall = hit;
-      if (m.index < fromOffset) {
+      if (m.index + m[0].length <= fromOffset) {
         lastBefore = hit;
       } else if (!wrapAround) {
         break;
@@ -730,14 +838,14 @@ export class SearchEngine {
    * 正規表現置換文字列のサクラエディタ互換エスケープ (\n, \t, \r, \1..\9, $0, \$, \\) を
    * JavaScript String.prototype.replace 置換テンプレートへ単一パス変換する
    */
-  private static processRegexReplaceText(replaceText: string): string {
+  public static processRegexReplaceText(replaceText: string, eolStr: string = '\n'): string {
     let out = '';
     for (let i = 0; i < replaceText.length; i++) {
       const ch = replaceText[i];
       if (ch === '\\' && i + 1 < replaceText.length) {
         const next = replaceText[i + 1];
         if (next === 'n') {
-          out += '\n';
+          out += eolStr;
           i++;
           continue;
         }
@@ -794,8 +902,11 @@ export class SearchEngine {
   ): number {
     if (!options.query) return 0;
 
+    const docEol =
+      typeof buffer.getDefaultLineEnding === 'function' ? buffer.getDefaultLineEnding() : 'LF';
+    const eolStr = docEol === 'CRLF' ? '\r\n' : docEol === 'CR' ? '\r' : '\n';
     const processedReplaceText = options.isRegex
-      ? this.processRegexReplaceText(replaceText)
+      ? this.processRegexReplaceText(replaceText, eolStr)
       : replaceText;
 
     const isMultiLine =
@@ -808,17 +919,42 @@ export class SearchEngine {
     const regex = this.buildRegex(options, isMultiLine ? 'gm' : 'g');
     if (!regex) return 0;
 
+    const applyRegexTemplate = (template: string, args: unknown[]): string => {
+      const match = String(args[0] ?? '');
+      const lastArg = args[args.length - 1];
+      const hasNamedGroups = typeof lastArg === 'object' && lastArg !== null;
+      const fullStr = String(args[args.length - (hasNamedGroups ? 2 : 1)] ?? '');
+      const offset = Number(args[args.length - (hasNamedGroups ? 3 : 2)] ?? 0);
+      const captures = args.slice(1, args.length - (hasNamedGroups ? 3 : 2));
+      return template.replace(/\$\$|\$&|\$`|\$'|\$(\d{1,2})/g, (tok, d) => {
+        if (tok === '$$') return '$';
+        if (tok === '$&') return match;
+        if (tok === '$`') return fullStr.slice(0, offset);
+        if (tok === "$'") return fullStr.slice(offset + match.length);
+        const idx = parseInt(d, 10);
+        if (idx >= 1 && idx <= captures.length) {
+          return captures[idx - 1] !== undefined ? String(captures[idx - 1]) : '';
+        }
+        return tok;
+      });
+    };
+
     if (isMultiLine) {
       const fullText = buffer.getText();
       regex.lastIndex = 0;
-      const matches = fullText.match(regex);
-      if (!matches || matches.length === 0) return 0;
-      regex.lastIndex = 0;
+      let count = 0;
       const newText = options.isRegex
-        ? fullText.replace(regex, processedReplaceText)
-        : fullText.replace(regex, () => processedReplaceText);
+        ? fullText.replace(regex, (...args) => {
+            count++;
+            return applyRegexTemplate(processedReplaceText, args);
+          })
+        : fullText.replace(regex, () => {
+            count++;
+            return processedReplaceText;
+          });
+      if (count === 0) return 0;
       buffer.setText(newText);
-      return matches.length;
+      return count;
     }
 
     let totalCount = 0;
@@ -826,17 +962,50 @@ export class SearchEngine {
     for (let l = 0; l < lineCount; l++) {
       const lineText = buffer.getLine(l);
       regex.lastIndex = 0;
-      const matches = lineText.match(regex);
-      if (matches && matches.length > 0) {
-        totalCount += matches.length;
-        regex.lastIndex = 0;
-        const newLineText = options.isRegex
-          ? lineText.replace(regex, processedReplaceText)
-          : lineText.replace(regex, () => processedReplaceText);
+      let lineCountMatches = 0;
+      const newLineText = options.isRegex
+        ? lineText.replace(regex, (...args) => {
+            lineCountMatches++;
+            return applyRegexTemplate(processedReplaceText, args);
+          })
+        : lineText.replace(regex, () => {
+            lineCountMatches++;
+            return processedReplaceText;
+          });
+      if (lineCountMatches > 0) {
+        totalCount += lineCountMatches;
         buffer.replaceLine(l, newLineText);
       }
     }
     return totalCount;
+  }
+
+  /**
+   * コンパイル済み正規表現で行内の全一致を返す（ループ外の再利用向け・ゼロ長一致ガード付）
+   */
+  public static findAllInLineWithRegex(
+    lineText: string,
+    compiledRegex: RegExp
+  ): Array<{ startCol: number; endCol: number; matchText: string }> {
+    const regex = compiledRegex.global
+      ? compiledRegex
+      : new RegExp(compiledRegex.source, `${compiledRegex.flags}g`);
+    const results: Array<{ startCol: number; endCol: number; matchText: string }> = [];
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(lineText)) !== null) {
+      if (m[0].length > 0) {
+        results.push({
+          startCol: m.index,
+          endCol: m.index + m[0].length,
+          matchText: m[0],
+        });
+      } else {
+        if (regex.lastIndex >= lineText.length) break;
+        regex.lastIndex++;
+      }
+    }
+    return results;
   }
 
   /**

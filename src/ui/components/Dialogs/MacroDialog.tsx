@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { MacroEngine } from '../../../core/macro/MacroEngine';
 import { CharEncoding } from '../../../core/encoding/CharEncoding';
 import type { CharacterEncoding, LineEnding } from '../../../core/buffer/types';
@@ -26,9 +26,14 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
   const [loadedFromFile, setLoadedFromFile] = useState<string | null>(null);
   const [macroEncoding, setMacroEncoding] = useState<CharacterEncoding>('Shift_JIS');
   const [macroLineEnding, setMacroLineEnding] = useState<LineEnding>('CRLF');
+  const lastLoadedByFileRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (isOpen && lastRecordedScript) {
+      if (lastRecordedScript === lastLoadedByFileRef.current) {
+        return;
+      }
+      lastLoadedByFileRef.current = null;
       setScript(lastRecordedScript);
       setLoadedFromFile(null);
     }
@@ -48,6 +53,7 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
       const decoded = CharEncoding.decode(new Uint8Array(arrayBuf));
       setScript(decoded.text);
       setLoadedFromFile(file.name);
+      lastLoadedByFileRef.current = decoded.text;
       setMacroEncoding(decoded.encoding);
       setMacroLineEnding(decoded.lineEnding);
       onScriptLoaded?.(decoded.text);
@@ -191,6 +197,7 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
             onChange={(e) => {
               setScript(e.target.value);
               setLoadedFromFile(null);
+              lastLoadedByFileRef.current = null;
             }}
             style={{
               width: '100%',

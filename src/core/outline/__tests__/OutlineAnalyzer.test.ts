@@ -181,4 +181,57 @@ describe('OutlineAnalyzer (Sakura Editor 2.4.3.7173 authentic compatibility)', (
       { level: 2, text: '<h2> Sub' },
     ]);
   });
+
+  it('expands $& and $1 in a single pass and rejects unsafe ReDoS regex rules via SearchEngine (S34)', () => {
+    const rule = [
+      ';Mode=Regex',
+      '^#\\s+(.*)$ /// $& [$1],Lv=1',
+      '^((a+)+)$ /// unsafe,Lv=2',
+    ].join('\r\n');
+    const parsed = parseOutlineRuleFile(rule);
+    expect(parsed.rules).toHaveLength(1);
+
+    const buf = new TextBuffer('# literal $1 heading\n');
+    const items = analyzeOutlineWithRuleFile(buf, rule);
+    expect(items).toHaveLength(1);
+    expect(items[0].text).toBe('# literal $1 heading [literal $1 heading]');
+  });
+
+  it('waits across comma-continued initializers and trailing qualifiers in C++ and ignores // comment lines with /// (C54)', () => {
+    const cpp = [
+      'Foo::Foo(int a, int b)',
+      '  : a_(a),',
+      '    b_(b)',
+      '{',
+      '}',
+      'int Foo::bar()',
+      '  const noexcept',
+      '  override',
+      '{',
+      '  return 1;',
+      '}',
+      'auto baz(int x)',
+      '  -> int',
+      '{',
+      '  return x;',
+      '}',
+      'int proto(int x)',
+      '  noexcept;',
+    ].join('\n');
+    const items = analyzeOutline(new TextBuffer(cpp), SAKURA_OUTLINE_TYPES.CPP);
+    expect(items.map(({ line, text }) => ({ line, text }))).toEqual([
+      { line: 1, text: 'Foo::Foo()' },
+      { line: 6, text: 'Foo::bar()' },
+      { line: 12, text: 'baz()' },
+    ]);
+
+    const ruleWithComment = [
+      ';Mode=Regex',
+      '// separator is /// group,Lv=1',
+      '^#\\s+(.*)$ /// $1,Lv=1',
+    ].join('\r\n');
+    const parsed = parseOutlineRuleFile(ruleWithComment);
+    expect(parsed.rules).toHaveLength(1);
+    expect(parsed.rules[0].pattern).toBe('^#\\s+(.*)$');
+  });
 });

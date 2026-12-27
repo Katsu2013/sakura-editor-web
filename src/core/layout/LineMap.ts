@@ -39,8 +39,53 @@ export class LineMap {
   }
 
   private static getSpanEndColumn(span: VisualLineSpan): number {
+    if (span.endVisualColumn !== undefined) return span.endVisualColumn;
     const cols = span.visualColumns;
     return cols.length > 0 ? (cols[cols.length - 1] ?? 0) : 0;
+  }
+
+  /**
+   * P31: 非折り返し行で遅延化された visualColumns をオンデマンドで展開する
+   */
+  public ensureSpanVisualColumns(span: VisualLineSpan): number[] {
+    if (span.visualColumns.length > 0 || span.endCharIndex === span.startCharIndex) {
+      return span.visualColumns;
+    }
+    const lineText = this.buffer.getLine(span.logicalLine);
+    const cols = this.layoutEngine.computeSpanVisualColumns(
+      lineText,
+      span.startCharIndex,
+      span.endCharIndex
+    );
+    span.visualColumns = cols;
+    return cols;
+  }
+
+  private buildLineSpansForMap(logicalLine: number, lineText: string, windowColumns: number): VisualLineSpan[] {
+    if (this.layoutEngine.getConfig().wrapMode === 'none') {
+      if (lineText.length === 0) {
+        return [{
+          logicalLine,
+          startCharIndex: 0,
+          endCharIndex: 0,
+          visualColumnStart: 0,
+          visualColumns: [0],
+          endVisualColumn: 0,
+          isWrappedLine: false,
+        }];
+      }
+      const width = this.layoutEngine.measureLineWidth(lineText);
+      return [{
+        logicalLine,
+        startCharIndex: 0,
+        endCharIndex: lineText.length,
+        visualColumnStart: 0,
+        visualColumns: [],
+        endVisualColumn: width,
+        isWrappedLine: false,
+      }];
+    }
+    return this.layoutEngine.layoutLogicalLine(logicalLine, lineText, windowColumns);
   }
 
   /**
@@ -82,7 +127,7 @@ export class LineMap {
     for (let l = 0; l < totalLines; l++) {
       newLogicalMap[l] = newSpans.length;
       const lineText = this.buffer.getLine(l);
-      const lineSpans = this.layoutEngine.layoutLogicalLine(l, lineText, windowColumns);
+      const lineSpans = this.buildLineSpansForMap(l, lineText, windowColumns);
       for (let i = 0; i < lineSpans.length; i++) {
         const s = lineSpans[i];
         newSpans.push(s);
@@ -331,13 +376,14 @@ export class LineMap {
     const row = Math.max(0, Math.min(visualRow, this.spans.length - 1));
     const span = this.spans[row];
     const lineText = this.buffer.getLine(span.logicalLine);
+    const cols = this.ensureSpanVisualColumns(span);
 
-    if (span.visualColumns.length <= 1) {
+    if (cols.length <= 1) {
       return { line: span.logicalLine, column: span.startCharIndex };
     }
 
     let closestCharIdx = LineMap.visualColToCharIndex(
-      span.visualColumns,
+      cols,
       span.startCharIndex,
       visualCol
     );
@@ -362,8 +408,9 @@ export class LineMap {
 
   /**
    * 論理位置から表示位置（表示行, 表示桁）への変換（折り返し行内を二分探索 O(log K)）
+   * @param preferEndOfPrevLine C39副作用解消: true のとき折り返し境界を前行末尾として返す（End キー用）
    */
-  public logicalToVisual(pos: Position): VisualPosition {
+  public logicalToVisual(pos: Position, preferEndOfPrevLine: boolean = false): VisualPosition {
     if (this.spans.length === 0) {
       return { visualLine: 0, visualColumn: 0 };
     }
@@ -393,16 +440,26 @@ export class LineMap {
 
     // 単一スパン高速パス
     if (firstSpanIdx === lastSpanIdxForLine) {
+      if (pos.column === lastSpan.endCharIndex) {
+        return { visualLine: firstSpanIdx, visualColumn: LineMap.getSpanEndColumn(lastSpan) };
+      }
+      if (pos.column === lastSpan.startCharIndex) {
+        return { visualLine: firstSpanIdx, visualColumn: 0 };
+      }
+      const cols = this.ensureSpanVisualColumns(lastSpan);
       const offset = pos.column - lastSpan.startCharIndex;
-      return { visualLine: firstSpanIdx, visualColumn: lastSpan.visualColumns[offset] ?? 0 };
+      return { visualLine: firstSpanIdx, visualColumn: cols[offset] ?? 0 };
     }
 
-    // 複数折り返しスパンを二分探索: endCharIndex >= pos.column を満たす最小インデックスを特定
+    // 複数折り返しスパンを二分探索
     let lo = firstSpanIdx;
     let hi = lastSpanIdxForLine;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (this.spans[mid].endCharIndex < pos.column) {
+      const cond = preferEndOfPrevLine
+        ? this.spans[mid].endCharIndex < pos.column
+        : this.spans[mid].endCharIndex <= pos.column;
+      if (cond) {
         lo = mid + 1;
       } else {
         hi = mid;
@@ -411,8 +468,9 @@ export class LineMap {
 
     const span = this.spans[lo];
     if (span && pos.column >= span.startCharIndex && pos.column <= span.endCharIndex) {
+      const cols = this.ensureSpanVisualColumns(span);
       const offset = pos.column - span.startCharIndex;
-      return { visualLine: lo, visualColumn: span.visualColumns[offset] ?? 0 };
+      return { visualLine: lo, visualColumn: cols[offset] ?? 0 };
     }
 
     return { visualLine: firstSpanIdx, visualColumn: 0 };

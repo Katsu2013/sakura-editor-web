@@ -105,10 +105,13 @@ export class BookmarkManager {
   }
 
   public getNext(currentLine: number, totalLines: number): number | null {
-    if (this.bookmarks.size === 0) return null;
-    const sorted = Array.from(this.bookmarks).sort((a, b) => a - b);
+    if (this.bookmarks.size === 0 || totalLines <= 0) return null;
+    const sorted = Array.from(this.bookmarks)
+      .filter((line) => line >= 0 && line < totalLines)
+      .sort((a, b) => a - b);
+    if (sorted.length === 0) return null;
     for (const line of sorted) {
-      if (line > currentLine && line < totalLines) {
+      if (line > currentLine) {
         return line;
       }
     }
@@ -116,9 +119,13 @@ export class BookmarkManager {
     return sorted[0];
   }
 
-  public getPrev(currentLine: number): number | null {
+  public getPrev(currentLine: number, totalLines?: number): number | null {
     if (this.bookmarks.size === 0) return null;
-    const sorted = Array.from(this.bookmarks).sort((a, b) => b - a);
+    if (totalLines !== undefined && totalLines <= 0) return null;
+    const sorted = Array.from(this.bookmarks)
+      .filter((line) => line >= 0 && (totalLines === undefined || line < totalLines))
+      .sort((a, b) => b - a);
+    if (sorted.length === 0) return null;
     for (const line of sorted) {
       if (line < currentLine) {
         return line;
@@ -167,9 +174,21 @@ export class BracketMatcher {
     '>': '<',
     '（': '）',
     '）': '（',
+    '｛': '｝',
+    '｝': '｛',
+    '［': '］',
+    '］': '［',
+    '〈': '〉',
+    '〉': '〈',
+    '《': '》',
+    '》': '《',
+    '〔': '〕',
+    '〕': '〔',
   };
 
-  private static OPENING_BRACKETS = new Set(['(', '[', '{', '「', '『', '【', '<', '（']);
+  private static OPENING_BRACKETS = new Set([
+    '(', '[', '{', '「', '『', '【', '<', '（', '｛', '［', '〈', '《', '〔',
+  ]);
   private static ASCII_CODE_BRACKETS = new Set(['(', ')', '[', ']', '{', '}']);
 
   /**
@@ -192,6 +211,16 @@ export class BracketMatcher {
         if (c === '/' && i + 1 < line.length && line[i + 1] === '/') {
           mask.fill(1, i);
           break;
+        }
+        if (c === '/' && i + 1 < line.length && line[i + 1] === '*') {
+          const closeIdx = line.indexOf('*/', i + 2);
+          if (closeIdx === -1) {
+            mask.fill(1, i);
+            break;
+          }
+          mask.fill(1, i, closeIdx + 2);
+          i = closeIdx + 1;
+          continue;
         }
         if (c === '"' || c === "'") {
           inQuote = c;

@@ -109,4 +109,23 @@ describe('PrintEngine (C14 + C36)', () => {
       { lineNum: 0, text: 'CD' },
     ]);
   });
+
+  it('expands header/footer macros in a single pass, subtracts line-number gutter width, and recomputes wrapped TAB at col 0 (S34 + C51)', () => {
+    // Filename containing &D / &t must NOT be re-expanded
+    expect(formatHeaderFooter('&f - &p', 1, 2, 'report_&D_&t.txt')).toBe('report_&D_&t.txt - 1');
+    expect(parseHeaderFooterSections('&l&F&r&p/&P', 2, 5, 'x', 'left', 'C:\\dir\\&d_&t.txt')).toEqual({
+      left: 'C:\\dir\\&d_&t.txt',
+      center: '',
+      right: '2/5',
+    });
+
+    // showLineNumbers=true reduces wrap column compared to showLineNumbers=false
+    const withGutter = getWrapColumn({ ...DEFAULT_PAGE_SETUP_SETTINGS, showLineNumbers: true });
+    const withoutGutter = getWrapColumn({ ...DEFAULT_PAGE_SETUP_SETTINGS, showLineNumbers: false });
+    expect(withoutGutter - withGutter).toBe(6);
+
+    // A '\t' carried over by head-kinsoku must expand to full tab width at col 0 of next line
+    const wrapped = wrapLineByWidth('AA\t。', 5, 4);
+    expect(wrapped).toEqual(['AA', '    。']);
+  });
 });

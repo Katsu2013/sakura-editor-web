@@ -242,7 +242,8 @@ export function replaceTextForGrep(
   text: string,
   options: SearchOptions,
   replaceText: string,
-  maxMatches: number = 2000
+  maxMatches: number = 2000,
+  wrapMode?: 'head' | 'tail'
 ): GrepReplaceTextResult {
   const { regex: lineRegex, error: lineErr } = SearchEngine.buildRegexWithError(options, '');
   if (!lineRegex) {
@@ -254,13 +255,9 @@ export function replaceTextForGrep(
     return { newText: text, replacedCount: 0, matches: [], error: globalErr };
   }
 
-  let processedReplace = replaceText;
-  if (options.isRegex) {
-    processedReplace = processedReplace
-      .replace(/\\n/g, '\n')
-      .replace(/\\t/g, '\t')
-      .replace(/\\r/g, '\r');
-  }
+  const processedReplace = options.isRegex
+    ? SearchEngine.processRegexReplaceText(replaceText)
+    : replaceText;
 
   const lines = text.split(/\r\n|\r|\n/);
   const matches: GrepLineMatch[] = [];
@@ -279,19 +276,24 @@ export function replaceTextForGrep(
   let replacedCount = 0;
   const newText = text.replace(globalRegex, (...args) => {
     replacedCount++;
-    if (!options.isRegex) {
-      return processedReplace;
-    }
     const matchStr = args[0] as string;
-    const lastArg = args[args.length - 1];
-    const hasNamedGroups = typeof lastArg === 'object' && lastArg !== null;
-    const namedGroups = hasNamedGroups ? (lastArg as Record<string, string | undefined>) : undefined;
-    const wholeIdx = hasNamedGroups ? args.length - 2 : args.length - 1;
-    const offsetIdx = wholeIdx - 1;
-    const offset = args[offsetIdx] as number;
-    const whole = args[wholeIdx] as string;
-    const captures = args.slice(1, offsetIdx) as Array<string | undefined>;
-    return expandRegexReplacement(processedReplace, matchStr, captures, offset, whole, namedGroups);
+    let expanded: string;
+    if (!options.isRegex) {
+      expanded = processedReplace;
+    } else {
+      const lastArg = args[args.length - 1];
+      const hasNamedGroups = typeof lastArg === 'object' && lastArg !== null;
+      const namedGroups = hasNamedGroups ? (lastArg as Record<string, string | undefined>) : undefined;
+      const wholeIdx = hasNamedGroups ? args.length - 2 : args.length - 1;
+      const offsetIdx = wholeIdx - 1;
+      const offset = args[offsetIdx] as number;
+      const whole = args[wholeIdx] as string;
+      const captures = args.slice(1, offsetIdx) as Array<string | undefined>;
+      expanded = expandRegexReplacement(processedReplace, matchStr, captures, offset, whole, namedGroups);
+    }
+    if (wrapMode === 'head') return expanded + matchStr;
+    if (wrapMode === 'tail') return matchStr + expanded;
+    return expanded;
   });
 
   return { newText, replacedCount, matches };

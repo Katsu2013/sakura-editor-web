@@ -257,6 +257,7 @@ const VK_NAME_TO_CODE: Record<string, number> = {
  */
 const SHIFTED_OEM_KEY_TO_VK: Record<string, number> = {
   '=': 0x00bd, // Shift + '-'
+  '+': 0x00bb, // Shift + ';'
   '~': 0x00de, // Shift + '^'
   '`': 0x00c0, // Shift + '@'
 };
@@ -303,10 +304,26 @@ export interface ParsedShortcut {
 }
 
 export function parseShortcutToSakuraVk(shortcut: string): ParsedShortcut | null {
-  const parts = (shortcut || '')
-    .split('+')
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const raw = (shortcut || '').trim();
+  if (!raw) return null;
+
+  let parts: string[];
+  if (raw === '+') {
+    parts = ['+'];
+  } else if (/\+\s*\+$/.test(raw)) {
+    const lastPlusIdx = raw.lastIndexOf('+');
+    parts = raw
+      .slice(0, lastPlusIdx)
+      .split('+')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    parts.push('+');
+  } else {
+    parts = raw
+      .split('+')
+      .map((p) => p.trim())
+      .filter(Boolean);
+  }
   if (parts.length === 0) return null;
 
   let shift = false;

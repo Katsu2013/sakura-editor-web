@@ -112,6 +112,7 @@ interface CommonSettingDialogProps {
   onClose: () => void;
   onSave: (updatedSettings: CommonSettingsModel) => void;
   onImportTypeSettings?: (newList: TypeSettingItem[]) => void;
+  onClearRecentFiles?: () => void;
 }
 
 // 18タブの3行構成定義 (Win32 CPropCommon 準拠)
@@ -320,6 +321,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   onClose,
   onSave,
   onImportTypeSettings,
+  onClearRecentFiles,
 }) => {
   const [activeTab, setActiveTab] = useState<CommonTabKey>(initialTab);
   const [data, setData] = useState<CommonSettingsModel>(settings);
@@ -357,6 +359,8 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   // 強調キーワードステート
   const [keywordSelectedSetId, setKeywordSelectedSetId] = useState<number>(1);
   const [keywordSelectedWordIdx, setKeywordSelectedWordIdx] = useState<number>(0);
+  const [keywordScrollTop, setKeywordScrollTop] = useState<number>(0);
+  const keywordScrollRef = useRef<HTMLDivElement>(null);
 
   // カスタムメニューステート
   const [custMenuId, setCustMenuId] = useState<number>(1);
@@ -436,6 +440,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const handleClearFileHistory = () => {
     if (window.confirm('最近使ったファイルの履歴をクリアしますか？')) {
       localStorage.removeItem('sakura_recent_files');
+      onClearRecentFiles?.();
       alert('ファイルの履歴をクリアしました。');
     }
   };
@@ -513,6 +518,13 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
     }
   };
 
+  const handlePickPluginFolder = async () => {
+    const folder = await PlatformService.pickFolder({ title: 'プラグインフォルダー' });
+    if (folder) {
+      setData({ ...data, plugin: { ...data.plugin, pluginFolder: folder } });
+    }
+  };
+
   const handleOpenBackupList = () => {
     const list = PlatformService.listBackups(Date.now(), data.backup.maxGenerations);
     setBackupList(list);
@@ -542,8 +554,10 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   };
 
   const handleDownloadBackup = (item: BackupItem) => {
-    const content = PlatformService.getBackupContent(item.key) || '';
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const rawBytes = PlatformService.getBackupBytes(item.key);
+    const blob = rawBytes
+      ? new Blob([rawBytes as unknown as BlobPart], { type: 'application/octet-stream' })
+      : new Blob([PlatformService.getBackupContent(item.key) || ''], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -658,16 +672,16 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const handleMenuAdd = () => {
     const cmd = ALL_COMMANDS.find((c) => c.id === menuSelectedLeftCmd);
     if (!cmd) return;
-    const nextTree = [...data.mainMenu.tree];
-    // 対象カテゴリを探す
-    let targetCat = nextTree[0];
     const sel = flatMenuTree[menuSelectedRightIdx];
-    if (sel) {
-      const found = nextTree.find((c) => c.id === (sel.isCategory ? sel.id : sel.parentId));
-      if (found) targetCat = found;
-    }
-    if (!targetCat.children) targetCat.children = [];
-    targetCat.children.push({ id: cmd.id, label: `${cmd.name}${cmd.shortcut ? `(${cmd.shortcut})` : ''}` });
+    const targetCatId = sel ? (sel.isCategory ? sel.id : sel.parentId) : data.mainMenu.tree[0]?.id;
+    const newItem = { id: cmd.id, label: `${cmd.name}${cmd.shortcut ? `(${cmd.shortcut})` : ''}` };
+    const nextTree = data.mainMenu.tree.map((cat) => {
+      if (cat.id !== targetCatId) return cat;
+      return {
+        ...cat,
+        children: [...(cat.children || []), newItem],
+      };
+    });
     setData({
       ...data,
       mainMenu: { ...data.mainMenu, tree: nextTree },
@@ -675,19 +689,78 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   };
 
   const handleMenuInsertSep = () => {
-    const nextTree = [...data.mainMenu.tree];
-    let targetCat = nextTree[0];
     const sel = flatMenuTree[menuSelectedRightIdx];
-    if (sel) {
-      const found = nextTree.find((c) => c.id === (sel.isCategory ? sel.id : sel.parentId));
-      if (found) targetCat = found;
-    }
-    if (!targetCat.children) targetCat.children = [];
-    targetCat.children.push({ id: `sep-${Date.now()}`, label: '---', isSeparator: true });
+    const targetCatId = sel ? (sel.isCategory ? sel.id : sel.parentId) : data.mainMenu.tree[0]?.id;
+    const sepItem = { id: `sep-${Date.now()}`, label: '---', isSeparator: true };
+    const nextTree = data.mainMenu.tree.map((cat) => {
+      if (cat.id !== targetCatId) return cat;
+      return {
+        ...cat,
+        children: [...(cat.children || []), sepItem],
+      };
+    });
     setData({
       ...data,
       mainMenu: { ...data.mainMenu, tree: nextTree },
     });
+  };
+
+  const handleMenuMoveUp = () => {
+    const sel = flatMenuTree[menuSelectedRightIdx];
+    if (!sel) return;
+    if (sel.isCategory) {
+      const catIdx = data.mainMenu.tree.findIndex((c) => c.id === sel.id);
+      if (catIdx <= 0) return;
+      const nextTree = [...data.mainMenu.tree];
+      const temp = nextTree[catIdx - 1];
+      nextTree[catIdx - 1] = nextTree[catIdx];
+      nextTree[catIdx] = temp;
+      const prevRowCount = 1 + (menuExpandedAll ? (temp.children?.length || 0) : 0);
+      setData({ ...data, mainMenu: { ...data.mainMenu, tree: nextTree } });
+      setMenuSelectedRightIdx(Math.max(0, menuSelectedRightIdx - prevRowCount));
+      return;
+    }
+    const catIdx = data.mainMenu.tree.findIndex((c) => c.id === sel.parentId);
+    if (catIdx < 0) return;
+    const cat = data.mainMenu.tree[catIdx];
+    const children = [...(cat.children || [])];
+    const itemIdx = children.findIndex((item) => item.id === sel.id);
+    if (itemIdx <= 0) return;
+    const temp = children[itemIdx - 1];
+    children[itemIdx - 1] = children[itemIdx];
+    children[itemIdx] = temp;
+    const nextTree = data.mainMenu.tree.map((c, idx) => (idx === catIdx ? { ...c, children } : c));
+    setData({ ...data, mainMenu: { ...data.mainMenu, tree: nextTree } });
+    setMenuSelectedRightIdx(Math.max(0, menuSelectedRightIdx - 1));
+  };
+
+  const handleMenuMoveDown = () => {
+    const sel = flatMenuTree[menuSelectedRightIdx];
+    if (!sel) return;
+    if (sel.isCategory) {
+      const catIdx = data.mainMenu.tree.findIndex((c) => c.id === sel.id);
+      if (catIdx < 0 || catIdx >= data.mainMenu.tree.length - 1) return;
+      const nextTree = [...data.mainMenu.tree];
+      const temp = nextTree[catIdx + 1];
+      nextTree[catIdx + 1] = nextTree[catIdx];
+      nextTree[catIdx] = temp;
+      const nextRowCount = 1 + (menuExpandedAll ? (temp.children?.length || 0) : 0);
+      setData({ ...data, mainMenu: { ...data.mainMenu, tree: nextTree } });
+      setMenuSelectedRightIdx(menuSelectedRightIdx + nextRowCount);
+      return;
+    }
+    const catIdx = data.mainMenu.tree.findIndex((c) => c.id === sel.parentId);
+    if (catIdx < 0) return;
+    const cat = data.mainMenu.tree[catIdx];
+    const children = [...(cat.children || [])];
+    const itemIdx = children.findIndex((item) => item.id === sel.id);
+    if (itemIdx < 0 || itemIdx >= children.length - 1) return;
+    const temp = children[itemIdx + 1];
+    children[itemIdx + 1] = children[itemIdx];
+    children[itemIdx] = temp;
+    const nextTree = data.mainMenu.tree.map((c, idx) => (idx === catIdx ? { ...c, children } : c));
+    setData({ ...data, mainMenu: { ...data.mainMenu, tree: nextTree } });
+    setMenuSelectedRightIdx(Math.min(flatMenuTree.length - 1, menuSelectedRightIdx + 1));
   };
 
   const handleMenuReset = () => {
@@ -896,25 +969,44 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
     const trimmed = newShortcutInput.trim();
     if (!trimmed) return;
     const normNew = normalizeShortcutCombo(trimmed);
+    const nextBindings: Record<string, string> = { ...data.keyBindings };
+    const nextMulti: Record<string, string[]> = { ...(data.multiKeyBindings || {}) };
+
+    // C46: 他コマンドに割り当て済みの同一ショートカットを解除
+    for (const [cmdId, combo] of Object.entries(nextBindings)) {
+      if (cmdId !== selectedKeyFunc && normalizeShortcutCombo(combo) === normNew) {
+        delete nextBindings[cmdId];
+      }
+    }
+    for (const [cmdId, list] of Object.entries(nextMulti)) {
+      if (cmdId !== selectedKeyFunc) {
+        const filtered = list.filter((k) => normalizeShortcutCombo(k) !== normNew);
+        if (filtered.length !== list.length) {
+          if (filtered.length > 0) {
+            nextMulti[cmdId] = filtered;
+          } else {
+            delete nextMulti[cmdId];
+          }
+        }
+      }
+    }
+
     const existingList =
-      data.multiKeyBindings?.[selectedKeyFunc] ||
-      (data.keyBindings[selectedKeyFunc] ? [data.keyBindings[selectedKeyFunc]] : []);
+      nextMulti[selectedKeyFunc] ||
+      (nextBindings[selectedKeyFunc] ? [nextBindings[selectedKeyFunc]] : []);
     const nextList = existingList.some((k) => normalizeShortcutCombo(k) === normNew)
       ? existingList
       : [...existingList, trimmed];
+    nextBindings[selectedKeyFunc] = trimmed;
+    nextMulti[selectedKeyFunc] = nextList;
+
     const nextUnbound = (data.unboundKeys || []).filter(
       (k) => normalizeShortcutCombo(k) !== normNew
     );
     setData({
       ...data,
-      keyBindings: {
-        ...data.keyBindings,
-        [selectedKeyFunc]: trimmed,
-      },
-      multiKeyBindings: {
-        ...(data.multiKeyBindings || {}),
-        [selectedKeyFunc]: nextList,
-      },
+      keyBindings: nextBindings,
+      multiKeyBindings: nextMulti,
       unboundKeys: nextUnbound.length > 0 ? nextUnbound : undefined,
     });
   };
@@ -932,7 +1024,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
       delete nextBindings[selectedKeyFunc];
     }
     if (selectedCmd.shortcut) {
-      removedKeys.push(selectedCmd.shortcut);
+      removedKeys.push(...selectedCmd.shortcut.split('/').map((s) => s.trim()).filter(Boolean));
     }
     const mergedUnbound = [...(data.unboundKeys || [])];
     const seen = new Set(mergedUnbound.map(normalizeShortcutCombo));
@@ -1738,12 +1830,14 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         onClick={() => {
                           const sel = flatMenuTree[menuSelectedRightIdx];
                           if (!sel || sel.isCategory) return;
-                          const nextTree = [...data.mainMenu.tree];
-                          const cat = nextTree.find((c) => c.id === sel.parentId);
-                          if (cat && cat.children) {
-                            cat.children = cat.children.filter((item) => item.id !== sel.id);
-                            setData({ ...data, mainMenu: { ...data.mainMenu, tree: nextTree } });
-                          }
+                          const nextTree = data.mainMenu.tree.map((c) => {
+                            if (c.id !== sel.parentId || !c.children) return c;
+                            return {
+                              ...c,
+                              children: c.children.filter((item) => item.id !== sel.id),
+                            };
+                          });
+                          setData({ ...data, mainMenu: { ...data.mainMenu, tree: nextTree } });
                         }}
                       >
                         削除(D)
@@ -1757,16 +1851,14 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       <button
                         type="button"
                         className="sakura-dialog-btn"
-                        onClick={() => setMenuSelectedRightIdx(Math.max(0, menuSelectedRightIdx - 1))}
+                        onClick={handleMenuMoveUp}
                       >
                         上へ(U)
                       </button>
                       <button
                         type="button"
                         className="sakura-dialog-btn"
-                        onClick={() =>
-                          setMenuSelectedRightIdx(Math.min(flatMenuTree.length - 1, menuSelectedRightIdx + 1))
-                        }
+                        onClick={handleMenuMoveDown}
                       >
                         下へ(A)
                       </button>
@@ -2297,8 +2389,10 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       >
                         <option value="UTF-8">UTF-8</option>
                         <option value="Shift_JIS">Shift_JIS (CP932)</option>
+                        <option value="ISO-2022-JP">ISO-2022-JP (JIS)</option>
                         <option value="EUC-JP">EUC-JP</option>
                         <option value="UTF-16LE">UTF-16LE</option>
+                        <option value="UTF-16BE">UTF-16BE</option>
                       </select>
 
                       <span>デフォルト改行コード:</span>
@@ -3382,6 +3476,8 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                     <fieldset className="win32-groupbox" style={{ padding: '6px 8px', margin: 0 }}>
                       <legend>強調キーワード(K)</legend>
                       <div
+                        ref={keywordScrollRef}
+                        onScroll={(e) => setKeywordScrollTop(e.currentTarget.scrollTop)}
                         style={{
                           height: '240px',
                           border: '2px inset #d0d0d0',
@@ -3395,48 +3491,65 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                           <div style={{ padding: '24px 12px', textAlign: 'center', color: '#888888', fontSize: '12px' }}>
                             登録されたキーワードはありません。「追加(A)...」または「インポート(I)...」から登録してください。
                           </div>
-                        ) : (
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                              gridAutoRows: '20px',
-                              alignContent: 'start',
-                              columnGap: '4px',
-                              rowGap: '1px',
-                              padding: '3px 4px',
-                              fontSize: '12px',
-                              fontFamily: 'var(--sakura-ui-font)',
-                            }}
-                          >
-                            {activeSet.keywords.map((word, wIdx) => {
-                              const isSel = wIdx === safeWordIdx;
-                              return (
-                                <div
-                                  key={`${word}-${wIdx}`}
-                                  title={word}
-                                  style={{
-                                    height: '20px',
-                                    lineHeight: '20px',
-                                    padding: '0 4px',
-                                    background: isSel ? '#000080' : 'transparent',
-                                    color: isSel ? '#ffffff' : '#000000',
-                                    cursor: 'default',
-                                    textOverflow: 'ellipsis',
-                                    overflow: 'hidden',
-                                    whiteSpace: 'nowrap',
-                                    userSelect: 'none',
-                                    boxSizing: 'border-box',
-                                  }}
-                                  onClick={() => setKeywordSelectedWordIdx(wIdx)}
-                                  onDoubleClick={editSelectedKeyword}
-                                >
-                                  {word}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                        ) : (() => {
+                          const KW_COLS = 4;
+                          const KW_ROW_H = 21;
+                          const KW_VIEW_H = 240;
+                          const KW_OVERSCAN = 4;
+                          const totalRows = Math.ceil(activeSet.keywords.length / KW_COLS);
+                          const startRow = Math.max(0, Math.floor(keywordScrollTop / KW_ROW_H) - KW_OVERSCAN);
+                          const visibleRows = Math.ceil(KW_VIEW_H / KW_ROW_H) + KW_OVERSCAN * 2;
+                          const endRow = Math.min(totalRows, startRow + visibleRows);
+                          const startIdx = startRow * KW_COLS;
+                          const endIdx = Math.min(activeSet.keywords.length, endRow * KW_COLS);
+                          const topSpacer = startRow * KW_ROW_H;
+                          const bottomSpacer = Math.max(0, (totalRows - endRow) * KW_ROW_H);
+                          return (
+                            <div style={{ padding: '0 4px', boxSizing: 'border-box' }}>
+                              {topSpacer > 0 && <div style={{ height: `${topSpacer}px` }} />}
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                                  gridAutoRows: `${KW_ROW_H}px`,
+                                  alignContent: 'start',
+                                  columnGap: '4px',
+                                  fontSize: '12px',
+                                  fontFamily: 'var(--sakura-ui-font)',
+                                }}
+                              >
+                                {activeSet.keywords.slice(startIdx, endIdx).map((word, offset) => {
+                                  const wIdx = startIdx + offset;
+                                  const isSel = wIdx === safeWordIdx;
+                                  return (
+                                    <div
+                                      key={`${word}-${wIdx}`}
+                                      title={word}
+                                      style={{
+                                        height: `${KW_ROW_H}px`,
+                                        lineHeight: `${KW_ROW_H}px`,
+                                        padding: '0 4px',
+                                        background: isSel ? '#000080' : 'transparent',
+                                        color: isSel ? '#ffffff' : '#000000',
+                                        cursor: 'default',
+                                        textOverflow: 'ellipsis',
+                                        overflow: 'hidden',
+                                        whiteSpace: 'nowrap',
+                                        userSelect: 'none',
+                                        boxSizing: 'border-box',
+                                      }}
+                                      onClick={() => setKeywordSelectedWordIdx(wIdx)}
+                                      onDoubleClick={editSelectedKeyword}
+                                    >
+                                      {word}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              {bottomSpacer > 0 && <div style={{ height: `${bottomSpacer}px` }} />}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '6px', flexWrap: 'wrap' }}>
@@ -3789,7 +3902,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       }
                       style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }}
                     />
-                    <button type="button" className="sakura-dialog-btn" onClick={handlePickBackupFolder}>
+                    <button type="button" className="sakura-dialog-btn" onClick={handlePickPluginFolder}>
                       参照...
                     </button>
                   </div>

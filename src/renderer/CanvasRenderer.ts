@@ -69,6 +69,10 @@ export class CanvasRenderer {
   private lineTokenCache: Map<number, Token[]> = new Map();
   private cachedSearchKey: string = '';
   private cachedSearchRegex: RegExp | null = null;
+  private logicalMatchCache: Map<number, Array<{ startCol: number; endCol: number }>> = new Map();
+  private logicalMatchCacheBuffer: TextBuffer | null = null;
+  private logicalMatchCacheVersion: number = -1;
+  private logicalMatchCacheSearchKey: string = '';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -156,6 +160,7 @@ export class CanvasRenderer {
       isOverstrike?: boolean;
       caretVisible?: boolean;
       cursorShape?: 'windows' | 'msdos';
+      caretAtWrapEnd?: boolean;
       rulerTextGap?: number;
       lineNumTextGap?: number;
       tabViewString?: string;
@@ -183,7 +188,7 @@ export class CanvasRenderer {
     const { baseline, fontFamily, fontSize } = metrics;
     const charSpacing = Math.max(0, windowSettings.charSpacing || 0);
     const charWidth = metrics.charWidth + charSpacing;
-    const fullCharWidth = metrics.fullCharWidth + charSpacing;
+    const fullCharWidth = metrics.fullCharWidth + charSpacing * 2;
     const lineHeight = metrics.lineHeight + (windowSettings.lineSpacing || 0);
     const lineTermType = windowSettings.lineTermType ?? 1;
     const lineTermChar = (windowSettings.lineTermChar ?? ':').slice(0, 1) || ':';
@@ -231,15 +236,38 @@ export class CanvasRenderer {
       this.lastBufferVersion = buffer.getVersion();
       this.lastSyntaxRule = syntaxRule;
     } else if (buffer.getVersion() !== this.lastBufferVersion) {
-      const dirtyLine = buffer.getMinDirtyLineSince(this.lastBufferVersion);
-      if (dirtyLine === 0) {
-        if (!sharedSyntaxTracker) activeTracker.reset();
-        this.lineTokenCache.clear();
-      } else if (dirtyLine > 0) {
-        if (!sharedSyntaxTracker) activeTracker.invalidateFrom(dirtyLine);
-        for (const cachedLine of this.lineTokenCache.keys()) {
-          if (cachedLine >= dirtyLine) {
-            this.lineTokenCache.delete(cachedLine);
+      const dirtyRange =
+        typeof (buffer as { getDirtyRangeSince?: (v: number) => { minLine: number; maxLine: number } | null }).getDirtyRangeSince === 'function'
+          ? (buffer as { getDirtyRangeSince: (v: number) => { minLine: number; maxLine: number } | null }).getDirtyRangeSince(this.lastBufferVersion)
+          : null;
+      if (dirtyRange) {
+        if (sharedSyntaxTracker) {
+          sharedSyntaxTracker.invalidateFrom(dirtyRange.minLine, dirtyRange.maxLine);
+        } else if (dirtyRange.minLine === 0 && dirtyRange.maxLine >= buffer.getLineCount() - 1) {
+          activeTracker.reset();
+        } else {
+          activeTracker.invalidateFrom(dirtyRange.minLine, dirtyRange.maxLine);
+        }
+        if (dirtyRange.minLine === 0) {
+          this.lineTokenCache.clear();
+        } else {
+          for (const cachedLine of this.lineTokenCache.keys()) {
+            if (cachedLine >= dirtyRange.minLine) {
+              this.lineTokenCache.delete(cachedLine);
+            }
+          }
+        }
+      } else {
+        const dirtyLine = buffer.getMinDirtyLineSince(this.lastBufferVersion);
+        if (dirtyLine === 0) {
+          if (!sharedSyntaxTracker) activeTracker.reset();
+          this.lineTokenCache.clear();
+        } else if (dirtyLine > 0) {
+          if (!sharedSyntaxTracker) activeTracker.invalidateFrom(dirtyLine);
+          for (const cachedLine of this.lineTokenCache.keys()) {
+            if (cachedLine >= dirtyLine) {
+              this.lineTokenCache.delete(cachedLine);
+            }
           }
         }
       }
@@ -261,6 +289,12 @@ export class CanvasRenderer {
     const firstVisualRow = Math.max(0, Math.floor(scrollTop / lineHeight));
     const visibleRowCount = Math.ceil(textAreaHeight / lineHeight) + 1;
     const lastVisualRow = Math.min(lineMap.getVisualLineCount() - 1, firstVisualRow + visibleRowCount);
+
+    // P31: 非折り返し行で遅延化された visualColumns を可視行分のみ展開する
+    for (let r = firstVisualRow; r <= lastVisualRow; r++) {
+      const sp = lineMap.getSpan(r);
+      if (sp) lineMap.ensureSpanVisualColumns(sp);
+    }
 
     // 1.2 偶数行の背景色 (本家 C[EBK] 準拠)
     if (colorSettings?.evenLine?.show && colorSettings.evenLine.bg) {
@@ -313,6 +347,12 @@ export class CanvasRenderer {
       }
     }
 
+    // 1.5 ブックマーク行・現在行・選択範囲・検索マッチのハイライト描画をテキスト領域でクリップ (C40)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(textAreaX, textAreaY, textAreaWidth, textAreaHeight);
+    ctx.clip();
+
     // 1.5 ブックマーク行の背景強調 (本家 C[MRK] 準拠)
     const showBookmarkColor = colorSettings?.bookmark ? colorSettings.bookmark.show !== false : true;
     const bookmarkBg = colorSettings?.bookmark?.bg || '#0080c0';
@@ -330,7 +370,7 @@ export class CanvasRenderer {
     }
 
     // 2. 現在行ハイライト（本家 CBK=カーソル行背景色 / UND=カーソル行アンダーライン）
-    const cursorVisual = lineMap.logicalToVisual(cursor);
+    const cursorVisual = lineMap.logicalToVisual(cursor, windowSettings.caretAtWrapEnd);
     if (cursorVisual.visualLine >= firstVisualRow && cursorVisual.visualLine <= lastVisualRow) {
       const curY = textAreaY + (cursorVisual.visualLine * lineHeight - scrollTop);
       if (colorSettings?.currentLine?.show) {
@@ -434,6 +474,9 @@ export class CanvasRenderer {
             selCharEnd = Math.min(span.endCharIndex, ePos.column);
           }
 
+          if (r === eVisual.visualLine && endXCol <= startXCol) {
+            continue;
+          }
           const rx = textAreaX + (startXCol * charWidth - scrollLeft);
           const rw = Math.max(4, (endXCol - startXCol) * charWidth);
           ctx.fillRect(rx, rowY, rw, lineHeight);
@@ -466,7 +509,18 @@ export class CanvasRenderer {
         ctx.save();
         ctx.fillStyle = colorSettings?.searchMark?.bg || '#ffff00';
         ctx.globalAlpha = 0.6;
-        const logicalMatchCache = new Map<number, Array<{ startCol: number; endCol: number }>>();
+        const curVersion = buffer.getVersion();
+        if (
+          this.logicalMatchCacheBuffer !== buffer ||
+          this.logicalMatchCacheVersion !== curVersion ||
+          this.logicalMatchCacheSearchKey !== searchCacheKey
+        ) {
+          this.logicalMatchCache.clear();
+          this.logicalMatchCacheBuffer = buffer;
+          this.logicalMatchCacheVersion = curVersion;
+          this.logicalMatchCacheSearchKey = searchCacheKey;
+        }
+        const logicalMatchCache = this.logicalMatchCache;
 
         for (let r = firstVisualRow; r <= lastVisualRow; r++) {
           const span = lineMap.getSpan(r);
@@ -508,6 +562,8 @@ export class CanvasRenderer {
         ctx.restore();
       }
     }
+
+    ctx.restore(); // ハイライト領域クリップ解除
 
     // 4. テキスト & 構文ハイライト & 特殊記号描画
     ctx.save();
@@ -678,7 +734,8 @@ export class CanvasRenderer {
           ctx.font = nextFont;
           lastFont = nextFont;
         }
-        const canBatchAscii = !isBold && !!metrics.isAsciiMonospace && charSpacing === 0;
+        const canBatchAscii = !!metrics.isAsciiMonospace && charSpacing === 0;
+        const canBatchFullWidth = Math.abs(fullCharWidth - charWidth * 2) < 0.25 && charSpacing === 0;
         const rowSel = rowSelectionRanges.get(r);
 
         // 選択範囲と交差する場合は最大3区間（非選択・選択・非選択）に分割してコントラスト文字色を適用
@@ -726,6 +783,31 @@ export class CanvasRenderer {
               ctx.fillText(lineText.slice(ci, runEnd), charX, rowY + baseline);
               ci = runEnd;
               continue;
+            }
+
+            // 等幅全角文字ランを一括描画 (P27)
+            const isBatchableFullWidth = (c: number): boolean =>
+              (c >= 0x3001 && c <= 0x303f) ||
+              (c >= 0x3040 && c <= 0x30ff) ||
+              (c >= 0x4e00 && c <= 0x9fff) ||
+              (c >= 0xff01 && c <= 0xff60);
+            if (canBatchFullWidth && isBatchableFullWidth(code)) {
+              const curWCols = (span.visualColumns[localIdx + 1] ?? vCol) - vCol;
+              if (curWCols === 2) {
+                let runEnd = ci + 1;
+                while (runEnd < seg.segEnd) {
+                  const c2 = lineText.charCodeAt(runEnd);
+                  if (!isBatchableFullWidth(c2)) break;
+                  const li2 = runEnd - span.startCharIndex;
+                  const w2 = (span.visualColumns[li2 + 1] ?? 0) - (span.visualColumns[li2] ?? 0);
+                  if (w2 !== 2) break;
+                  runEnd++;
+                }
+                ctx.fillStyle = segFg;
+                ctx.fillText(lineText.slice(ci, runEnd), charX, rowY + baseline);
+                ci = runEnd;
+                continue;
+              }
             }
 
             const isSurrogate = (code >= 0xd800 && code <= 0xdbff) && (ci + 1 < lineText.length);
@@ -803,7 +885,8 @@ export class CanvasRenderer {
         const lastSpan = lineMap.getSpan(lastRowIdx);
         const eofY = textAreaY + (lastRowIdx * lineHeight - scrollTop);
         if (lastSpan && eofY >= textAreaY - lineHeight && eofY < height) {
-          const lastVCol = lastSpan.visualColumns[lastSpan.visualColumns.length - 1] || 0;
+          const lastCols = lineMap.ensureSpanVisualColumns(lastSpan);
+          const lastVCol = lastSpan.endVisualColumn ?? lastCols[lastCols.length - 1] ?? 0;
           const eofX = textAreaX + (lastVCol * charWidth - scrollLeft);
           SymbolRenderer.drawEof(ctx, eofX, eofY, fontSize, lineHeight, eofFgColor, eofBgColor, eofBold);
         }
@@ -812,10 +895,11 @@ export class CanvasRenderer {
 
     // 6. IME未確定文字列（インライン変換）の描画
     if (imeComposition && imeComposition.text) {
-      const cVisual = lineMap.logicalToVisual(cursor);
+      const cVisual = lineMap.logicalToVisual(cursor, windowSettings.caretAtWrapEnd);
       const imeX = textAreaX + (cVisual.visualColumn * charWidth - scrollLeft);
       const imeY = textAreaY + (cVisual.visualLine * lineHeight - scrollTop);
 
+      ctx.font = normalFont;
       ctx.fillStyle = '#ffffcc'; // 薄い黄色背景
       const imeWidth = Math.max(charWidth, ctx.measureText(imeComposition.text).width);
       ctx.fillRect(imeX, imeY, imeWidth, lineHeight);
@@ -867,7 +951,7 @@ export class CanvasRenderer {
       }
     }
     // 7. キャレット（カーソル）描画 (点滅・上書きモード・colorSettings.caret 反映)
-    const curVisual = lineMap.logicalToVisual(cursor);
+    const curVisual = lineMap.logicalToVisual(cursor, windowSettings.caretAtWrapEnd);
     const curX = textAreaX + (curVisual.visualColumn * charWidth - scrollLeft);
     const curY = textAreaY + (curVisual.visualLine * lineHeight - scrollTop);
     const showCaret = (colorSettings?.caret ? colorSettings.caret.show !== false : true) && windowSettings.caretVisible !== false;
@@ -925,6 +1009,11 @@ export class CanvasRenderer {
         ctx.lineTo(gutterInnerWidth - 0.5, height);
         ctx.stroke();
       }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, textAreaY, gutterInnerWidth, Math.max(0, height - textAreaY));
+      ctx.clip();
 
       ctx.textAlign = 'right';
 
@@ -993,11 +1082,12 @@ export class CanvasRenderer {
         }
       }
       ctx.textAlign = 'left';
+      ctx.restore();
     }
 
     // 9. 上部 桁ルーラー (Ruler) 描画
     if (windowSettings.showRuler && rulerHeight > 0) {
-      this.renderRuler(metrics, viewport, wrapColumn, colorSettings, cursorVisual.visualColumn, charSpacing);
+      this.renderRuler(metrics, viewport, wrapColumn, gutterWidth, colorSettings, cursorVisual.visualColumn, charSpacing);
     }
   }
 
@@ -1008,11 +1098,12 @@ export class CanvasRenderer {
     metrics: FontMetricsInfo,
     viewport: ViewportState,
     wrapColumn: number,
+    gutterWidth: number,
     colorSettings?: Record<string, ColorItemSetting>,
     caretVisualColumn?: number,
     charSpacing: number = 0
   ): void {
-    const { ctx, theme, gutterWidth, rulerHeight } = this;
+    const { ctx, theme, rulerHeight } = this;
     const { width, scrollLeft } = viewport;
     const charWidth = metrics.charWidth + Math.max(0, charSpacing || 0);
 

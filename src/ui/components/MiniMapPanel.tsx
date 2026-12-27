@@ -26,57 +26,62 @@ export const MiniMapPanel: React.FC<MiniMapPanelProps> = React.memo(({
   const bufferVersion = buffer.getVersion();
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const width = canvas.width;
-    const height = canvas.height;
+      const width = canvas.width;
+      const height = canvas.height;
 
-    const cache = layerCacheRef.current;
-    if (!cache.canvas || cache.buffer !== buffer || cache.version !== bufferVersion) {
-      const offscreen = cache.canvas || document.createElement('canvas');
-      offscreen.width = width;
-      offscreen.height = height;
-      const offCtx = offscreen.getContext('2d');
-      if (offCtx) {
-        offCtx.fillStyle = '#f8fafc';
-        offCtx.fillRect(0, 0, width, height);
+      const cache = layerCacheRef.current;
+      if (!cache.canvas || cache.buffer !== buffer || cache.version !== bufferVersion) {
+        const offscreen = cache.canvas || document.createElement('canvas');
+        offscreen.width = width;
+        offscreen.height = height;
+        const offCtx = offscreen.getContext('2d');
+        if (offCtx) {
+          offCtx.fillStyle = '#f8fafc';
+          offCtx.fillRect(0, 0, width, height);
 
-        const lineHeight = Math.max(1, Math.min(3, height / Math.max(totalLines, 1)));
-        const maxVisibleLines = Math.floor(height / lineHeight);
-        const step = Math.max(1, Math.ceil(totalLines / maxVisibleLines));
+          const lineHeight = Math.max(1, Math.min(3, height / Math.max(totalLines, 1)));
+          const maxVisibleLines = Math.floor(height / lineHeight);
+          const step = Math.max(1, Math.ceil(totalLines / maxVisibleLines));
 
-        offCtx.fillStyle = '#94a3b8';
-        for (let i = 0; i < totalLines; i += step) {
-          const line = buffer.getLine(i);
-          if (!line || !line.trim()) continue;
-          const y = (i / totalLines) * height;
-          const lineWidth = Math.min(width - 8, Math.max(4, line.length * 1.2));
-          offCtx.fillRect(4, y, lineWidth, Math.max(1, lineHeight - 0.5));
+          offCtx.fillStyle = '#94a3b8';
+          for (let i = 0; i < totalLines; i += step) {
+            const line = buffer.getLine(i);
+            if (!line) continue;
+            const sample = line.slice(0, 128);
+            if (!sample.trim()) continue;
+            const y = (i / totalLines) * height;
+            const lineWidth = Math.min(width - 8, Math.max(4, line.length * 1.2));
+            offCtx.fillRect(4, y, lineWidth, Math.max(1, lineHeight - 0.5));
+          }
         }
+        layerCacheRef.current = { canvas: offscreen, buffer, version: bufferVersion };
       }
-      layerCacheRef.current = { canvas: offscreen, buffer, version: bufferVersion };
-    }
 
-    if (layerCacheRef.current.canvas) {
-      ctx.drawImage(layerCacheRef.current.canvas, 0, 0);
-    } else {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(0, 0, width, height);
-    }
+      if (layerCacheRef.current.canvas) {
+        ctx.drawImage(layerCacheRef.current.canvas, 0, 0);
+      } else {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, width, height);
+      }
 
-    // カーソル位置インジケーター (赤いライン + 半透明ボックス)
-    const cursorY = (cursor.line / Math.max(totalLines, 1)) * height;
-    ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
-    ctx.fillRect(0, Math.max(0, cursorY - 12), width, 24);
-    ctx.strokeStyle = '#2563eb';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(0, Math.max(0, cursorY - 12), width, 24);
+      // カーソル位置インジケーター (赤いライン + 半透明ボックス)
+      const cursorY = (cursor.line / Math.max(totalLines, 1)) * height;
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
+      ctx.fillRect(0, Math.max(0, cursorY - 12), width, 24);
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(0, Math.max(0, cursorY - 12), width, 24);
 
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(0, cursorY, width, 1.5);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(0, cursorY, width, 1.5);
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [buffer, bufferVersion, cursor.line, totalLines]);
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {

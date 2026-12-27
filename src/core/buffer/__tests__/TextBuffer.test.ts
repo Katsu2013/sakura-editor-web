@@ -476,3 +476,46 @@ describe('BracketMatcher (§5.4.4)', () => {
     ).toBeNull();
   });
 });
+
+describe('TextBuffer Chapter 12 P1 regressions (S24 / S26)', () => {
+  it('preserves mixed EOLs in getTextInRange (non-box) and deleteRange (S24)', () => {
+    const buf = new TextBuffer('a\nb\r\nc\rd', 'CRLF');
+    const range = {
+      start: { line: 0, column: 0 },
+      end: { line: 3, column: 1 },
+      isBoxSelect: false,
+    };
+    expect(buf.getTextInRange(range)).toBe('a\nb\r\nc\rd');
+    const del = buf.deleteRange(range);
+    expect(del.deletedText).toBe('a\nb\r\nc\rd');
+  });
+
+  it('tracks min/max dirty range and lineCountChanged in getDirtyRangeSince (S26)', () => {
+    const buf = new TextBuffer('l0\nl1\nl2\nl3\nl4', 'LF');
+    const v0 = buf.getVersion();
+    expect(buf.getDirtyRangeSince(v0)).toBeNull();
+
+    buf.replaceLine(2, 'l2-mod');
+    expect(buf.getDirtyRangeSince(v0)).toEqual({
+      minLine: 2,
+      maxLine: 2,
+      lineCountChanged: false,
+    });
+
+    buf.replaceLine(4, 'l4-mod');
+    expect(buf.getDirtyRangeSince(v0)).toEqual({
+      minLine: 2,
+      maxLine: 4,
+      lineCountChanged: false,
+    });
+    expect(buf.getMinDirtyLineSince(v0)).toBe(2);
+
+    const v1 = buf.getVersion();
+    buf.insert({ line: 1, column: 2 }, '\nnew');
+    expect(buf.getDirtyRangeSince(v1)).toEqual({
+      minLine: 1,
+      maxLine: 2,
+      lineCountChanged: true,
+    });
+  });
+});

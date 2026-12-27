@@ -25,6 +25,8 @@ export const JumpDialog: React.FC<JumpDialogProps> = ({
   const [selectedPlsqlBlock, setSelectedPlsqlBlock] = useState<string>('1');
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
 
+  const bufferVersion = buffer?.getVersion() ?? 0;
+
   // バッファから PL/SQL パッケージ／プロシージャ／ファンクション定義行を動的検出
   const plsqlBlocks = useMemo(() => {
     const blocks: Array<{ label: string; line: number }> = [{ label: '先頭ブロック (1行目)', line: 1 }];
@@ -41,20 +43,35 @@ export const JumpDialog: React.FC<JumpDialogProps> = ({
       }
     }
     return blocks;
-  }, [isOpen, buffer]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, buffer, bufferVersion]);
 
   useEffect(() => {
     if (isOpen) {
       setLineNumber(String(currentLine + 1));
       setIsHelpOpen(false);
+      setPlsqlBaseLine(1);
+      setSelectedPlsqlBlock('1');
     }
-  }, [isOpen, currentLine]);
+  }, [isOpen, currentLine, buffer]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (plsqlBaseLine > totalLines) {
+      setPlsqlBaseLine(Math.max(1, totalLines));
+    }
+    if (!plsqlBlocks.some((b) => String(b.line) === selectedPlsqlBlock)) {
+      setSelectedPlsqlBlock(String(plsqlBlocks[0]?.line ?? 1));
+    }
+  }, [isOpen, totalLines, plsqlBlocks, plsqlBaseLine, selectedPlsqlBlock]);
 
   if (!isOpen) return null;
 
   const handleSpinLine = (delta: number) => {
     const currentVal = parseInt(lineNumber, 10) || 1;
-    const nextVal = Math.min(Math.max(1, currentVal + delta), totalLines);
+    const nextVal = isCRLFLine
+      ? Math.min(Math.max(1, currentVal + delta), totalLines)
+      : Math.max(1, currentVal + delta);
     setLineNumber(String(nextVal));
   };
 
@@ -128,7 +145,7 @@ export const JumpDialog: React.FC<JumpDialogProps> = ({
                   <input
                     type="number"
                     min={1}
-                    max={totalLines}
+                    max={isCRLFLine ? totalLines : undefined}
                     value={lineNumber}
                     onChange={(e) => setLineNumber(e.target.value)}
                     autoFocus

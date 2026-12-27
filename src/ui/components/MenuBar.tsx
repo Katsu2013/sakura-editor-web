@@ -8,6 +8,7 @@ import {
 export interface MenuAction {
   id: string;
   label: string;
+  accessKey?: string;
   shortcut?: string;
   disabled?: boolean;
   separator?: boolean;
@@ -227,7 +228,7 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
         // メニュー展開中ならまず現在のドロップダウン内アイテムのアクセスキーを確認
         if (openIndex !== null && groups[openIndex]) {
           const matchedIdx = groups[openIndex].items.findIndex(
-            (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
+            (it) => !it.separator && !it.disabled && (it.accessKey?.toUpperCase() ?? extractAccessKeyFromText(it.label)) === key
           );
           if (matchedIdx >= 0) {
             const matchedItem = groups[openIndex].items[matchedIdx];
@@ -314,7 +315,7 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
               e.preventDefault();
               e.stopPropagation();
               const subMatch = activeSubItems.find(
-                (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
+                (it) => !it.separator && !it.disabled && (it.accessKey?.toUpperCase() ?? extractAccessKeyFromText(it.label)) === key
               );
               if (subMatch && subMatch.action) {
                 executeMenuAction(subMatch.action);
@@ -393,7 +394,7 @@ export const MenuBar: React.FC<MenuBarProps> = React.memo(({ groups }) => {
             e.preventDefault();
             e.stopPropagation();
             const matchedIdx = items.findIndex(
-              (it) => !it.separator && !it.disabled && extractAccessKeyFromText(it.label) === key
+              (it) => !it.separator && !it.disabled && (it.accessKey?.toUpperCase() ?? extractAccessKeyFromText(it.label)) === key
             );
             if (matchedIdx >= 0) {
               const matchedItem = items[matchedIdx];

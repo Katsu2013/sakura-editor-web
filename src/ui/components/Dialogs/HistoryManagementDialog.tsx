@@ -134,12 +134,13 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
   };
 
   // お気に入りの切り替え (Toggle favorite)
-  const handleToggleFavorite = () => {
-    if (selectedIndex < 0 || selectedIndex >= currentList.length) return;
+  const handleToggleFavorite = (targetIdx?: number) => {
+    const idx = targetIdx !== undefined ? targetIdx : selectedIndex;
+    if (idx < 0 || idx >= currentList.length) return;
     const updated = [...currentList];
-    updated[selectedIndex] = {
-      ...updated[selectedIndex],
-      isFavorite: !updated[selectedIndex].isFavorite,
+    updated[idx] = {
+      ...updated[idx],
+      isFavorite: !updated[idx].isFavorite,
     };
     updateCurrentList(updated);
   };
@@ -294,7 +295,7 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedIndex(idx);
-                          handleToggleFavorite();
+                          handleToggleFavorite(idx);
                         }}
                       >
                         {item.isFavorite ? '★' : '☆'}
@@ -321,7 +322,7 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '135px' }}>
               <button
                 className="sakura-dialog-btn"
-                onClick={handleToggleFavorite}
+                onClick={() => handleToggleFavorite()}
                 disabled={selectedIndex < 0 || currentList.length === 0}
               >
                 お気に入り切替(F)

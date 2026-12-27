@@ -45,6 +45,35 @@ export interface ParsedKeyBindingsDetail {
 }
 
 /**
+ * 既定ショートカット集合（.key 取込時に未使用の 0 スロットで unboundKeys が膨らまないよう判定に利用）
+ */
+const KNOWN_DEFAULT_SHORTCUTS: ReadonlySet<string> = new Set(
+  [
+    ...Object.values(DEFAULT_COMMON_SETTINGS.keyBindings),
+    'Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z', 'Ctrl+A', 'Ctrl+S', 'Ctrl+Shift+S',
+    'Ctrl+O', 'Ctrl+N', 'Ctrl+F', 'Ctrl+R', 'Ctrl+G', 'Ctrl+J', 'Ctrl+Enter',
+    'Ctrl+[', 'Ctrl+Shift+M', 'Ctrl+Shift+L', 'Ctrl+Shift+K', 'Ctrl+I', 'Ctrl+Shift+I',
+    'Ctrl+D', 'Ctrl+Shift+C', 'Ctrl+Shift+P', 'Ctrl+P', 'Ctrl+Alt+P', 'Ctrl+B',
+    'Alt+Enter', 'Ctrl+W', 'Ctrl+Tab', 'Ctrl+Shift+Tab', 'Ctrl+Alt+F5', 'Ctrl+Alt+Shift+F5',
+    'Ctrl+1', 'Ctrl+2', 'Ctrl+3', 'Ctrl+4', 'Ctrl+5', 'Ctrl+6', 'Ctrl+7',
+    'Ctrl+Alt+X', 'Ctrl+Alt+S', 'Ctrl+Alt+W', 'Ctrl+Alt+U',
+    'Insert', 'Esc',
+    'F1', 'Shift+F1', 'Ctrl+F1',
+    'F2', 'Shift+F2', 'Ctrl+F2',
+    'F3', 'Shift+F3', 'Ctrl+F3', 'Ctrl+Shift+F3',
+    'F4', 'Shift+F4', 'Ctrl+F4', 'Alt+F4',
+    'F5', 'Shift+F5', 'Ctrl+F5',
+    'F6', 'Shift+F6', 'Ctrl+F6',
+    'F7', 'Shift+F7', 'Ctrl+F7',
+    'F8', 'Shift+F8', 'Ctrl+F8',
+    'F9', 'Shift+F9', 'Ctrl+F9',
+    'F10', 'Shift+F10', 'Ctrl+F10',
+    'F11', 'Shift+F11', 'Ctrl+F11',
+    'F12', 'Shift+F12', 'Ctrl+F12',
+  ].map(normalizeShortcutCombo)
+);
+
+/**
  * サクラエディタ内部カラーキー <-> 本家 Ver. 2.4.3 .col / .ini の C[XXX] 識別子マッピング
  */
 export const SAKURA_COLOR_CODE_MAP: ReadonlyArray<{ internalKey: string; sakuraCode: string }> = [
@@ -284,11 +313,13 @@ function parseIniText(iniText: string): ParsedIniSections {
   let currentSection = '';
 
   for (const rawLine of lines) {
-    const line = rawLine.trim();
+    const noCr = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const line = noCr.replace(/^\s+/, '');
     if (!line || line.startsWith(';') || line.startsWith('//')) continue;
 
-    if (line.startsWith('[') && line.endsWith(']') && line.length > 2) {
-      currentSection = line.slice(1, -1).trim();
+    const trimmedLine = line.trimEnd();
+    if (trimmedLine.startsWith('[') && trimmedLine.endsWith(']') && trimmedLine.length > 2) {
+      currentSection = trimmedLine.slice(1, -1).trim();
       if (!sections[currentSection]) {
         sections[currentSection] = {};
         sectionLines[currentSection] = [];
@@ -301,10 +332,7 @@ function parseIniText(iniText: string): ParsedIniSections {
     if (eqIdx === -1) continue;
 
     const key = line.slice(0, eqIdx).trim();
-    let value = line.slice(eqIdx + 1).trim();
-    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-      value = value.slice(1, -1);
-    }
+    const value = line.slice(eqIdx + 1);
 
     if (!sections[currentSection]) {
       sections[currentSection] = {};
@@ -549,10 +577,10 @@ function serializeTypeSectionBody(
     `bUseDocumentIcon=${settings.useDocumentIcon ? 1 : 0}`,
     `bUseHokanByFile=${settings.useHokanByFile === false ? 0 : 1}`,
     `bUseHokanByKeyword=${settings.useHokanByKeyword ? 1 : 0}`,
-    'bUseKeyHelpAllSearch=0',
-    'bUseKeyHelpKeyDisp=0',
-    'bUseKeyHelpPrefix=0',
-    'bUseKeyWordHelp=0',
+    `bUseKeyHelpAllSearch=${settings.keyHelpHitNext ? 1 : 0}`,
+    `bUseKeyHelpKeyDisp=${settings.keyHelpShowKeyword ? 1 : 0}`,
+    `bUseKeyHelpPrefix=${settings.keyHelpPrefixMatch ? 1 : 0}`,
+    `bUseKeyWordHelp=${settings.useKeyWordHelp ? 1 : 0}`,
     `bUseRegexKeyword=${settings.useRegexKeywords ? 1 : 0}`,
     `bUseTypeFont=${settings.useTypeFont ? 1 : 0}`,
     'bgImgOpacity=255',
@@ -1054,6 +1082,7 @@ export class SakuraIni {
       'nMaxLineKetas' in tSec ||
       'nTabSpace' in tSec ||
       'nTabSize' in tSec ||
+      'nInts' in tSec ||
       colorPairs.length > 0 ||
       regexPairs.length > 0;
 
@@ -1064,9 +1093,11 @@ export class SakuraIni {
     // 同一 INI 内の [KeyWord] またはデフォルト共通設定から nKeyWordSetIdx[n] の番号参照を解決
     const kwSec = sections['KeyWord'] || {};
     const resolveKwNameByIdx = (rawIdx: string | undefined): string | undefined => {
-      if (rawIdx === undefined || rawIdx === '' || rawIdx === '-1') return undefined;
-      const idxNum = parseInt(rawIdx, 10);
-      if (!Number.isFinite(idxNum) || idxNum < 0) return undefined;
+      if (rawIdx === undefined || rawIdx.trim() === '') return undefined;
+      const idxNum = parseInt(rawIdx.trim(), 10);
+      if (!Number.isFinite(idxNum)) return undefined;
+      if (idxNum === -1) return '';
+      if (idxNum < 0) return undefined;
       const pad2 = String(idxNum).padStart(2, '0');
       return (
         kwSec[`szKWName[${pad2}]`] ||
@@ -1347,6 +1378,10 @@ export class SakuraIni {
       useHokanByKeyword: parseBoolFlag(tSec['bUseHokanByKeyword'], base.useHokanByKeyword ?? false),
       hokanLoHiCase: parseBoolFlag(tSec['bHokanLoHiCase'], base.hokanLoHiCase ?? false),
       hokanFile: (tSec['szHokanFile'] ?? base.hokanFile ?? '').slice(0, 500),
+      useKeyWordHelp: parseBoolFlag(tSec['bUseKeyWordHelp'], base.useKeyWordHelp ?? false),
+      keyHelpShowKeyword: parseBoolFlag(tSec['bUseKeyHelpKeyDisp'], base.keyHelpShowKeyword ?? false),
+      keyHelpPrefixMatch: parseBoolFlag(tSec['bUseKeyHelpPrefix'], base.keyHelpPrefixMatch ?? false),
+      keyHelpHitNext: parseBoolFlag(tSec['bUseKeyHelpAllSearch'], base.keyHelpHitNext ?? false),
       ...(Object.keys(mergedExtraColorLines).length > 0
         ? { extraColorLines: mergedExtraColorLines }
         : {}),
@@ -1482,6 +1517,8 @@ export class SakuraIni {
       `bShowModifiedGutter=${b(settings.edit.showModifiedGutter)}`,
       `nMaxUndoCount=${settings.edit.maxUndoCount}`,
       `bWarnExternalModified=${b(settings.edit.warnExternalModified)}`,
+      `bCopyLineWhenNoSelection=${b(settings.edit.copyLineWhenNoSelection ?? true)}`,
+      `bConvertEolOnPaste=${b(settings.edit.convertEolOnPaste ?? false)}`,
       '',
       '[KeyBind]',
       ...keyBindLines,
@@ -1707,6 +1744,8 @@ export class SakuraIni {
         showModifiedGutter: parseBoolFlag(ed['bShowModifiedGutter'], def.edit.showModifiedGutter),
         maxUndoCount: parseBoundedInt(ed['nMaxUndoCount'], def.edit.maxUndoCount, 10, 50000),
         warnExternalModified: parseBoolFlag(ed['bWarnExternalModified'], def.edit.warnExternalModified),
+        copyLineWhenNoSelection: parseBoolFlag(ed['bCopyLineWhenNoSelection'], def.edit.copyLineWhenNoSelection ?? true),
+        convertEolOnPaste: parseBoolFlag(ed['bConvertEolOnPaste'], def.edit.convertEolOnPaste ?? false),
       },
       functionKey: {
         showFunctionKey: parseBoolFlag(w['bDispFUNCKEYWND'], def.functionKey?.showFunctionKey ?? true),
@@ -1917,13 +1956,13 @@ export class SakuraIni {
                 }
               }
             } else {
-              // 同一 VK 行内で明示的に 0 となっている修飾スロット（ショートカット対象のみ）も解除として記録
+              // 同一 VK 行内で明示的に 0 となっている修飾スロットは、既定ショートカットに存在するもののみ解除として記録
               for (let modIdx = 0; modIdx < 8; modIdx++) {
                 const fnToken = cols[modIdx + 1];
                 if (fnToken && fnToken !== '0') continue;
                 const sc = sakuraVkToShortcutString(vkCode, modIdx, keyLabel);
                 if (!sc) continue;
-                if (modIdx !== 0 || /^F\d+$|^Esc$|^Ins(ert)?$|^Del(ete)?$/i.test(sc)) {
+                if (KNOWN_DEFAULT_SHORTCUTS.has(normalizeShortcutCombo(sc))) {
                   addUnbound(sc);
                 }
               }

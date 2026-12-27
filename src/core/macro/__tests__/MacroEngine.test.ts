@@ -327,9 +327,9 @@ describe('MacroEngine', () => {
     // 0x04 (正規表現) | 0x02 (大小文字区別) = 6
     const macScript = [
       "S_ReplaceAll('foo (\\\\d+)', 'bar-$1', 6);",
-      'S_Merge(0);',
-      'S_SortAsc(0);',
       'S_ToUpper(0);',
+      'S_SortAsc(0);',
+      'S_Merge(0);',
     ].join('\r\n');
 
     await MacroEngine.executeMacro(macScript, context);
@@ -1314,5 +1314,72 @@ describe('MacroEngine', () => {
     expect(copied).toBe('A\nB');
     expect(buffer.getLine(0)).toBe('\t');
     expect(buffer.getLine(1)).toBe('\t');
+  });
+
+  it('handles literal $ in non-regex ReplaceAll, Sakura 0x100/0x200/0x300 modes, adjacent Merge, unsafe regex guard, and template-literal preservation (S28 + C49)', async () => {
+    const bufLit = new TextBuffer('price=X', 'LF');
+    replayMacroOps(
+      [{ type: 'ReplaceAll', from: 'X', to: '$100 $& $$', opt: 0 }],
+      {
+        buffer: bufLit,
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+        lineEnding: 'LF',
+      }
+    );
+    expect(bufLit.getLine(0)).toBe('price=$100 $& $$');
+
+    // Merge collapses adjacent duplicates only
+    const bufMerge = new TextBuffer('A\nA\nB\nA', 'LF');
+    replayMacroOps([{ type: 'Merge' }], {
+      buffer: bufMerge,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    });
+    expect(bufMerge.getText()).toBe('A\nB\nA');
+
+    // 0x300 deletes matching lines
+    const bufDel = new TextBuffer('keep 1\ndrop foo\nkeep 2\ndrop foo', 'LF');
+    replayMacroOps([{ type: 'ReplaceAll', from: 'drop', to: '', opt: 0x300 }], {
+      buffer: bufDel,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      lineEnding: 'LF',
+    });
+    expect(bufDel.getText()).toBe('keep 1\nkeep 2');
+
+    // Unsafe ReDoS regex throws safe error
+    const bufRe = new TextBuffer('aaaa', 'LF');
+    expect(() =>
+      replayMacroOps([{ type: 'ReplaceAll', from: '(a+)+$', to: 'x', opt: 0x04 }], {
+        buffer: bufRe,
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+        lineEnding: 'LF',
+      })
+    ).toThrow();
+
+    // normalizeMacroScript preserves blank lines, comments, and multi-line template literals
+    const jsTemplate = 'const s = `\n  // keep comment\n  S_InsText("hi");\n\n`;\nS_ReDraw(0);';
+    const norm = MacroEngine.normalizeMacroScript(jsTemplate);
+    expect(norm).toContain('  // keep comment\n  S_InsText("hi");\n\n');
+    expect(norm).toContain('Editor.ReDraw(0);');
   });
 });

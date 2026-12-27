@@ -131,4 +131,28 @@ describe('GrepEngine & ReDoS guard', () => {
     expect(filter.matchesFile('node_modules/pkg/index.ts')).toBe(false);
     expect(filter.matchesFile('README.md')).toBe(true);
   });
+
+  it('allows clearly disjoint character classes in validateRegexSafety (S34) and preserves \\\\n in replaceTextForGrep (S24)', () => {
+    expect(SearchEngine.validateRegexSafety('[0-9]+[a-z]+').safe).toBe(true);
+    expect(SearchEngine.validateRegexSafety('[A-Z]+[0-9]+').safe).toBe(true);
+    expect(SearchEngine.validateRegexSafety('[^\\s]+\\s+').safe).toBe(true);
+    expect(SearchEngine.validateRegexSafety('[^\\s]+[\\s]+').safe).toBe(true);
+    expect(SearchEngine.validateRegexSafety('[a-z]+[a-z]+').safe).toBe(false);
+
+    const rep = replaceTextForGrep(
+      'foo',
+      { query: 'foo', isRegex: true, matchCase: true, matchWholeWord: false },
+      '\\\\n'
+    );
+    expect(rep.newText).toBe('\\n');
+
+    const headDollar = replaceTextForGrep(
+      'abc',
+      { query: 'abc', isRegex: true, matchCase: true, matchWholeWord: false },
+      '\\$',
+      2000,
+      'head'
+    );
+    expect(headDollar.newText).toBe('$abc');
+  });
 });

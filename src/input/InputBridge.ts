@@ -54,6 +54,7 @@ export class InputBridge {
   private handlers: InputBridgeHandlers;
   private isComposing: boolean = false;
   private justComposed: boolean = false;
+  private readOnly: boolean = false;
   private onWheelBound: (e: WheelEvent) => void;
   private onMouseDownBound: (e: MouseEvent) => void;
 
@@ -113,13 +114,18 @@ export class InputBridge {
         this.handlers.onNavigatePage?.(e.deltaY >= 0 ? 'down' : 'up', false);
         return;
       }
+      const linePx = 20;
+      const pagePx = Math.max(200, this.container.clientHeight || 400);
+      const deltaFactor = e.deltaMode === 1 ? linePx : e.deltaMode === 2 ? pagePx : 1;
+      const normDeltaX = e.deltaX * deltaFactor;
+      const normDeltaY = e.deltaY * deltaFactor;
       if (e.shiftKey || matchesMod(wheelCfg?.horizModifier)) {
-        const horizDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const horizDelta = Math.abs(normDeltaX) > Math.abs(normDeltaY) ? normDeltaX : normDeltaY;
         this.handlers.onScroll(horizDelta, 0);
         return;
       }
       const scale = Math.max(1, scrollLines) / 3;
-      this.handlers.onScroll(e.deltaX, e.deltaY * scale);
+      this.handlers.onScroll(normDeltaX, normDeltaY * scale);
     };
 
     this.onMouseDownBound = () => {
@@ -154,6 +160,11 @@ export class InputBridge {
     this.handlers = handlers;
   }
 
+  public setReadOnly(readOnly: boolean): void {
+    this.readOnly = readOnly;
+    this.hiddenTextarea.readOnly = readOnly;
+  }
+
   /**
    * カーソル位置に合わせて透明Textareaの座標を更新（IMEウィンドウ位置の追従）
    */
@@ -167,9 +178,11 @@ export class InputBridge {
 
     // 1. IME 変換イベント
     ta.addEventListener('compositionstart', () => {
-      if (document.body.dataset.sakuraMenuOpen === 'true') {
+      if (document.body.dataset.sakuraMenuOpen === 'true' || this.readOnly || ta.readOnly) {
         ta.value = '';
-        ta.blur();
+        if (document.body.dataset.sakuraMenuOpen === 'true') {
+          ta.blur();
+        }
         return;
       }
       this.isComposing = true;
@@ -179,7 +192,7 @@ export class InputBridge {
     });
 
     ta.addEventListener('compositionupdate', (e) => {
-      if (document.body.dataset.sakuraMenuOpen === 'true') {
+      if (document.body.dataset.sakuraMenuOpen === 'true' || this.readOnly || ta.readOnly) {
         ta.value = '';
         return;
       }
@@ -189,7 +202,7 @@ export class InputBridge {
     ta.addEventListener('compositionend', (e) => {
       this.isComposing = false;
       this.handlers.onCompositionChange?.(null);
-      if (document.body.dataset.sakuraMenuOpen === 'true') {
+      if (document.body.dataset.sakuraMenuOpen === 'true' || this.readOnly || ta.readOnly) {
         ta.value = '';
         return;
       }
@@ -295,35 +308,35 @@ export class InputBridge {
       }
 
       // すべて選択 Ctrl+A
-      if (isCtrl && e.key.toLowerCase() === 'a') {
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         this.handlers.onSelectAll?.();
         return;
       }
 
       // 保存 Ctrl+S
-      if (isCtrl && e.key.toLowerCase() === 's') {
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 's') {
         e.preventDefault();
         this.handlers.onSave?.();
         return;
       }
 
       // 検索 Ctrl+F
-      if (isCtrl && e.key.toLowerCase() === 'f') {
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         this.handlers.onFind?.();
         return;
       }
 
       // 置換 Ctrl+R
-      if (isCtrl && e.key.toLowerCase() === 'r') {
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 'r') {
         e.preventDefault();
         this.handlers.onReplace?.();
         return;
       }
 
       // 指定行ジャンプ Ctrl+J
-      if (isCtrl && e.key.toLowerCase() === 'j') {
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         this.handlers.onJump?.();
         return;
@@ -383,13 +396,30 @@ export class InputBridge {
         return;
       }
 
-      // クリップボード
-      if (isCtrl && e.key.toLowerCase() === 'c') {
+      // クリップボード (Ctrl+C / Ctrl+X および Win32/サクラ CUA 標準 Ctrl+Insert / Shift+Insert / Shift+Delete)
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         this.handlers.onCopy();
         return;
       }
-      if (isCtrl && e.key.toLowerCase() === 'x') {
+      if (isCtrl && !isShift && !isAlt && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        this.handlers.onCut();
+        return;
+      }
+      if (isCtrl && !isShift && !isAlt && e.key === 'Insert') {
+        e.preventDefault();
+        this.handlers.onCopy();
+        return;
+      }
+      if (isShift && !isCtrl && !isAlt && e.key === 'Insert') {
+        e.preventDefault();
+        navigator.clipboard?.readText?.().then((text) => {
+          if (text) this.handlers.onPaste(text);
+        }).catch(() => {});
+        return;
+      }
+      if (isShift && !isCtrl && !isAlt && e.key === 'Delete') {
         e.preventDefault();
         this.handlers.onCut();
         return;

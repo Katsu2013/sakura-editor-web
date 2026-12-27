@@ -1,4 +1,5 @@
 import type { TextBuffer } from '../buffer/TextBuffer';
+import { SearchEngine } from '../search/SearchEngine';
 
 /**
  * 本家サクラエディタ 32bit Ver. 2.4.3.7173 の EOutlineType 列挙値と完全一致するアウトライン解析種別
@@ -115,9 +116,7 @@ export interface ParsedRuleFile {
 
 function isSafeOutlineRegex(pattern: string): boolean {
   if (!pattern || pattern.length > 300) return false;
-  // ネスト量指定子など極端な ReDoS パターンを防止
-  if (/\([^)]*[+*][^)]*\)[+*?]/.test(pattern)) return false;
-  return true;
+  return SearchEngine.validateRegexSafety(pattern).safe;
 }
 
 function parseGroupAndLevel(
@@ -185,9 +184,7 @@ export function parseOutlineRuleFile(ruleText: string): ParsedRuleFile {
       mode = 'normal';
       continue;
     }
-    // ';' は常にコメント。'//' はルール区切り '///' を含まない場合のみコメントとして扱う
-    // （例: '// /// Except' のように行頭 '//' 自体をルール対象とする記述を許容）
-    if (trimmed.startsWith(';') || (trimmed.startsWith('//') && !rawLine.includes('///'))) {
+    if (trimmed.startsWith(';') || trimmed.startsWith('//')) {
       continue;
     }
 
@@ -353,8 +350,10 @@ export function analyzeOutlineWithRuleFile(buffer: TextBuffer, ruleText: string)
         let displayText: string;
         if (/\$\d|\$&/.test(rule.groupName)) {
           displayText = rule.groupName
-            .replace(/\$&/g, m[0] || '')
-            .replace(/\$(\d)/g, (_, idxStr) => m[parseInt(idxStr, 10)] ?? '')
+            .replace(/\$&|\$(\d)/g, (tok, idxStr) => {
+              if (tok === '$&') return m[0] || '';
+              return m[parseInt(idxStr, 10)] ?? '';
+            })
             .trim();
         } else {
           displayText = (m[1] ?? trimmed).trim();
@@ -577,7 +576,16 @@ function analyzeCStyleOutline(buffer: TextBuffer): OutlineItem[] {
     // 保留中の複数行関数宣言 / 次行 '{' 待ちを継続評価
     if (pending) {
       if (pending.waitingForBrace) {
-        if (codeTrimmed.startsWith('{') || codeTrimmed.startsWith(':')) {
+        const prevEndsWithComma = pending.text.trimEnd().endsWith(',');
+        const isContinuation =
+          prevEndsWithComma ||
+          codeTrimmed.startsWith('{') ||
+          codeTrimmed.startsWith(';') ||
+          codeTrimmed.startsWith(':') ||
+          codeTrimmed.startsWith(',') ||
+          codeTrimmed.startsWith('->') ||
+          /^(?:const|noexcept|override|final)\b/.test(codeTrimmed);
+        if (isContinuation) {
           pending.text += ' ' + codeTrimmed;
           const status = checkCompleteDecl(pending);
           if (status === 'emitted' || status === 'discard') {
@@ -585,7 +593,7 @@ function analyzeCStyleOutline(buffer: TextBuffer): OutlineItem[] {
           }
           continue;
         }
-        // 次行が '{' でも初期化リスト ':' でもなければ関数定義ではなかった
+        // 次行が '{' / ';' / 初期化リスト / 後置修飾子のいずれでもなければ関数定義ではなかった
         pending = null;
       } else {
         pending.text += ' ' + codeTrimmed;

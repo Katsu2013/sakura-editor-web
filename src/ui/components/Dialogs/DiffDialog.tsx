@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { DiffEngine, type DiffOptions, type DiffResult } from '../../../core/diff/DiffEngine';
+import type { TextBuffer } from '../../../core/buffer/TextBuffer';
 
 interface DiffDialogProps {
   isOpen: boolean;
   currentTitle: string;
   currentText: string;
-  otherTabs: { id: string; title: string; text: string }[];
+  otherTabs: { id: string; title: string; text?: string; buffer?: TextBuffer }[];
   onClose: () => void;
   onJumpToLine?: (line: number) => void;
   onApplyDiffMarks?: (marks: Map<number, 'add' | 'del' | 'mod'>) => void;
@@ -35,7 +36,10 @@ export const DiffDialog: React.FC<DiffDialogProps> = ({
   const [scrollTop, setScrollTop] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // ダイアログ再表示・タブ切替／閉鎖時に比較対象タブ選択と前回差分結果を再同期
+  const otherTabsSignature = otherTabs.map((t) => t.id).join('\n');
+
+  // ダイアログ再表示・タブID構成変化時に比較対象タブ選択と前回差分結果を再同期
+  // (関係ない再描画での otherTabs 配列参照変化では diffResult を消さない)
   useEffect(() => {
     if (!isOpen) return;
     setDiffResult(null);
@@ -43,7 +47,8 @@ export const DiffDialog: React.FC<DiffDialogProps> = ({
     setSelectedTargetTabId((prev) =>
       otherTabs.some((t) => t.id === prev) ? prev : (otherTabs[0]?.id || '')
     );
-  }, [isOpen, otherTabs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, otherTabsSignature]);
 
   if (!isOpen) return null;
 
@@ -56,7 +61,8 @@ export const DiffDialog: React.FC<DiffDialogProps> = ({
       ignoreLeadingWhitespace,
       ignoreBlankLines,
     };
-    const result = DiffEngine.computeDiffDetailed(currentText, targetDoc.text, options);
+    const targetText = targetDoc.buffer ? targetDoc.buffer.getText() : (targetDoc.text ?? '');
+    const result = DiffEngine.computeDiffDetailed(currentText, targetText, options);
     setDiffResult(result);
     setScrollTop(0);
     if (scrollContainerRef.current) {

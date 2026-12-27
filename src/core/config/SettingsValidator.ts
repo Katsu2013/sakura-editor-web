@@ -497,6 +497,8 @@ export function sanitizeCommonSettings(
       showModifiedGutter: asBool(ed.showModifiedGutter, def.edit.showModifiedGutter),
       maxUndoCount: asNumber(ed.maxUndoCount, def.edit.maxUndoCount, 10, 50000),
       warnExternalModified: asBool(ed.warnExternalModified, def.edit.warnExternalModified),
+      copyLineWhenNoSelection: asBool(ed.copyLineWhenNoSelection, def.edit.copyLineWhenNoSelection ?? true),
+      convertEolOnPaste: asBool(ed.convertEolOnPaste, def.edit.convertEolOnPaste ?? false),
     },
     functionKey: {
       showFunctionKey: asBool(fk.showFunctionKey, def.functionKey?.showFunctionKey ?? true),
@@ -685,6 +687,15 @@ export function validateTypeSettingItem(
       ? Array.from({ length: 9 }, (_, idx) => asString(raw.keywordSets2to10 && (raw.keywordSets2to10 as unknown[])[idx], '', 100))
       : base.keywordSets2to10 || Array(9).fill(''),
     commentStyle: sanitizeCommentStyle(raw.commentStyle ?? base.commentStyle),
+    ...(raw.lineCommentColumn1 !== undefined || base.lineCommentColumn1 !== undefined
+      ? { lineCommentColumn1: asNumber(raw.lineCommentColumn1, base.lineCommentColumn1 ?? -1, -1, 10240) }
+      : {}),
+    ...(raw.lineCommentColumn2 !== undefined || base.lineCommentColumn2 !== undefined
+      ? { lineCommentColumn2: asNumber(raw.lineCommentColumn2, base.lineCommentColumn2 ?? -1, -1, 10240) }
+      : {}),
+    ...(raw.lineCommentColumn3 !== undefined || base.lineCommentColumn3 !== undefined
+      ? { lineCommentColumn3: asNumber(raw.lineCommentColumn3, base.lineCommentColumn3 ?? -1, -1, 10240) }
+      : {}),
     stringEscape: asString(raw.stringEscape, base.stringEscape || 'C/C++言語風 \\', 100),
     stringLineOnly: asBool(raw.stringLineOnly, base.stringLineOnly ?? false),
     stringEndLine: asBool(raw.stringEndLine, base.stringEndLine ?? false),
@@ -712,6 +723,27 @@ export function validateTypeSettingItem(
     useHokanByKeyword: asBool(raw.useHokanByKeyword, base.useHokanByKeyword ?? false),
     hokanLoHiCase: asBool(raw.hokanLoHiCase, base.hokanLoHiCase ?? false),
     hokanFile: asString(raw.hokanFile, base.hokanFile ?? '', 500),
+    ...(raw.useKeyWordHelp !== undefined ? { useKeyWordHelp: asBool(raw.useKeyWordHelp, false) } : {}),
+    ...(raw.keyHelpShowKeyword !== undefined ? { keyHelpShowKeyword: asBool(raw.keyHelpShowKeyword, false) } : {}),
+    ...(raw.keyHelpPrefixMatch !== undefined ? { keyHelpPrefixMatch: asBool(raw.keyHelpPrefixMatch, false) } : {}),
+    ...(raw.keyHelpHitNext !== undefined ? { keyHelpHitNext: asBool(raw.keyHelpHitNext, false) } : {}),
+    ...(Array.isArray(raw.keyHelpDicts)
+      ? {
+          keyHelpDicts: raw.keyHelpDicts
+            .filter((d): d is Record<string, unknown> => isPlainObject(d))
+            .slice(0, 50)
+            .map((d, i) => ({
+              id: asString(d.id, String(i + 1), 100),
+              name: asString(d.name, `辞書${i + 1}`, 200),
+              desc: asString(d.desc, '', 500),
+              path: asString(d.path, '', 500),
+            })),
+        }
+      : {}),
+    ...(raw.supportExtHelp !== undefined ? { supportExtHelp: asString(raw.supportExtHelp, '', 500) } : {}),
+    ...(raw.supportExtHtmlHelp !== undefined ? { supportExtHtmlHelp: asString(raw.supportExtHtmlHelp, '', 500) } : {}),
+    ...(raw.supportSingleViewer !== undefined ? { supportSingleViewer: asBool(raw.supportSingleViewer, true) } : {}),
+    ...(raw.supportWarnMixedEol !== undefined ? { supportWarnMixedEol: asBool(raw.supportWarnMixedEol, false) } : {}),
     ...(sanitizeExtraColorLines(raw.extraColorLines ?? base.extraColorLines)
       ? { extraColorLines: sanitizeExtraColorLines(raw.extraColorLines ?? base.extraColorLines) }
       : {}),

@@ -301,6 +301,48 @@ describe('PlatformService storage retention & limits (S02 + S05 + P22)', () => {
     const afterExpiry = PlatformService.listBackups(baseTime + BACKUP_TTL_MS + 100_000, 8);
     expect(afterExpiry).toHaveLength(0);
   });
+
+  it('prunes before saving and evicts oldest autosave entry on QuotaExceededError retry (S33)', () => {
+    const baseTime = 1_700_000_000_000;
+    PlatformService.saveAutoSaveEntry({
+      docId: 'oldest',
+      fileName: 'old.txt',
+      content: 'old data',
+      timestamp: baseTime,
+    });
+    PlatformService.saveAutoSaveEntry({
+      docId: 'newer',
+      fileName: 'new.txt',
+      content: 'new data',
+      timestamp: baseTime + 1000,
+    });
+
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    let failedOnce = false;
+    const setSpy = vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+      if (!failedOnce && k === `${AUTOSAVE_V2_PREFIX}target`) {
+        failedOnce = true;
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      origSetItem(k, v);
+    });
+
+    const ok = PlatformService.saveAutoSaveEntry({
+      docId: 'target',
+      fileName: 'target.txt',
+      content: 'fresh data',
+      timestamp: baseTime + 2000,
+    });
+    expect(ok).toBe(true);
+    expect(failedOnce).toBe(true);
+    expect(ls.store.has(`${AUTOSAVE_V2_PREFIX}oldest`)).toBe(false);
+    expect(ls.store.has(`${AUTOSAVE_V2_PREFIX}newer`)).toBe(true);
+    expect(ls.store.has(`${AUTOSAVE_V2_PREFIX}target`)).toBe(true);
+
+    setSpy.mockRestore();
+  });
 });
 
 describe('FileLimits', () => {

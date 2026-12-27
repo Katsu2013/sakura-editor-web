@@ -100,7 +100,12 @@ export function getLineWidth(text: string, tabSize: number = DEFAULT_TAB_SIZE): 
   let w = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
+    const isSurrogate =
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < text.length &&
+      text.charCodeAt(i + 1) >= 0xdc00 &&
+      text.charCodeAt(i + 1) <= 0xdfff;
     const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
     w += getCharWidth(ch, w, safeTab);
     if (isSurrogate) i++;
@@ -129,12 +134,18 @@ export function wrapLineByWidth(
 
   const chunks: string[] = [];
   let curChars: string[] = [];
+  let curRawChars: string[] = [];
   let curWidths: number[] = [];
   let curW = 0;
 
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    const isSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length;
+    const isSurrogate =
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < text.length &&
+      text.charCodeAt(i + 1) >= 0xdc00 &&
+      text.charCodeAt(i + 1) <= 0xdfff;
     const ch = isSurrogate ? text.slice(i, i + 2) : text[i];
     const cw = getCharWidth(ch, curW, safeTab);
     const rendered = ch === '\t' ? ' '.repeat(cw) : ch;
@@ -142,19 +153,25 @@ export function wrapLineByWidth(
     if (curW + cw > safeMax && curChars.length > 0) {
       // 行頭禁則: 次の行の先頭が禁則文字なら1文字手前から次行へ送る
       if (ch !== '\t' && PRINT_HEAD_KINSOKU.includes(ch) && curChars.length > 1) {
+        const movedRaw = curRawChars.pop()!;
         const movedChar = curChars.pop()!;
-        const movedW = curWidths.pop()!;
+        curWidths.pop();
         chunks.push(curChars.join(''));
-        curChars = [movedChar, rendered];
+        const movedW = movedRaw === '\t' ? Math.min(safeMax, getCharWidth('\t', 0, safeTab)) : getCharWidth(movedRaw, 0, safeTab);
+        const movedRendered = movedRaw === '\t' ? ' '.repeat(movedW) : movedChar;
+        curRawChars = [movedRaw, ch];
+        curChars = [movedRendered, rendered];
         curWidths = [movedW, cw];
         curW = movedW + cw;
-      } else if (curChars.length > 1 && PRINT_TAIL_KINSOKU.includes(curChars[curChars.length - 1])) {
+      } else if (curChars.length > 1 && PRINT_TAIL_KINSOKU.includes(curRawChars[curRawChars.length - 1])) {
         // 行末禁則: 行末文字が開き括弧等なら次行先頭へ送る
+        const movedRaw = curRawChars.pop()!;
         const movedChar = curChars.pop()!;
         const movedW = curWidths.pop()!;
         chunks.push(curChars.join(''));
         const nextCw = ch === '\t' ? getCharWidth('\t', movedW, safeTab) : cw;
         const nextRendered = ch === '\t' ? ' '.repeat(nextCw) : rendered;
+        curRawChars = [movedRaw, ch];
         curChars = [movedChar, nextRendered];
         curWidths = [movedW, nextCw];
         curW = movedW + nextCw;
@@ -162,11 +179,13 @@ export function wrapLineByWidth(
         chunks.push(curChars.join(''));
         const freshCw = ch === '\t' ? Math.min(safeMax, getCharWidth('\t', 0, safeTab)) : cw;
         const freshRendered = ch === '\t' ? ' '.repeat(freshCw) : rendered;
+        curRawChars = [ch];
         curChars = [freshRendered];
         curWidths = [freshCw];
         curW = freshCw;
       }
     } else {
+      curRawChars.push(ch);
       curChars.push(rendered);
       curWidths.push(cw);
       curW += cw;
@@ -214,8 +233,9 @@ export function getWrapColumn(
   const availWidthMm = Math.max(10, dims.widthMm - settings.marginLeft - settings.marginRight);
   const fontSizePt = resolveFontSizePt(settings, options);
   const halfCharWidthMm = fontSizePt * PT_TO_MM * HALF_WIDTH_EM_RATIO;
-  const cols = Math.floor(availWidthMm / halfCharWidthMm);
-  return Math.max(10, cols);
+  const rawCols = Math.floor(availWidthMm / halfCharWidthMm);
+  const gutterCols = settings.showLineNumbers ? 6 : 0;
+  return Math.max(10, rawCols - gutterCols);
 }
 
 export interface HeaderFooterSections {
@@ -256,17 +276,20 @@ function expandHeaderFooterMacrosInternal(
   const timeShort = `${hh}:${min}`;
   const timeLong = `${hh}:${min}:${ss}`;
 
-  let res = escapedTemplate;
-  res = res.replace(/&F|\$F/g, () => resolvedFullPath);
-  res = res.replace(/&f|\$f/g, () => title);
-  res = res.replace(/&p|\$p/g, () => String(page));
-  res = res.replace(/&P|\$P/g, () => String(totalPages));
-  res = res.replace(/&D|\$D/g, () => dateStr);
-  res = res.replace(/&d|\$d/g, () => dateStr);
-  res = res.replace(/&T|\$T/g, () => timeLong);
-  res = res.replace(/&t|\$t/g, () => timeShort);
-  res = res.replace(/&w|\$w/g, () => dayName);
-  return res;
+  return escapedTemplate.replace(/([&$])([fFpPdDtTw])/g, (_, _prefix: string, key: string) => {
+    switch (key) {
+      case 'F': return resolvedFullPath;
+      case 'f': return title;
+      case 'p': return String(page);
+      case 'P': return String(totalPages);
+      case 'D':
+      case 'd': return dateStr;
+      case 'T': return timeLong;
+      case 't': return timeShort;
+      case 'w': return dayName;
+      default: return '';
+    }
+  });
 }
 
 /**

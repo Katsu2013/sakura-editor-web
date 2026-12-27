@@ -35,7 +35,7 @@ interface EditorViewProps {
   settings: TypeSettingItem;
   cursor: Position;
   selection: SelectionRange | null;
-  onCursorChange: (pos: Position, visualCol: number, charCode: string) => void;
+  onCursorChange: (pos: Position, visualCol: number, charCode: string, visualLine?: number) => void;
   onSelectionChange: (sel: SelectionRange | null) => void;
   onContentChange: () => void;
   onUndo: () => void;
@@ -51,6 +51,8 @@ interface EditorViewProps {
   onBookmarksEdited?: (startLine: number, removedCount: number, insertedCount: number) => void;
   /** §5.1.2: アクティブペイン通知 */
   onPaneFocus?: () => void;
+  /** §5.1.2: アクティブペインかどうか（マウント時の自動フォーカス制御用） */
+  isActivePane?: boolean;
   /** §5.3: 共通設定の各種エディタ動作設定 */
   cursorShape?: 'windows' | 'msdos';
   rulerTextGap?: number;
@@ -158,6 +160,13 @@ function getSakuraWordCharClass(ch: string): string {
   ) {
     return 'ascii';
   }
+  if (
+    (code >= 0xff10 && code <= 0xff19) ||
+    (code >= 0xff21 && code <= 0xff3a) ||
+    (code >= 0xff41 && code <= 0xff5a)
+  ) {
+    return 'fullAlnum';
+  }
   if (code >= 0x3040 && code <= 0x309f) return 'hiragana';
   if ((code >= 0x30a0 && code <= 0x30ff) || code === 0x30fc) return 'katakana';
   if (code >= 0xff66 && code <= 0xff9f) return 'halfKatakana';
@@ -190,7 +199,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   cursor,
   selection,
   onCursorChange,
-  onSelectionChange,
+  onSelectionChange: onSelectionChangeProp,
   onContentChange,
   onUndo,
   onRedo,
@@ -204,6 +213,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   preservePastedLineEndings = false,
   onBookmarksEdited,
   onPaneFocus,
+  isActivePane,
   cursorShape = 'windows',
   rulerTextGap = 0,
   lineNumTextGap = 0,
@@ -282,6 +292,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
       enableHeadKinsoku: !!s.kinsokuHeadFlag,
       enableTailKinsoku: !!s.kinsokuTailFlag,
       enableHanging: !!s.kinsokuKutoFlag,
+      enableKinsokuRet: Boolean(s.kinsokuRetFlag),
+      enableKinsokuHide: Boolean(s.kinsokuHideFlag),
       headKinsoku: s.kinsokuHead || undefined,
       tailKinsoku: s.kinsokuTail || undefined,
       hangingPunctuation: s.kinsokuKuto || undefined,
@@ -315,9 +327,19 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const dragStartPosRef = useRef({ mouse: 0, scroll: 0 });
 
   // キャレット点滅状態 (ref 管理 + フォーカス中ペインのみ直接 Canvas 再描画し、待機時の React 再レンダーを 0 に抑える)
+  // C39副作用解消: 折り返し行末で End を押したときのみ、キャレットを前行末表示として扱う
+  const caretAtWrapEndRef = useRef(false);
   const caretVisibleRef = useRef(true);
-  const isPaneFocusedRef = useRef(true);
+  const isPaneFocusedRef = useRef(isActivePane !== false);
+  const isActivePaneRef = useRef(isActivePane);
   const requestRenderRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    isActivePaneRef.current = isActivePane;
+    if (isActivePane !== undefined) {
+      isPaneFocusedRef.current = isActivePane;
+    }
+  }, [isActivePane]);
 
   // 対括弧探索キャッシュ (buffer / version / cursor が同一なら全行スキャンしない)
   const bracketCacheRef = useRef<{
@@ -342,23 +364,27 @@ export const EditorView: React.FC<EditorViewProps> = ({
     void bookmarkVersion;
     const curBufVer = buffer.getVersion();
     let matchingBracket: Position | null;
-    const bc = bracketCacheRef.current;
-    if (
-      bc.buffer === buffer &&
-      bc.version === curBufVer &&
-      bc.line === cursor.line &&
-      bc.column === cursor.column
-    ) {
-      matchingBracket = bc.result;
+    if (settings.colorSettings?.bracket?.show === false) {
+      matchingBracket = null;
     } else {
-      matchingBracket = BracketMatcher.findMatchingBracket(buffer, cursor);
-      bracketCacheRef.current = {
-        buffer,
-        version: curBufVer,
-        line: cursor.line,
-        column: cursor.column,
-        result: matchingBracket,
-      };
+      const bc = bracketCacheRef.current;
+      if (
+        bc.buffer === buffer &&
+        bc.version === curBufVer &&
+        bc.line === cursor.line &&
+        bc.column === cursor.column
+      ) {
+        matchingBracket = bc.result;
+      } else {
+        matchingBracket = BracketMatcher.findMatchingBracket(buffer, cursor);
+        bracketCacheRef.current = {
+          buffer,
+          version: curBufVer,
+          line: cursor.line,
+          column: cursor.column,
+          result: matchingBracket,
+        };
+      }
     }
 
     rendererRef.current.render(
@@ -388,6 +414,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         lineNumWidth: settings.lineNumWidth,
         isOverstrike,
         caretVisible: caretVisibleRef.current,
+        caretAtWrapEnd: caretAtWrapEndRef.current,
         cursorShape,
         rulerTextGap,
         lineNumTextGap,
@@ -414,23 +441,28 @@ export const EditorView: React.FC<EditorViewProps> = ({
     return () => window.clearInterval(id);
   }, [cursor.line, cursor.column, imeText]);
 
+  const effectiveCharWidth = metrics.charWidth + Math.max(0, settings.charSpacing || 0);
+  const effectiveRulerTextGap = Math.max(0, Math.round(rulerTextGap || 0));
+
   // §5.5.5: ウィンドウ右端折り返し時に実際のガター幅（行番号非表示・多桁・任意区切り考慮）から桁数を計算
   const getWindowWrapColumns = useCallback(
     (charW: number) => {
+      const effCharW = charW + Math.max(0, settings.charSpacing || 0);
       const gutterW = rendererRef.current
         ? rendererRef.current.getGutterWidth(
             settings.showLineNumbers,
             buffer.getLineCount(),
             charW,
             settings.lineNumWidth ?? 2,
-            settings.lineTermType === 2
+            settings.lineTermType === 2,
+            lineNumTextGap
           )
         : settings.showLineNumbers
         ? 48
         : 0;
-      return Math.max(10, Math.floor((viewport.width - gutterW - 8) / Math.max(1, charW)));
+      return Math.max(10, Math.floor((viewport.width - gutterW - 8) / Math.max(1, effCharW)));
     },
-    [viewport.width, settings.showLineNumbers, settings.lineNumWidth, settings.lineTermType, buffer]
+    [viewport.width, settings.showLineNumbers, settings.lineNumWidth, settings.lineTermType, settings.charSpacing, lineNumTextGap, buffer]
   );
 
   // 行マップの差分同期 (P01: 改行挿入・削除・他ペイン編集時も全行再構築せず差分更新)
@@ -481,10 +513,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
     requestRender();
   }, [requestRender]);
 
+  // S21: カーソル／選択の最新値を React コミット前でも同期参照できるよう即時保持 (連続 DOM イベントでの陳腐化防止)
+  const cursorRef = useRef(cursor);
+  const selectionRef = useRef(selection);
+  const lastObservedCursorRef = useRef<Position>({ line: -1, column: -1 });
+  const onSelectionChange = useCallback(
+    (sel: SelectionRange | null) => {
+      selectionRef.current = sel;
+      onSelectionChangeProp(sel);
+    },
+    [onSelectionChangeProp]
+  );
+
   // カーソル位置情報（ステータスバー用）の算出 & 自動スクロール & IME位置同期
   const updateCursorDetails = useCallback(
-    (pos: Position) => {
-      const vPos = lineMap.logicalToVisual(pos);
+    (pos: Position, preferEndOfPrevLine?: boolean) => {
+      caretAtWrapEndRef.current = Boolean(preferEndOfPrevLine);
+      const vPos = lineMap.logicalToVisual(pos, caretAtWrapEndRef.current);
       const lineText = buffer.getLine(pos.line);
       // §5.5.4: サロゲートペア（絵文字等）を codePointAt で正しく U+1F338 のように表示
       const cp = pos.column < lineText.length ? lineText.codePointAt(pos.column) : undefined;
@@ -493,7 +538,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
         cp !== undefined
           ? `U+${cp.toString(16).toUpperCase().padStart(4, '0')} ('${charDisplay}')`
           : '';
-      onCursorChange(pos, vPos.visualColumn, charCode);
+      onCursorChange(pos, vPos.visualColumn, charCode, vPos.visualLine);
+      cursorRef.current = pos;
+      lastObservedCursorRef.current = { line: pos.line, column: pos.column };
 
       const curLineHeight = metrics.lineHeight + (settings.lineSpacing || 0);
       const gutterW = rendererRef.current
@@ -502,29 +549,31 @@ export const EditorView: React.FC<EditorViewProps> = ({
             buffer.getLineCount(),
             metrics.charWidth,
             settings.lineNumWidth ?? 2,
-            settings.lineTermType === 2
+            settings.lineTermType === 2,
+            lineNumTextGap
           )
         : 32;
       const rulerH = rendererRef.current ? rendererRef.current.getRulerHeight(settings.showRuler) : 20;
+      const effectiveTextTop = rulerH + effectiveRulerTextGap;
 
       // ビューポート外への移動時に自動スクロール
       setViewport((prev) => {
-        const curX = gutterW + vPos.visualColumn * metrics.charWidth;
-        const curY = rulerH + vPos.visualLine * curLineHeight;
+        const curX = gutterW + vPos.visualColumn * effectiveCharWidth;
+        const curY = effectiveTextTop + vPos.visualLine * curLineHeight;
 
         let newScrollTop = prev.scrollTop;
         let newScrollLeft = prev.scrollLeft;
 
-        if (curY < prev.scrollTop + rulerH) {
-          newScrollTop = Math.max(0, curY - rulerH);
+        if (curY < prev.scrollTop + effectiveTextTop) {
+          newScrollTop = Math.max(0, curY - effectiveTextTop);
         } else if (curY + curLineHeight > prev.scrollTop + prev.height) {
           newScrollTop = curY + curLineHeight - prev.height;
         }
 
         if (curX < prev.scrollLeft + gutterW) {
           newScrollLeft = Math.max(0, curX - gutterW);
-        } else if (curX + metrics.charWidth > prev.scrollLeft + prev.width) {
-          newScrollLeft = curX + metrics.charWidth - prev.width;
+        } else if (curX + effectiveCharWidth > prev.scrollLeft + prev.width) {
+          newScrollLeft = curX + effectiveCharWidth - prev.width;
         }
 
         if (newScrollTop !== prev.scrollTop || newScrollLeft !== prev.scrollLeft) {
@@ -535,12 +584,12 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
       // IME 入力位置の更新
       if (inputBridgeRef.current && rendererRef.current) {
-        const x = gutterW + vPos.visualColumn * metrics.charWidth - viewport.scrollLeft;
-        const y = rulerH + vPos.visualLine * curLineHeight - viewport.scrollTop;
+        const x = gutterW + vPos.visualColumn * effectiveCharWidth - viewport.scrollLeft;
+        const y = effectiveTextTop + vPos.visualLine * curLineHeight - viewport.scrollTop;
         inputBridgeRef.current.updateCursorPosition(x, y);
       }
     },
-    [buffer, lineMap, metrics, viewport.scrollLeft, viewport.scrollTop, onCursorChange, inputBridgeRef, settings]
+    [buffer, lineMap, metrics, effectiveCharWidth, effectiveRulerTextGap, lineNumTextGap, viewport.scrollLeft, viewport.scrollTop, onCursorChange, inputBridgeRef, settings]
   );
 
   // コンテナのリサイズ監視 & CanvasRenderer の単一インスタンス維持（マウント時に1度だけ生成し構文キャッシュを保持）
@@ -588,7 +637,6 @@ export const EditorView: React.FC<EditorViewProps> = ({
   }, []);
 
   // 外部からのカーソル更新時（行ジャンプ・Grepジャンプ・タグジャンプ等）の自動スクロールおよびステータス追従 (P1-2是正)
-  const lastObservedCursorRef = useRef<Position>({ line: -1, column: -1 });
   useEffect(() => {
     if (
       lastObservedCursorRef.current.line !== cursor.line ||
@@ -604,7 +652,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const maxScrollY = Math.max(0, totalVisualLines * effectiveLineHeight - viewport.height + 100);
   const minHorizontalCols = freeCursor ? Math.max(250, cursor.column + 20) : 0;
   const maxDocumentVisualCols = Math.max(lineMap.getMaxVisualColumn(), minHorizontalCols);
-  const contentWidthPx = Math.max(viewport.width, (maxDocumentVisualCols + 12) * metrics.charWidth + 64);
+  const contentWidthPx = Math.max(viewport.width, (maxDocumentVisualCols + 12) * effectiveCharWidth + 64);
   const maxScrollX = Math.max(0, contentWidthPx - viewport.width);
 
   // 分割ペイン間のスクロール同期（ループ防止付き）
@@ -718,12 +766,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
           buffer.getLineCount(),
           metrics.charWidth,
           settings.lineNumWidth ?? 2,
-          settings.lineTermType === 2
+          settings.lineTermType === 2,
+          lineNumTextGap
         )
       : 56;
     const rulerH = rendererRef.current ? rendererRef.current.getRulerHeight(settings.showRuler) : 18;
-    const curX = gutterW + vPos.visualColumn * metrics.charWidth - viewport.scrollLeft;
-    const curY = rulerH + (vPos.visualLine + 1) * effectiveLineHeight - viewport.scrollTop;
+    const effectiveTextTop = rulerH + effectiveRulerTextGap;
+    const curX = gutterW + vPos.visualColumn * effectiveCharWidth - viewport.scrollLeft;
+    const curY = effectiveTextTop + (vPos.visualLine + 1) * effectiveLineHeight - viewport.scrollTop;
 
     const rect = containerRef.current?.getBoundingClientRect();
     const screenX = (rect?.left || 0) + curX;
@@ -733,7 +783,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     setCompletionCandidates(candList);
     setCompletionAnchor({ x: screenX, y: screenY });
     setIsCompletionOpen(true);
-  }, [buffer, cursor, lineMap, useCompletion, compFromKeyword, compFromCurrentDoc, commonKeywordSets, settings.keywordSet1, settings.keywordSets2to10, settings.showLineNumbers, settings.showRuler, settings.syntaxName, settings.lineNumWidth, settings.lineTermType, metrics.charWidth, effectiveLineHeight, viewport.scrollLeft, viewport.scrollTop]);
+  }, [buffer, cursor, lineMap, useCompletion, compFromKeyword, compFromCurrentDoc, commonKeywordSets, settings.keywordSet1, settings.keywordSets2to10, settings.showLineNumbers, settings.showRuler, settings.syntaxName, settings.lineNumWidth, settings.lineTermType, metrics.charWidth, effectiveCharWidth, effectiveRulerTextGap, lineNumTextGap, effectiveLineHeight, viewport.scrollLeft, viewport.scrollTop]);
 
   // メニュー／コマンド一覧からの「単語補完」呼び出しをアクティブペインで受信
   const handleTriggerWordCompletionRef = useRef(handleTriggerWordCompletion);
@@ -769,7 +819,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     const newPos = buffer.insert({ line: cursor.line, column: startCol }, chosenWord);
     // P20: 単一行補完は対象行のみ部分レイアウト更新（全行 rebuildAll を回避）
     if (!chosenWord.includes('\n') && !chosenWord.includes('\r')) {
-      lineMap.updateLogicalLine(cursor.line, Math.floor((viewport.width - 60) / metrics.charWidth));
+      lineMap.updateLogicalLine(cursor.line, getWindowWrapColumns(metrics.charWidth));
       lastBuiltVersionRef.current = buffer.getVersion();
     } else {
       rebuildLayout();
@@ -777,29 +827,44 @@ export const EditorView: React.FC<EditorViewProps> = ({
     updateCursorDetails(newPos);
     onContentChange();
     inputBridgeRef.current?.focus();
-  }, [buffer, cursor, lineMap, readOnly, viewport.width, metrics.charWidth, rebuildLayout, updateCursorDetails, onContentChange, inputBridgeRef, onBeforeChange]);
+  }, [buffer, cursor, lineMap, readOnly, getWindowWrapColumns, metrics.charWidth, rebuildLayout, updateCursorDetails, onContentChange, inputBridgeRef, onBeforeChange]);
 
   // Props の最新参照を保持して InputBridge の再生成・フォーカス喪失を完全に防止
-  const cursorRef = useRef(cursor);
-  const selectionRef = useRef(selection);
   const bufferRef = useRef(buffer);
   const settingsRef = useRef(settings);
   const readOnlyRef = useRef(readOnly);
   const isOverstrikeRef = useRef(isOverstrike);
   const freeCursorRef = useRef(freeCursor);
   const preferredVisualColRef = useRef<number | null>(null);
-  // 連続入力を 1 回の Undo にまとめるための状態
-  const lastTypingRef = useRef<{ time: number; line: number; column: number } | null>(null);
-  const beginEdit = (typing?: { line: number; column: number }) => {
+  // 連続入力・連続削除を 1 回の Undo にまとめるための状態 (P30)
+  const lastTypingRef = useRef<{ kind: 'typing' | 'backspace' | 'delete'; time: number; line: number; column: number } | null>(null);
+  const beginEdit = (typing?: { line: number; column: number; kind?: 'typing' | 'backspace' | 'delete' }) => {
     const now = Date.now();
     const last = lastTypingRef.current;
-    if (typing && last && now - last.time < 1000 && last.line === typing.line && last.column === typing.column) {
-      lastTypingRef.current = { time: now, line: typing.line, column: typing.column };
-      return; // 直前の連続入力と同一操作
+    if (typing && last) {
+      const kind = typing.kind ?? 'typing';
+      const windowMs = kind === 'typing' ? 1000 : 500;
+      if (last.kind === kind && now - last.time < windowMs && last.line === typing.line && last.column === typing.column) {
+        lastTypingRef.current = { kind, time: now, line: typing.line, column: typing.column };
+        return; // 直前の連続入力/連続削除と同一操作
+      }
     }
     lastTypingRef.current = null;
     onBeforeChange?.();
   };
+
+  // S23: フリーカーソル時は行末表示桁からの超過分だけ論理列を延長する
+  const resolveFreeCursorPos = useCallback(
+    (pos: Position, vCol: number): Position => {
+      const lineText = bufferRef.current.getLine(pos.line);
+      const lineEndVCol = lineMap.logicalToVisual({ line: pos.line, column: lineText.length }).visualColumn;
+      if (vCol > lineEndVCol) {
+        return { line: pos.line, column: lineText.length + (vCol - lineEndVCol) };
+      }
+      return pos;
+    },
+    [lineMap]
+  );
 
   // props 最新参照 (イベント・ハンドラ内で stale 参照を防ぐ)
   const enableUnselectedLineCopyRef = useRef(enableUnselectedLineCopy);
@@ -926,8 +991,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const curCursor = cursorRef.current;
       const curSelection = selectionRef.current;
       const curBuffer = bufferRef.current;
+      const beforeLines = curBuffer.getLineCount();
+      const deletedMultiLine = Boolean(curSelection && curSelection.start.line !== curSelection.end.line);
       const isPlainTyping = !curSelection && !text.includes('\n') && !text.includes('\r');
-      beginEdit(isPlainTyping ? curCursor : undefined);
+      beginEdit(isPlainTyping ? { line: curCursor.line, column: curCursor.column, kind: 'typing' } : undefined);
       let insertPos = curCursor;
       if (curSelection) {
         if (curSelection.isBoxSelect && curSelection.boxStartCol !== undefined && curSelection.boxEndCol !== undefined) {
@@ -994,16 +1061,31 @@ export const EditorView: React.FC<EditorViewProps> = ({
         }
       }
 
-      // 自動インデント・改行時末尾空白削除・C/C++ スマートインデント処理
+      // 自動インデント・改行時末尾空白削除・C/C++ スマートインデント処理 (C42)
       let textToInsert = text;
       const curSettings = settingsRef.current;
       if (text === '\n') {
         const curLineText = curBuffer.getLine(insertPos.line);
+        const beforeBreakOrig = curLineText.slice(0, insertPos.column);
+        // nextIndent は rtrimPrevLine より前にカーソル左側の文字列から抽出する
+        let nextIndent = '';
+        if (curSettings.autoIndent) {
+          const indentRegex = curSettings.autoIndentZenSpace !== false ? /^([ \t\u3000]+)/ : /^([ \t]+)/;
+          const indentMatch = beforeBreakOrig.match(indentRegex);
+          nextIndent = indentMatch ? indentMatch[1] : '';
+          // スマートインデント (C/C++: 行末が '{' なら1段字下げを追加)
+          if (curSettings.smartIndent === 1) {
+            const beforeCursorTrimmed = beforeBreakOrig.trimEnd();
+            if (beforeCursorTrimmed.endsWith('{')) {
+              const tabSize = curSettings.wrapConfig?.tabSize || 4;
+              nextIndent += curSettings.insertSpacesForTab ? ' '.repeat(tabSize) : '\t';
+            }
+          }
+        }
         // 改行時に前行の末尾空白を削除 (bRTrimPrevLine)
         if (curSettings.rtrimPrevLine) {
-          const beforeBreak = curLineText.slice(0, insertPos.column);
-          const trimmedBefore = beforeBreak.replace(/[ \t]+$/, '');
-          const trimLen = beforeBreak.length - trimmedBefore.length;
+          const trimmedBefore = beforeBreakOrig.replace(/[ \t]+$/, '');
+          const trimLen = beforeBreakOrig.length - trimmedBefore.length;
           if (trimLen > 0) {
             curBuffer.deleteRange({
               start: { line: insertPos.line, column: insertPos.column - trimLen },
@@ -1013,22 +1095,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
             insertPos = { line: insertPos.line, column: insertPos.column - trimLen };
           }
         }
-        if (curSettings.autoIndent) {
-          const latestLineText = curBuffer.getLine(insertPos.line);
-          const indentRegex = curSettings.autoIndentZenSpace !== false ? /^([ \t\u3000]+)/ : /^([ \t]+)/;
-          const indentMatch = latestLineText.match(indentRegex);
-          let nextIndent = indentMatch ? indentMatch[1] : '';
-          // スマートインデント (C/C++: 行末が '{' なら1段字下げを追加)
-          if (curSettings.smartIndent === 1) {
-            const beforeCursorTrimmed = latestLineText.slice(0, insertPos.column).trimEnd();
-            if (beforeCursorTrimmed.endsWith('{')) {
-              const tabSize = curSettings.wrapConfig?.tabSize || 4;
-              nextIndent += curSettings.insertSpacesForTab ? ' '.repeat(tabSize) : '\t';
-            }
-          }
-          if (nextIndent) {
-            textToInsert = '\n' + nextIndent;
-          }
+        if (nextIndent) {
+          textToInsert = '\n' + nextIndent;
         }
       } else if (text === '}' && curSettings.smartIndent === 1 && !curSelection) {
         // スマートインデント (C/C++: 空白のみの行に '}' を入力したら1段逆インデント)
@@ -1050,20 +1118,21 @@ export const EditorView: React.FC<EditorViewProps> = ({
         }
       }
 
-      const beforeLines = curBuffer.getLineCount();
       const newPos = curBuffer.insert(insertPos, textToInsert);
       const afterLines = curBuffer.getLineCount();
       if (afterLines !== beforeLines) {
-        bookmarkManager.adjustForLineEdit(insertPos.line, 1, 1 + (afterLines - beforeLines));
-        onBookmarksEditedRef.current?.(insertPos.line, 1, 1 + (afterLines - beforeLines));
+        const removed = afterLines < beforeLines ? 1 + (beforeLines - afterLines) : 1;
+        const inserted = afterLines > beforeLines ? 1 + (afterLines - beforeLines) : 1;
+        bookmarkManager.adjustForLineEdit(insertPos.line, removed, inserted);
+        onBookmarksEditedRef.current?.(insertPos.line, removed, inserted);
       }
-      if (!textToInsert.includes('\n') && !textToInsert.includes('\r')) {
-        lineMap.updateLogicalLine(insertPos.line, Math.floor((viewport.width - 60) / metrics.charWidth));
+      if (!deletedMultiLine && !textToInsert.includes('\n') && !textToInsert.includes('\r')) {
+        lineMap.updateLogicalLine(insertPos.line, getWindowWrapColumns(metrics.charWidth));
         lastBuiltVersionRef.current = curBuffer.getVersion();
       } else {
         rebuildLayout();
       }
-      if (isPlainTyping) lastTypingRef.current = { time: Date.now(), line: newPos.line, column: newPos.column };
+      if (isPlainTyping) lastTypingRef.current = { kind: 'typing', time: Date.now(), line: newPos.line, column: newPos.column };
       updateCursorDetails(newPos);
       onContentChange();
       if (textToInsert === '\n' || textToInsert === '\r\n') {
@@ -1080,13 +1149,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const curCursor = cursorRef.current;
       const curSelection = selectionRef.current;
       const curBuffer = bufferRef.current;
+      // S23: フリーカーソル時に行末より右側で Backspace した場合はバッファを変更せず左移動のみ
+      if (!curSelection && direction === 'backspace' && freeCursorRef.current && curCursor.column > curBuffer.getLine(curCursor.line).length) {
+        updateCursorDetails({ line: curCursor.line, column: curCursor.column - 1 });
+        return;
+      }
       const canDelete = curSelection
         ? true
         : direction === 'backspace'
           ? curCursor.column > 0 || curCursor.line > 0
           : curCursor.column < curBuffer.getLine(curCursor.line).length || curCursor.line < curBuffer.getLineCount() - 1;
       if (!canDelete) return;
-      beginEdit();
+      const beforeLines = curBuffer.getLineCount();
+      const isSimpleDel = !curSelection;
+      beginEdit(isSimpleDel ? { line: curCursor.line, column: curCursor.column, kind: direction } : undefined);
       onRecordMacroCommandRef.current?.(direction === 'backspace' ? 'S_DeleteBack(0);' : 'S_Delete(0);');
 
       if (curSelection) {
@@ -1103,6 +1179,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
         } else {
           const res = curBuffer.deleteRange(curSelection);
           newPos = res.newPos;
+        }
+        const afterLines = curBuffer.getLineCount();
+        if (afterLines !== beforeLines) {
+          const sLine = Math.min(curSelection.start.line, curSelection.end.line);
+          const removed = 1 + (beforeLines - afterLines);
+          bookmarkManager.adjustForLineEdit(sLine, removed, 1);
+          onBookmarksEditedRef.current?.(sLine, removed, 1);
         }
         onSelectionChange(null);
         rebuildLayout();
@@ -1125,7 +1208,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
             isBoxSelect: false,
           });
           const newPos = { line: curCursor.line, column: curCursor.column - delStep };
-          lineMap.updateLogicalLine(curCursor.line, Math.floor((viewport.width - 60) / metrics.charWidth));
+          lastTypingRef.current = { kind: 'backspace', time: Date.now(), line: newPos.line, column: newPos.column };
+          lineMap.updateLogicalLine(curCursor.line, getWindowWrapColumns(metrics.charWidth));
           lastBuiltVersionRef.current = curBuffer.getVersion();
           updateCursorDetails(newPos);
           onContentChange();
@@ -1137,6 +1221,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
             isBoxSelect: false,
           });
           const newPos = { line: curCursor.line - 1, column: prevLine.length };
+          const afterLines = curBuffer.getLineCount();
+          if (afterLines !== beforeLines) {
+            const removed = 1 + (beforeLines - afterLines);
+            bookmarkManager.adjustForLineEdit(curCursor.line - 1, removed, 1);
+            onBookmarksEditedRef.current?.(curCursor.line - 1, removed, 1);
+          }
+          lastTypingRef.current = { kind: 'backspace', time: Date.now(), line: newPos.line, column: newPos.column };
           rebuildLayout();
           updateCursorDetails(newPos);
           onContentChange();
@@ -1153,7 +1244,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
             end: { line: curCursor.line, column: curCursor.column + delStep },
             isBoxSelect: false,
           });
-          lineMap.updateLogicalLine(curCursor.line, Math.floor((viewport.width - 60) / metrics.charWidth));
+          lastTypingRef.current = { kind: 'delete', time: Date.now(), line: curCursor.line, column: curCursor.column };
+          lineMap.updateLogicalLine(curCursor.line, getWindowWrapColumns(metrics.charWidth));
           lastBuiltVersionRef.current = curBuffer.getVersion();
           updateCursorDetails(curCursor);
           onContentChange();
@@ -1163,6 +1255,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
             end: { line: curCursor.line + 1, column: 0 },
             isBoxSelect: false,
           });
+          const afterLines = curBuffer.getLineCount();
+          if (afterLines !== beforeLines) {
+            const removed = 1 + (beforeLines - afterLines);
+            bookmarkManager.adjustForLineEdit(curCursor.line, removed, 1);
+            onBookmarksEditedRef.current?.(curCursor.line, removed, 1);
+          }
+          lastTypingRef.current = { kind: 'delete', time: Date.now(), line: curCursor.line, column: curCursor.column };
           rebuildLayout();
           updateCursorDetails(curCursor);
           onContentChange();
@@ -1225,7 +1324,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         const targetVCol = preferredVisualColRef.current;
         newPos = lineMap.visualToLogical(newVRow, targetVCol);
         if (freeCursorRef.current) {
-          newPos = { line: newPos.line, column: targetVCol };
+          newPos = resolveFreeCursorPos(newPos, targetVCol);
         }
       }
 
@@ -1377,6 +1476,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const curCursor = cursorRef.current;
       const tabSize = settingsRef.current.wrapConfig?.tabSize || 4;
       const backupText = curSelection ? curBuffer.getText() : null;
+      const beforeLines = curBuffer.getLineCount();
       let targetPos = curCursor;
       beginEdit();
       try {
@@ -1395,6 +1495,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
           }
         }
         const newPos = curBuffer.insert(targetPos, text, preservePastedLineEndingsRef.current);
+        const afterLines = curBuffer.getLineCount();
+        if (afterLines !== beforeLines) {
+          const editStart = curSelection
+            ? Math.min(curSelection.start.line, curSelection.end.line)
+            : targetPos.line;
+          const removed = afterLines < beforeLines ? 1 + (beforeLines - afterLines) : 1;
+          const inserted = afterLines > beforeLines ? 1 + (afterLines - beforeLines) : 1;
+          bookmarkManager.adjustForLineEdit(editStart, removed, inserted);
+          onBookmarksEditedRef.current?.(editStart, removed, inserted);
+        }
         if (curSelection) onSelectionChange(null);
         rebuildLayout();
         updateCursorDetails(newPos);
@@ -1417,10 +1527,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
       onRecordMacroCommandRef.current?.('S_Delete(0);');
       let newPos: Position;
       if (curSelection.isBoxSelect && curSelection.boxStartCol !== undefined && curSelection.boxEndCol !== undefined) {
-        curBuffer.deleteBox(curSelection.start.line, curSelection.end.line, curSelection.boxStartCol, curSelection.boxEndCol);
+        const tabSize = settingsRef.current.wrapConfig?.tabSize || 4;
+        curBuffer.deleteBox(curSelection.start.line, curSelection.end.line, curSelection.boxStartCol, curSelection.boxEndCol, tabSize);
+        const sLine = Math.min(curSelection.start.line, curSelection.end.line);
+        const sVCol = Math.min(curSelection.boxStartCol, curSelection.boxEndCol);
         newPos = {
-          line: Math.min(curSelection.start.line, curSelection.end.line),
-          column: Math.min(curSelection.boxStartCol, curSelection.boxEndCol),
+          line: sLine,
+          column: TextBuffer.visualColToInsertIndex(curBuffer.getLine(sLine), sVCol, tabSize).index,
         };
       } else {
         const res = curBuffer.deleteRange(curSelection);
@@ -1511,11 +1624,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onRecordMacroCommandRef.current?.(select ? 'S_GoLineTop_Sel(1);' : 'S_GoLineTop(1);');
       }
       if (select) {
-        onSelectionChange({
-          start: selectionRef.current ? selectionRef.current.start : curCursor,
-          end: newPos,
-          isBoxSelect: false,
-        });
+        const curSelection = selectionRef.current;
+        if (curSelection?.isBoxSelect) {
+          const newVPos = lineMap.logicalToVisual(newPos);
+          onSelectionChange({
+            ...curSelection,
+            end: newPos,
+            isBoxSelect: true,
+            boxStartCol: curSelection.boxStartCol ?? lineMap.logicalToVisual(curSelection.start).visualColumn,
+            boxEndCol: newVPos.visualColumn,
+          });
+        } else {
+          onSelectionChange({
+            start: curSelection ? curSelection.start : curCursor,
+            end: newPos,
+            isBoxSelect: false,
+          });
+        }
       } else {
         onSelectionChange(null);
       }
@@ -1532,26 +1657,40 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onRecordMacroCommandRef.current?.(select ? 'S_GoFileEnd_Sel(0);' : 'S_GoFileEnd(0);');
       } else {
         const curLineLen = curBuffer.getLine(curCursor.line).length;
-        const vPos = lineMap.logicalToVisual(curCursor);
+        const vPos = lineMap.logicalToVisual(curCursor, caretAtWrapEndRef.current);
         const span = lineMap.getSpan(vPos.visualLine);
         if (span && span.endCharIndex < curLineLen && curCursor.column !== span.endCharIndex) {
-          // 折り返し行では表示行末へ移動
+          // 折り返し行では表示行末へ移動（C39副作用解消: 次回描画も現在表示行の末尾に表示）
           newPos = { line: curCursor.line, column: span.endCharIndex };
+          caretAtWrapEndRef.current = true;
         } else {
           newPos = { line: curCursor.line, column: curLineLen };
+          caretAtWrapEndRef.current = false;
         }
         onRecordMacroCommandRef.current?.(select ? 'S_GoLineEnd_Sel(0);' : 'S_GoLineEnd(0);');
       }
       if (select) {
-        onSelectionChange({
-          start: selectionRef.current ? selectionRef.current.start : curCursor,
-          end: newPos,
-          isBoxSelect: false,
-        });
+        const curSelection = selectionRef.current;
+        if (curSelection?.isBoxSelect) {
+          const newVPos = lineMap.logicalToVisual(newPos, caretAtWrapEndRef.current);
+          onSelectionChange({
+            ...curSelection,
+            end: newPos,
+            isBoxSelect: true,
+            boxStartCol: curSelection.boxStartCol ?? lineMap.logicalToVisual(curSelection.start).visualColumn,
+            boxEndCol: newVPos.visualColumn,
+          });
+        } else {
+          onSelectionChange({
+            start: curSelection ? curSelection.start : curCursor,
+            end: newPos,
+            isBoxSelect: false,
+          });
+        }
       } else {
         onSelectionChange(null);
       }
-      updateCursorDetails(newPos);
+      updateCursorDetails(newPos, caretAtWrapEndRef.current);
     },
     onNavigatePage: (direction, select) => {
       const curCursor = cursorRef.current;
@@ -1568,11 +1707,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
       }));
 
       if (select) {
-        onSelectionChange({
-          start: selectionRef.current ? selectionRef.current.start : curCursor,
-          end: newPos,
-          isBoxSelect: false,
-        });
+        const curSelection = selectionRef.current;
+        if (curSelection?.isBoxSelect) {
+          const newVPos = lineMap.logicalToVisual(newPos);
+          onSelectionChange({
+            ...curSelection,
+            end: newPos,
+            isBoxSelect: true,
+            boxStartCol: curSelection.boxStartCol ?? lineMap.logicalToVisual(curSelection.start).visualColumn,
+            boxEndCol: newVPos.visualColumn,
+          });
+        } else {
+          onSelectionChange({
+            start: curSelection ? curSelection.start : curCursor,
+            end: newPos,
+            isBoxSelect: false,
+          });
+        }
       } else {
         onSelectionChange(null);
       }
@@ -1648,10 +1799,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
       if (direction === 'left') {
         if (col > 0) {
-          col--;
-          while (col > 0 && getSakuraWordCharClass(lineText[col]) === 'space') col--;
-          const cls = getSakuraWordCharClass(lineText[col]);
-          while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === cls) col--;
+          if (stopWordEnd) {
+            // §5.3: 単語の末尾に止まる
+            while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === 'space') col--;
+            if (col > 0) {
+              const cls = getSakuraWordCharClass(lineText[col - 1]);
+              while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === cls) col--;
+            }
+            while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === 'space') col--;
+          } else {
+            col--;
+            while (col > 0 && getSakuraWordCharClass(lineText[col]) === 'space') col--;
+            const cls = getSakuraWordCharClass(lineText[col]);
+            while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === cls) col--;
+          }
         } else if (line > 0) {
           line--;
           col = curBuffer.getLine(line).length;
@@ -1752,12 +1913,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
           start: isReversed ? nextNormEnd : nextNormStart,
           end: isReversed ? nextNormStart : nextNormEnd,
         });
+        updateCursorDetails(isReversed ? nextNormStart : nextNormEnd);
         onContentChange();
         onRecordMacroCommandRef.current?.('S_IndentTab(0);');
       } else {
         if (curSettings.insertSpacesForTab) {
-          // ソフトタブ: 全角文字を考慮した表示桁 (visualColumn) 基準でタブストップへ揃える
-          const curVCol = lineMap.logicalToVisual(cursorRef.current).visualColumn;
+          // ソフトタブ: 全角文字を考慮した表示桁 (visualColumn) 基準でタブストップへ揃える (C42)
+          let refPos = cursorRef.current;
+          if (curSelection) {
+            const isRev =
+              curSelection.start.line > curSelection.end.line ||
+              (curSelection.start.line === curSelection.end.line && curSelection.start.column > curSelection.end.column);
+            refPos = isRev ? curSelection.end : curSelection.start;
+          }
+          const curVCol = lineMap.logicalToVisual(refPos).visualColumn;
           const spacesCount = tabSize - (curVCol % tabSize);
           bridgeHandlersRef.current.onInsertText(' '.repeat(spacesCount));
         } else {
@@ -1829,6 +1998,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           start: isReversed ? nextNormEnd : nextNormStart,
           end: isReversed ? nextNormStart : nextNormEnd,
         });
+        updateCursorDetails(isReversed ? nextNormStart : nextNormEnd);
       } else {
         updateCursorDetails({
           line: curCursor.line,
@@ -1867,20 +2037,30 @@ export const EditorView: React.FC<EditorViewProps> = ({
     });
 
     const bridge = new InputBridge(container, handlersProxy);
+    bridge.setReadOnly(!!readOnlyRef.current);
     inputBridgeRef.current = bridge;
 
-    // 即座にフォーカスを当てる
-    bridge.focus();
-    const timer = setTimeout(() => {
+    // S25: アクティブペインのみマウント時に自動フォーカス
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (isActivePaneRef.current !== false) {
       bridge.focus();
-    }, 50);
+      timer = setTimeout(() => {
+        if (isActivePaneRef.current !== false) {
+          bridge.focus();
+        }
+      }, 50);
+    }
 
     return () => {
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
       bridge.destroy();
       inputBridgeRef.current = null;
     };
   }, [inputBridgeRef]);
+
+  useEffect(() => {
+    inputBridgeRef.current?.setReadOnly(!!readOnly);
+  }, [readOnly, inputBridgeRef]);
 
   // マウスイベント (クリック & ドラッグによる選択 / Alt 矩形選択 / ガタークリック)
   const isMouseDownRef = useRef(false);
@@ -1907,18 +2087,20 @@ export const EditorView: React.FC<EditorViewProps> = ({
       buffer.getLineCount(),
       metrics.charWidth,
       settings.lineNumWidth ?? 2,
-      settings.lineTermType === 2
+      settings.lineTermType === 2,
+      lineNumTextGap
     );
     const rulerH = rendererRef.current.getRulerHeight(settings.showRuler);
+    const effectiveTextTop = rulerH + effectiveRulerTextGap;
 
     if (mouseY < rulerH) return; // ルーラー領域
 
-    const vRow = Math.max(0, Math.floor((mouseY - rulerH + viewport.scrollTop) / effectiveLineHeight));
-    const vCol = Math.max(0, Math.round((mouseX - gutterW + viewport.scrollLeft) / metrics.charWidth));
+    const vRow = Math.max(0, Math.floor((mouseY - effectiveTextTop + viewport.scrollTop) / effectiveLineHeight));
+    const vCol = Math.max(0, Math.round((mouseX - gutterW + viewport.scrollLeft) / effectiveCharWidth));
     const pos = lineMap.visualToLogical(vRow, vCol);
-    const finalPos = freeCursor ? { line: pos.line, column: vCol } : pos;
+    const finalPos = freeCursor ? resolveFreeCursorPos(pos, vCol) : pos;
 
-    // ガター（行番号・ブックマーク領域）クリック
+    // ガター（行番号・ブックマーク領域）クリック (C43: 次行頭まで選択)
     if (mouseX < gutterW) {
       if (mouseX < 16) {
         bookmarkManager.toggle(finalPos.line);
@@ -1929,13 +2111,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
       isMouseDownRef.current = true;
       isGutterDragRef.current = true;
       gutterStartLineRef.current = finalPos.line;
-      const curLineLen = buffer.getLine(finalPos.line).length;
+      const endPos =
+        finalPos.line < buffer.getLineCount() - 1
+          ? { line: finalPos.line + 1, column: 0 }
+          : { line: finalPos.line, column: buffer.getLine(finalPos.line).length };
       onSelectionChange({
         start: { line: finalPos.line, column: 0 },
-        end: { line: finalPos.line, column: curLineLen },
+        end: endPos,
         isBoxSelect: false,
       });
-      updateCursorDetails({ line: finalPos.line, column: curLineLen });
+      updateCursorDetails(endPos);
       return;
     }
 
@@ -1954,16 +2139,19 @@ export const EditorView: React.FC<EditorViewProps> = ({
       }
     }
 
-    // トリプルクリックで現在論理行全体を選択 (サクラエディタ標準)
+    // トリプルクリックで現在論理行全体を選択 (C43: サクラエディタ標準・次行頭まで選択)
     if (e.detail === 3) {
-      const curLineLen = buffer.getLine(finalPos.line).length;
+      const endPos =
+        finalPos.line < buffer.getLineCount() - 1
+          ? { line: finalPos.line + 1, column: 0 }
+          : { line: finalPos.line, column: buffer.getLine(finalPos.line).length };
       isMouseDownRef.current = false;
       onSelectionChange({
         start: { line: finalPos.line, column: 0 },
-        end: { line: finalPos.line, column: curLineLen },
+        end: endPos,
         isBoxSelect: false,
       });
-      updateCursorDetails({ line: finalPos.line, column: curLineLen });
+      updateCursorDetails(endPos);
       return;
     }
 
@@ -2011,25 +2199,30 @@ export const EditorView: React.FC<EditorViewProps> = ({
       buffer.getLineCount(),
       metrics.charWidth,
       settings.lineNumWidth ?? 2,
-      settings.lineTermType === 2
+      settings.lineTermType === 2,
+      lineNumTextGap
     );
     const rulerH = rendererRef.current.getRulerHeight(settings.showRuler);
+    const effectiveTextTop = rulerH + effectiveRulerTextGap;
 
-    const vRow = Math.max(0, Math.floor((mouseY - rulerH + viewport.scrollTop) / effectiveLineHeight));
-    const vCol = Math.max(0, Math.round((mouseX - gutterW + viewport.scrollLeft) / metrics.charWidth));
+    const vRow = Math.max(0, Math.floor((mouseY - effectiveTextTop + viewport.scrollTop) / effectiveLineHeight));
+    const vCol = Math.max(0, Math.round((mouseX - gutterW + viewport.scrollLeft) / effectiveCharWidth));
     const pos = lineMap.visualToLogical(vRow, vCol);
-    const finalPos = freeCursor ? { line: pos.line, column: vCol } : pos;
+    const finalPos = freeCursor ? resolveFreeCursorPos(pos, vCol) : pos;
 
     if (isGutterDragRef.current) {
       const sLine = Math.min(gutterStartLineRef.current, finalPos.line);
       const eLine = Math.max(gutterStartLineRef.current, finalPos.line);
-      const endLineLen = buffer.getLine(eLine).length;
+      const endPos =
+        eLine < buffer.getLineCount() - 1
+          ? { line: eLine + 1, column: 0 }
+          : { line: eLine, column: buffer.getLine(eLine).length };
       onSelectionChange({
         start: { line: sLine, column: 0 },
-        end: { line: eLine, column: endLineLen },
+        end: endPos,
         isBoxSelect: false,
       });
-      updateCursorDetails({ line: eLine, column: endLineLen });
+      updateCursorDetails(endPos);
       return;
     }
 
@@ -2037,15 +2230,15 @@ export const EditorView: React.FC<EditorViewProps> = ({
     const scrollStep = effectiveLineHeight;
     let autoScrollY = 0;
     let autoScrollX = 0;
-    if (mouseY < rulerH + 15) {
+    if (mouseY < effectiveTextTop + 15) {
       autoScrollY = -scrollStep;
     } else if (mouseY > rect.height - 15) {
       autoScrollY = scrollStep;
     }
     if (mouseX < gutterW + 15) {
-      autoScrollX = -metrics.charWidth * 2;
+      autoScrollX = -effectiveCharWidth * 2;
     } else if (mouseX > rect.width - 15) {
-      autoScrollX = metrics.charWidth * 2;
+      autoScrollX = effectiveCharWidth * 2;
     }
 
     if (autoScrollY !== 0 || autoScrollX !== 0) {
@@ -2101,14 +2294,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
       buffer.getLineCount(),
       metrics.charWidth,
       settings.lineNumWidth ?? 2,
-      settings.lineTermType === 2
+      settings.lineTermType === 2,
+      lineNumTextGap
     );
     const rulerH = rendererRef.current.getRulerHeight(settings.showRuler);
+    const effectiveTextTop = rulerH + effectiveRulerTextGap;
 
-    if (mouseY < rulerH || mouseX < gutterW) return;
+    if (mouseY < effectiveTextTop || mouseX < gutterW) return;
 
-    const vRow = Math.max(0, Math.floor((mouseY - rulerH + viewport.scrollTop) / effectiveLineHeight));
-    const vCol = Math.max(0, Math.round((mouseX - gutterW + viewport.scrollLeft) / metrics.charWidth));
+    const vRow = Math.max(0, Math.floor((mouseY - effectiveTextTop + viewport.scrollTop) / effectiveLineHeight));
+    const vCol = Math.max(0, Math.round((mouseX - gutterW + viewport.scrollLeft) / effectiveCharWidth));
     const pos = lineMap.visualToLogical(vRow, vCol);
 
     const lineText = buffer.getLine(pos.line);

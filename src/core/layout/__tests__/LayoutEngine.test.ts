@@ -236,8 +236,8 @@ describe('LayoutEngine & getCharWidth', () => {
     const map2 = new LineMap(buf2, new LayoutEngine({ wrapMode: 'column', wrapColumn: 80, tabSize: 4 }));
     expect(map2.getVisualLineCount()).toBe(1250);
 
-    // Wrap boundary: col 80 resolves to end of span 0 (visualColumn 80), col 81 to span 1 col 1
-    expect(map2.logicalToVisual({ line: 0, column: 80 })).toEqual({ visualLine: 0, visualColumn: 80 });
+    // Wrap boundary (C39): col 80 resolves to the start of span 1 (visualColumn 0), col 81 to span 1 col 1
+    expect(map2.logicalToVisual({ line: 0, column: 80 })).toEqual({ visualLine: 1, visualColumn: 0 });
     expect(map2.logicalToVisual({ line: 0, column: 81 })).toEqual({ visualLine: 1, visualColumn: 1 });
     // Near end of wrapped line (span 1249)
     expect(map2.logicalToVisual({ line: 0, column: 99_995 })).toEqual({ visualLine: 1249, visualColumn: 75 });
@@ -314,5 +314,92 @@ describe('LayoutEngine & getCharWidth', () => {
     // IVS Kanji + U+E0100: '葛\u{E0100}a' has visual width 3 (葛=2, IVS=0, a=1)
     const ivsSpans = engine.layoutLogicalLine(0, '葛\u{E0100}a');
     expect(ivsSpans[0].visualColumns).toEqual([0, 2, 2, 2, 3]);
+  });
+});
+
+describe('LineMap wrap boundary mapping (C39)', () => {
+  it('maps the wrap boundary column to the start of the next visual line', () => {
+    const buffer = new TextBuffer('1234567890123456789012345', 'CRLF');
+    const engine = new LayoutEngine({ wrapMode: 'column', wrapColumn: 10, tabSize: 4 });
+    const lineMap = new LineMap(buffer, engine);
+    // spans: [0,10] [10,20] [20,25]
+    expect(lineMap.logicalToVisual({ line: 0, column: 10 })).toEqual({ visualLine: 1, visualColumn: 0 });
+    expect(lineMap.logicalToVisual({ line: 0, column: 20 })).toEqual({ visualLine: 2, visualColumn: 0 });
+    expect(lineMap.logicalToVisual({ line: 0, column: 25 })).toEqual({ visualLine: 2, visualColumn: 5 });
+    expect(lineMap.logicalToVisual({ line: 0, column: 9 })).toEqual({ visualLine: 0, visualColumn: 9 });
+    // ArrowDown from column 0 must progress through every visual line (no snap-back loop)
+    const pos = lineMap.visualToLogical(1, 0);
+    expect(lineMap.logicalToVisual(pos).visualLine).toBe(1);
+    const pos2 = lineMap.visualToLogical(2, 0);
+    expect(lineMap.logicalToVisual(pos2).visualLine).toBe(2);
+  });
+
+  it('handles explicit empty kinsoku strings and consecutive tail-kinsoku opening brackets (S34 + C47)', () => {
+    // Explicit empty headKinsoku must disable head-kinsoku fallback to DEFAULT_HEAD_KINSOKU
+    const emptyHeadEng = new LayoutEngine({
+      wrapMode: 'column',
+      wrapColumn: 10,
+      tabSize: 4,
+      kinsoku: { enableKinsoku: true, enableHeadKinsoku: true, enableHanging: false, headKinsoku: '' },
+    });
+    const emptyHeadSpans = emptyHeadEng.layoutLogicalLine(0, 'あああああ。');
+    expect(emptyHeadSpans).toHaveLength(2);
+    expect(emptyHeadSpans[0].endCharIndex).toBe(5);
+
+    // Consecutive opening brackets '「（' at end of wrap column must both wrap to next line
+    const tailEng = new LayoutEngine({
+      wrapMode: 'column',
+      wrapColumn: 10,
+      tabSize: 4,
+      kinsoku: { enableKinsoku: true, enableTailKinsoku: true, enableHanging: false },
+    });
+    const tailSpans = tailEng.layoutLogicalLine(0, 'あああ「（あ');
+    expect(tailSpans).toHaveLength(2);
+    expect(tailSpans[0].endCharIndex).toBe(3); // 'あああ'
+    expect(tailSpans[1].startCharIndex).toBe(3); // '「（あ'
+
+    // Hanging punctuation with a surrogate pair pushes both code-unit entries into visualColumns
+    const hangEng = new LayoutEngine({
+      wrapMode: 'column',
+      wrapColumn: 10,
+      tabSize: 4,
+      kinsoku: { enableKinsoku: true, enableHanging: true, hangingPunctuation: '🌸' },
+    });
+    const hangSpans = hangEng.layoutLogicalLine(0, 'あああああ🌸a');
+    expect(hangSpans[0].endCharIndex).toBe(7); // 'あああああ' (5) + '🌸' (2 code units)
+    expect(hangSpans[0].visualColumns).toEqual([0, 2, 4, 6, 8, 10, 12, 12]);
+  });
+});
+
+describe('LineMap P31 lazy visualColumns & C39 preferEndOfPrevLine', () => {
+  it('avoids eager visualColumns allocation in wrapMode=none and expands lazily on access (P31)', () => {
+    const buffer = new TextBuffer('hello\t世界\r\nabcdefghij\r\n🌸test', 'CRLF');
+    const engine = new LayoutEngine({ wrapMode: 'none', wrapColumn: 80, tabSize: 4 });
+    const lineMap = new LineMap(buffer, engine);
+
+    const span0 = lineMap.getSpan(0)!;
+    expect(span0.visualColumns.length).toBe(0);
+    expect(span0.endVisualColumn).toBe(12); // 'hello'(5) + tab(3->8) + '世界'(4->12)
+    expect(lineMap.getMaxVisualColumn()).toBe(12);
+
+    // Lazily expanded on logicalToVisual / ensureSpanVisualColumns
+    expect(lineMap.logicalToVisual({ line: 0, column: 6 })).toEqual({ visualLine: 0, visualColumn: 8 });
+    expect(span0.visualColumns.length).toBe(buffer.getLine(0).length + 1);
+    expect(lineMap.visualToLogical(0, 8)).toEqual({ line: 0, column: 6 });
+
+    // Unaccessed lines remain lazy
+    expect(lineMap.getSpan(1)!.visualColumns.length).toBe(0);
+  });
+
+  it('supports preferEndOfPrevLine for wrapped-line End key display without breaking ArrowDown C39', () => {
+    const buffer = new TextBuffer('1234567890123456789012345', 'CRLF');
+    const engine = new LayoutEngine({ wrapMode: 'column', wrapColumn: 10, tabSize: 4 });
+    const lineMap = new LineMap(buffer, engine);
+
+    // Default C39 behavior: boundary maps to start of next visual line
+    expect(lineMap.logicalToVisual({ line: 0, column: 10 })).toEqual({ visualLine: 1, visualColumn: 0 });
+    // End-key affinity: boundary displays at end of current visual line
+    expect(lineMap.logicalToVisual({ line: 0, column: 10 }, true)).toEqual({ visualLine: 0, visualColumn: 10 });
+    expect(lineMap.logicalToVisual({ line: 0, column: 20 }, true)).toEqual({ visualLine: 1, visualColumn: 10 });
   });
 });

@@ -519,4 +519,60 @@ describe('SyntaxHighlighter', () => {
       { text: 'https://example.com', type: 'regex1' },
     ]);
   });
+
+  it('handles escaped delimiters inside multiline strings on opening and continuation lines (S26)', () => {
+    const jsBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-js')!;
+    const rule = SyntaxHighlighter.buildRuleForType(jsBase, []);
+
+    const line1 = 'const s = `hello \\` world';
+    const r1 = SyntaxHighlighter.tokenizeLine(line1, rule);
+    expect(r1.nextState.multilineStringDelimiter).toBe('`');
+    expect(r1.tokens.filter((t) => t.type === 'string')).toHaveLength(1);
+
+    const line2 = 'still \\` string` + 1';
+    const r2 = SyntaxHighlighter.tokenizeLine(line2, rule, r1.nextState);
+    expect(r2.nextState.multilineStringDelimiter).toBeUndefined();
+    expect(r2.tokens[0]).toEqual({ type: 'string', start: 0, end: 16 });
+  });
+
+  it('derives string/number highlighting from colorSettings, avoids swallowing return-1 with hyphenated keywords, and coalesces text tokens (C48 + P27)', () => {
+    const textBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-text')!;
+    const textWithNum = {
+      ...textBase,
+      colorSettings: {
+        ...textBase.colorSettings,
+        number: { ...textBase.colorSettings.number, show: true },
+        doubleString: { ...textBase.colorSettings.doubleString, show: true },
+      },
+    };
+    const textRule = SyntaxHighlighter.buildRuleForType(textWithNum, []);
+    const textLine = '"abc" 42';
+    const textToks = SyntaxHighlighter.tokenizeLine(textLine, textRule).tokens
+      .filter((t) => t.type !== 'text')
+      .map((t) => ({ text: textLine.slice(t.start, t.end), type: t.type }));
+    expect(textToks).toEqual([
+      { text: '"abc"', type: 'doubleString' },
+      { text: '42', type: 'number' },
+    ]);
+
+    const jsBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-js')!;
+    const hyphenRule = SyntaxHighlighter.buildRuleForType(
+      { ...jsBase, keywordSet1: 'Mixed', keywordSets2to10: Array(9).fill('') },
+      [{ id: 1, name: 'Mixed', caseSensitive: true, keywords: ['return', 'data-test'] }]
+    );
+    const expr = 'return-1; data-test';
+    const exprToks = SyntaxHighlighter.tokenizeLine(expr, hyphenRule).tokens
+      .filter((t) => t.type !== 'text')
+      .map((t) => ({ text: expr.slice(t.start, t.end), type: t.type }));
+    expect(exprToks).toEqual([
+      { text: 'return', type: 'keyword' },
+      { text: '1', type: 'number' },
+      { text: 'data-test', type: 'keyword' },
+    ]);
+
+    // P27: consecutive 'text' tokens are coalesced
+    const plain = '   ===   ';
+    const plainToks = SyntaxHighlighter.tokenizeLine(plain, textRule).tokens;
+    expect(plainToks).toEqual([{ type: 'text', start: 0, end: plain.length }]);
+  });
 });

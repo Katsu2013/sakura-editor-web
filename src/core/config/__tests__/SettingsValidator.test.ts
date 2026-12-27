@@ -117,4 +117,26 @@ describe('SettingsValidator', () => {
     expect(sanitized.keyBindings['undo']).toBe('Ctrl+Z');
     expect(sanitized.unboundKeys).toEqual(['F9', 'Ctrl+F9']);
   });
+
+  it('preserves copyLineWhenNoSelection, convertEolOnPaste, and lineCommentColumn1..3 (S29)', () => {
+    const sanitized = sanitizeCommonSettings({
+      edit: {
+        copyLineWhenNoSelection: false,
+        convertEolOnPaste: true,
+      },
+    });
+    expect(sanitized.edit.copyLineWhenNoSelection).toBe(false);
+    expect(sanitized.edit.convertEolOnPaste).toBe(true);
+
+    const typeItem = validateTypeSettingItem({
+      name: 'COBOL-Custom',
+      lineCommentColumn1: 6,
+      lineCommentColumn2: -1,
+      lineCommentColumn3: 99999,
+    });
+    expect(typeItem).not.toBeNull();
+    expect(typeItem!.lineCommentColumn1).toBe(6);
+    expect(typeItem!.lineCommentColumn2).toBe(-1);
+    expect(typeItem!.lineCommentColumn3).toBe(10240);
+  });
 });

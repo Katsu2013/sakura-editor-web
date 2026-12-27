@@ -26,8 +26,13 @@ export class TextBuffer {
   private defaultLineEnding: LineEnding = 'CRLF';
   private modifiedLines: Set<number> = new Set();
   private version: number = 0;
-  /** バージョンごとの最小変更行履歴（マルチペイン安全に構文キャッシュ差分無効化を行うため） */
-  private versionDirtyLog: Array<{ version: number; dirtyLine: number }> = [];
+  /** バージョンごとの変更行範囲履歴（マルチペイン安全に構文キャッシュ差分無効化を行うため） */
+  private versionDirtyLog: Array<{
+    version: number;
+    minLine: number;
+    maxLine: number;
+    lineCountChanged: boolean;
+  }> = [];
   /** バージョンごとの論理行差分履歴（LineMap のマルチペイン差分レイアウト同期用） */
   private versionDeltaLog: BufferLineDelta[] = [];
 
@@ -38,11 +43,30 @@ export class TextBuffer {
 
   private bumpVersion(
     dirtyLine: number = 0,
-    delta?: Omit<BufferLineDelta, 'version'>
+    delta?: Omit<BufferLineDelta, 'version'>,
+    dirtyEndLine?: number
   ): void {
     this.version++;
     const safeDirty = Math.max(0, dirtyLine);
-    this.versionDirtyLog.push({ version: this.version, dirtyLine: safeDirty });
+    const maxLine = delta
+      ? dirtyEndLine !== undefined
+        ? Math.max(safeDirty, dirtyEndLine)
+        : delta.removedLogicalCount > 0 || delta.insertedLogicalCount > 0
+          ? Math.max(
+              safeDirty,
+              delta.startLine + Math.max(delta.removedLogicalCount, delta.insertedLogicalCount) - 1
+            )
+          : safeDirty
+      : Math.max(safeDirty, this.lines.length - 1);
+    const lineCountChanged = delta
+      ? Boolean(delta.fullRebuild) || delta.removedLogicalCount !== delta.insertedLogicalCount
+      : true;
+    this.versionDirtyLog.push({
+      version: this.version,
+      minLine: safeDirty,
+      maxLine,
+      lineCountChanged,
+    });
     if (this.versionDirtyLog.length > 64) {
       this.versionDirtyLog.shift();
     }
@@ -84,6 +108,51 @@ export class TextBuffer {
   }
 
   /**
+   * 指定バージョン以降に変更された論理行範囲を返す。
+   * - 変更なし: null
+   * - 履歴上限超過・初回描画: 全体範囲（lineCountChanged: true）
+   */
+  public getDirtyRangeSince(
+    prevVersion: number
+  ): { minLine: number; maxLine: number; lineCountChanged: boolean } | null {
+    if (prevVersion === this.version) return null;
+    if (prevVersion < 0 || this.versionDirtyLog.length === 0) {
+      return {
+        minLine: 0,
+        maxLine: Math.max(0, this.lines.length - 1),
+        lineCountChanged: true,
+      };
+    }
+    const oldest = this.versionDirtyLog[0];
+    if (prevVersion < oldest.version - 1) {
+      return {
+        minLine: 0,
+        maxLine: Math.max(0, this.lines.length - 1),
+        lineCountChanged: true,
+      };
+    }
+
+    let minLine = Number.MAX_SAFE_INTEGER;
+    let maxLine = -1;
+    let lineCountChanged = false;
+    for (let i = this.versionDirtyLog.length - 1; i >= 0; i--) {
+      const entry = this.versionDirtyLog[i];
+      if (entry.version <= prevVersion) break;
+      if (entry.minLine < minLine) minLine = entry.minLine;
+      if (entry.maxLine > maxLine) maxLine = entry.maxLine;
+      if (entry.lineCountChanged) lineCountChanged = true;
+    }
+    if (minLine === Number.MAX_SAFE_INTEGER) {
+      return {
+        minLine: 0,
+        maxLine: Math.max(0, this.lines.length - 1),
+        lineCountChanged: true,
+      };
+    }
+    return { minLine, maxLine: Math.max(minLine, maxLine), lineCountChanged };
+  }
+
+  /**
    * 指定バージョン以降に変更された最小の論理行番号を返す。
    * - 変更なし: -1
    * - 履歴上限超過・初回描画: 0（先頭から再構築）
@@ -98,7 +167,7 @@ export class TextBuffer {
     for (let i = this.versionDirtyLog.length - 1; i >= 0; i--) {
       const entry = this.versionDirtyLog[i];
       if (entry.version <= prevVersion) break;
-      if (entry.dirtyLine < minLine) minLine = entry.dirtyLine;
+      if (entry.minLine < minLine) minLine = entry.minLine;
     }
     return minLine === Number.MAX_SAFE_INTEGER ? 0 : minLine;
   }
@@ -490,13 +559,17 @@ export class TextBuffer {
       this.lines[startLine] = startText.substring(0, startCol) + startText.substring(endCol);
       this.modifiedLines.add(startLine);
     } else {
+      const endingStr = (end: LineEnding): string =>
+        end === 'LF' ? '\n' : end === 'CR' ? '\r' : '\r\n';
       const parts: string[] = [];
       parts.push(startText.substring(startCol));
+      parts.push(endingStr(this.getLineEnding(startLine)));
       for (let i = startLine + 1; i < endLine; i++) {
         parts.push(this.lines[i]);
+        parts.push(endingStr(this.getLineEnding(i)));
       }
       parts.push(endText.substring(0, endCol));
-      deletedText = parts.join('\n');
+      deletedText = parts.join('');
 
       const remainingLine = startText.substring(0, startCol) + endText.substring(endCol);
       const removedLineCount = endLine - startLine;
@@ -777,12 +850,16 @@ export class TextBuffer {
       return text.substring(start.column, end.column);
     }
 
+    const endingStr = (end: LineEnding): string =>
+      end === 'LF' ? '\n' : end === 'CR' ? '\r' : '\r\n';
     const parts: string[] = [];
     parts.push((this.lines[startLine] || '').substring(start.column));
+    parts.push(endingStr(this.getLineEnding(startLine)));
     for (let l = startLine + 1; l < endLine; l++) {
       parts.push(this.lines[l] || '');
+      parts.push(endingStr(this.getLineEnding(l)));
     }
     parts.push((this.lines[endLine] || '').substring(0, end.column));
-    return parts.join(eol);
+    return parts.join('');
   }
 }

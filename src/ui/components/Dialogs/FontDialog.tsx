@@ -23,18 +23,21 @@ const FONT_FAMILIES = [
   { name: 'Cascadia Code', value: '"Cascadia Code", monospace' },
 ];
 
-function matchFontEntry(rawFontFamily: string) {
+function matchFontEntry(rawFontFamily: string): { name: string; value: string } {
   const trimmed = (rawFontFamily || '').trim();
   const primary = trimmed.split(',')[0].trim().replace(/^["']|["']$/g, '').trim();
-  return (
-    FONT_FAMILIES.find(
-      (f) =>
-        f.name === trimmed ||
-        f.name === primary ||
-        f.value === trimmed ||
-        (primary.toLowerCase() === 'ms gothic' && f.name === 'ＭＳ ゴシック')
-    ) || FONT_FAMILIES[0]
+  const found = FONT_FAMILIES.find(
+    (f) =>
+      f.name === trimmed ||
+      f.name === primary ||
+      f.value === trimmed ||
+      (primary.toLowerCase() === 'ms gothic' && f.name === 'ＭＳ ゴシック')
   );
+  if (found) return found;
+  if (primary) {
+    return { name: primary, value: `"${primary}", monospace` };
+  }
+  return FONT_FAMILIES[0];
 }
 
 const FONT_STYLES = ['標準', '太字', '斜体', '太字 斜体'];
@@ -66,6 +69,9 @@ export const FontDialog: React.FC<FontDialogProps> = ({
 
   const isBold = selectedStyle.includes('太字');
   const isItalic = selectedStyle.includes('斜体');
+  const fontList = FONT_FAMILIES.some((f) => f.name === selectedFont.name)
+    ? FONT_FAMILIES
+    : [selectedFont, ...FONT_FAMILIES];
 
   const handleOk = () => {
     // 本家サクラエディタ同様、設定値には単一フォント名1種類のみを保存し、スタイルも反映
@@ -94,7 +100,11 @@ export const FontDialog: React.FC<FontDialogProps> = ({
               <input
                 type="text"
                 value={selectedFont.name}
-                readOnly
+                onChange={(e) => {
+                  const nextName = e.target.value;
+                  const existing = FONT_FAMILIES.find((f) => f.name === nextName);
+                  setSelectedFont(existing || { name: nextName, value: `"${nextName}", monospace` });
+                }}
                 style={{ height: '22px', padding: '2px 4px', fontSize: '12px', border: '1px solid #7f9db9' }}
               />
               <div
@@ -106,7 +116,7 @@ export const FontDialog: React.FC<FontDialogProps> = ({
                   fontSize: '12px',
                 }}
               >
-                {FONT_FAMILIES.map((font) => (
+                {fontList.map((font) => (
                   <div
                     key={font.name}
                     onClick={() => setSelectedFont(font)}

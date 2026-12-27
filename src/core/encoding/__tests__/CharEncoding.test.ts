@@ -165,10 +165,10 @@ describe('CharEncoding', () => {
     expect(bomAuto.hasBom).toBe(true);
     expect(bomAuto.text).toBe('A');
 
-    // decodeWithEncoding(..., 'UTF-8') must NOT silently strip leading BOM
+    // decodeWithEncoding(..., 'UTF-8') strips leading EF BB BF and reports hasBom: true (S27)
     const forcedUtf8 = CharEncoding.decodeWithEncoding(utf8BomBytes, 'UTF-8');
-    expect(forcedUtf8.hasBom).toBe(false);
-    expect(forcedUtf8.text).toBe('\uFEFFA');
+    expect(forcedUtf8.hasBom).toBe(true);
+    expect(forcedUtf8.text).toBe('A');
 
     // decodeWithEncoding(..., 'UTF-8-BOM') strips BOM and reports hasBom: true
     const forcedUtf8Bom = CharEncoding.decodeWithEncoding(utf8BomBytes, 'UTF-8-BOM');
@@ -220,5 +220,27 @@ describe('CharEncoding', () => {
     ]);
     expect(CharEncoding.decode(beBom).text).toBe(sample);
     expect(CharEncoding.decode(beBom).hasBom).toBe(true);
+  });
+
+  it('detects isolated null bytes in checkHasNullBytes while allowing BOM-less UTF-16 (S27) and decodes SJIS/EUC/JIS natively (P29)', () => {
+    const withNull = new TextEncoder().encode('hello\0world');
+    expect(CharEncoding.checkHasNullBytes(withNull)).toBe(true);
+
+    // Even-length binary with a single null byte is still binary
+    const evenNull = new Uint8Array([0x61, 0x62, 0x63, 0x64, 0x00, 0x65, 0x66, 0x67]);
+    expect(CharEncoding.checkHasNullBytes(evenNull)).toBe(true);
+
+    // BOM-less UTF-16LE / BE ASCII text should not be flagged as binary
+    const utf16LeNoBom = CharEncoding.encode('hello world', 'UTF-16LE', { bom: false });
+    expect(CharEncoding.checkHasNullBytes(utf16LeNoBom)).toBe(false);
+    const utf16BeNoBom = CharEncoding.encode('hello world', 'UTF-16BE', { bom: false });
+    expect(CharEncoding.checkHasNullBytes(utf16BeNoBom)).toBe(false);
+
+    // Round-trip Shift_JIS / EUC-JP / ISO-2022-JP via native TextDecoder fast path
+    for (const enc of ['Shift_JIS', 'EUC-JP', 'ISO-2022-JP'] as const) {
+      const encoded = CharEncoding.encode('こんにちは世界', enc);
+      const decoded = CharEncoding.decodeWithEncoding(encoded, enc);
+      expect(decoded.text).toBe('こんにちは世界');
+    }
   });
 });

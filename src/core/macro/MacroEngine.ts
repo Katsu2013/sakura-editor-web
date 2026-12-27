@@ -1,6 +1,8 @@
 import { TextBuffer } from '../buffer/TextBuffer';
 import type { CharacterEncoding, LineEnding, Position, SelectionRange } from '../buffer/types';
 import { BracketMatcher, type BookmarkManager } from '../navigation/BookmarkManager';
+import { replaceTextForGrep } from '../search/GrepEngine';
+import { SearchEngine } from '../search/SearchEngine';
 import { TextTransform } from '../transform/TextTransform';
 
 function isInsideSurrogatePair(lineText: string, col: number): boolean {
@@ -391,6 +393,12 @@ function buildSearchRegex(pattern: string, opt: number, global: boolean): RegExp
   const wholeWord = (opt & 0x01) !== 0;
   const matchCase = (opt & 0x02) !== 0;
   const isRegex = (opt & 0x04) !== 0;
+  if (isRegex) {
+    const safety = SearchEngine.validateRegexSafety(pattern);
+    if (!safety.safe) {
+      throw new Error(safety.reason || '安全でない正規表現のため実行を中止しました。');
+    }
+  }
   let source = isRegex ? pattern : escapeRegExp(pattern);
   if (wholeWord) {
     source = `\\b${source}\\b`;
@@ -700,10 +708,14 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
     const sel = context.selection!;
     let newPos: Position;
     if (sel.isBoxSelect && sel.boxStartCol !== undefined && sel.boxEndCol !== undefined) {
+      const targetLine = Math.min(sel.start.line, sel.end.line);
+      const startVCol = Math.min(sel.boxStartCol, sel.boxEndCol);
       buffer.deleteBox(sel.start.line, sel.end.line, sel.boxStartCol, sel.boxEndCol, tabSize);
+      const lineText = buffer.getLine(targetLine);
+      const mappedCol = TextBuffer.visualColToInsertIndex(lineText, startVCol, tabSize).index;
       newPos = {
-        line: Math.min(sel.start.line, sel.end.line),
-        column: Math.min(sel.boxStartCol, sel.boxEndCol),
+        line: targetLine,
+        column: mappedCol,
       };
     } else {
       const norm = normalizeSel(sel);
@@ -848,31 +860,23 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
   };
 
   const applyLineTransform = (fn: (lines: string[]) => string[]) => {
-    if (context.selection) {
-      const norm = normalizeSel(context.selection);
-      const sLine = Math.max(0, Math.min(buffer.getLineCount() - 1, norm.start.line));
-      const eLine = Math.max(0, Math.min(buffer.getLineCount() - 1, norm.end.line));
-      const targetLines: string[] = [];
-      for (let i = sLine; i <= eLine; i++) targetLines.push(buffer.getLine(i));
-      const transformed = fn(targetLines);
-      const allLines: string[] = [];
-      for (let i = 0; i < buffer.getLineCount(); i++) allLines.push(buffer.getLine(i));
-      allLines.splice(sLine, eLine - sLine + 1, ...transformed);
-      buffer.setText(allLines.join(eol));
+    const lineCount = buffer.getLineCount();
+    const range = TextTransform.resolveTargetLineRange(lineCount, context.selection);
+    if (!range) return;
+    const { startLine, endLine, isScopedSelection } = range;
+    const targetLines: string[] = [];
+    for (let i = startLine; i <= endLine; i++) targetLines.push(buffer.getLine(i));
+    const transformed = fn(targetLines);
+    buffer.replaceLineRange(startLine, endLine, transformed);
+    if (isScopedSelection) {
       context.selection = null;
-      context.cursor = { line: Math.min(sLine, Math.max(0, buffer.getLineCount() - 1)), column: 0 };
+      context.cursor = { line: Math.min(startLine, Math.max(0, buffer.getLineCount() - 1)), column: 0 };
       selectionDirty = true;
-      cursorDirty = true;
-      contentDirty = true;
     } else {
-      const allLines: string[] = [];
-      for (let i = 0; i < buffer.getLineCount(); i++) allLines.push(buffer.getLine(i));
-      const transformed = fn(allLines);
-      buffer.setText(transformed.join(eol));
       context.cursor = { line: Math.min(context.cursor.line, Math.max(0, buffer.getLineCount() - 1)), column: 0 };
-      cursorDirty = true;
-      contentDirty = true;
     }
+    cursorDirty = true;
+    contentDirty = true;
   };
 
   const getOffsetFromPos = (pos: Position): number => {
@@ -1512,7 +1516,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
               { start: target.start, end: target.end, isBoxSelect: false },
               tabSize
             );
-            const replaced = useClipboard ? repText : matchedText.replace(regex, repText);
+            const replaced = useClipboard || !isRegex ? repText : matchedText.replace(regex, repText);
             buffer.deleteRange({ start: target.start, end: target.end, isBoxSelect: false });
             const endPos = buffer.insert(target.start, replaced);
             context.selection = null;
@@ -1528,10 +1532,40 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         const isRegex = (op.opt & 0x04) !== 0;
         const useClipboard = (op.opt & 0x40) !== 0;
         const inSelection = (op.opt & 0x80) !== 0 && !!context.selection;
+        const targetMode = op.opt & 0x300; // 0x000: selected, 0x100: head, 0x200: tail, 0x300: delete matching lines
         const regex = buildSearchRegex(op.from, op.opt, true);
         if (regex) {
           const repText = useClipboard ? clipboard : unescapeReplacementText(op.to, isRegex);
-          const doReplace = (src: string) => (useClipboard ? src.replace(regex, () => repText) : src.replace(regex, repText));
+          const wrapMode = targetMode === 0x100 ? 'head' : targetMode === 0x200 ? 'tail' : undefined;
+          const doReplace = (src: string) => {
+            if (targetMode === 0x300) {
+              const srcLines = src.split('\n');
+              const kept = srcLines.filter((l) => {
+                regex.lastIndex = 0;
+                return !regex.test(l);
+              });
+              return kept.length === 0 ? '' : kept.join('\n');
+            }
+            if (useClipboard || !isRegex) {
+              return src.replace(regex, (m) => {
+                if (wrapMode === 'head') return repText + m;
+                if (wrapMode === 'tail') return m + repText;
+                return repText;
+              });
+            }
+            return replaceTextForGrep(
+              src,
+              {
+                query: op.from,
+                isRegex: true,
+                matchCase: (op.opt & 0x02) !== 0,
+                matchWholeWord: (op.opt & 0x01) !== 0,
+              },
+              op.to,
+              1_000_000,
+              wrapMode
+            ).newText;
+          };
           if (inSelection && context.selection) {
             const norm = normalizeSel(context.selection);
             const selText = buffer.getTextInRange(context.selection, tabSize);
@@ -1541,6 +1575,23 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
               const endPos = buffer.insert(delPos, replaced);
               context.selection = { start: norm.start, end: endPos, isBoxSelect: false };
               context.cursor = endPos;
+              selectionDirty = true;
+              cursorDirty = true;
+              contentDirty = true;
+            }
+          } else if (targetMode === 0x300) {
+            const toDelete: number[] = [];
+            const lineCount = buffer.getLineCount();
+            for (let l = 0; l < lineCount; l++) {
+              regex.lastIndex = 0;
+              if (regex.test(buffer.getLine(l))) {
+                toDelete.push(l);
+              }
+            }
+            if (toDelete.length > 0) {
+              buffer.deleteLines(toDelete);
+              context.selection = null;
+              context.cursor = { line: Math.min(context.cursor.line, Math.max(0, buffer.getLineCount() - 1)), column: 0 };
               selectionDirty = true;
               cursorDirty = true;
               contentDirty = true;
@@ -1583,7 +1634,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'RTrim': applyLineTransform(TextTransform.trimLineEnd); break;
       case 'SortAsc': applyLineTransform(TextTransform.sortLinesAsc); break;
       case 'SortDesc': applyLineTransform(TextTransform.sortLinesDesc); break;
-      case 'Merge': applyLineTransform(TextTransform.removeDuplicateLines); break;
+      case 'Merge': applyLineTransform(TextTransform.mergeAdjacentDuplicateLines); break;
       case 'Jump': {
         const targetLine = Math.max(0, Math.min(buffer.getLineCount() - 1, op.line - 1));
         const targetCol = clampUtf16Col(buffer.getLine(targetLine), op.col - 1);
@@ -1870,10 +1921,13 @@ export function buildMacroWorkerSource(): string {
       if (selection) {
         var norm = normalizeRange(selection);
         var sL = Math.max(0, Math.min(lines.length - 1, norm.start.line));
-        var eL = Math.max(0, Math.min(lines.length - 1, norm.end.line));
+        var eL = Math.max(sL, Math.min(lines.length - 1, norm.end.line));
+        if (!selection.isBoxSelect && eL > sL && norm.end.column === 0) {
+          eL = Math.max(sL, eL - 1);
+        }
         var slice = lines.slice(sL, eL + 1);
         var tr = fn(slice);
-        lines.splice(sL, eL - sL + 1, ...tr);
+        lines = lines.slice(0, sL).concat(tr, lines.slice(eL + 1));
         if (lines.length === 0) lines = [''];
         resetLineEndingsLocal();
         selection = null;
@@ -2730,7 +2784,7 @@ export function buildMacroWorkerSource(): string {
             selection = { start: target.start, end: target.end, isBoxSelect: false };
             var matched = getSelectedTextLocal('\\n');
             var repTxt = useClip ? clipboard : unescapeRepLocal(t, isRe);
-            var replaced = useClip ? repTxt : matched.replace(re, repTxt);
+            var replaced = (useClip || !isRe) ? repTxt : matched.replace(re, repTxt);
             deleteSelectionLocal();
             insertTextLocal(replaced);
           }
@@ -2742,10 +2796,33 @@ export function buildMacroWorkerSource(): string {
         var isRe = (o & 0x04) !== 0;
         var useClip = (o & 0x40) !== 0;
         var inSel = (o & 0x80) !== 0 && !!selection;
+        var targetMode = o & 0x300;
         var re = buildRegexLocal(f, o, true);
         if (re) {
           var repTxt = useClip ? clipboard : unescapeRepLocal(t, isRe);
-          var doRep = function (src) { return useClip ? src.replace(re, function () { return repTxt; }) : src.replace(re, repTxt); };
+          var doRep = function (src) {
+            if (targetMode === 0x300) {
+              var kept = src.split('\\n').filter(function (l) { re.lastIndex = 0; return !re.test(l); });
+              return kept.length === 0 ? '' : kept.join('\\n');
+            }
+            if (useClip || !isRe) {
+              return src.replace(re, function (m) {
+                if (targetMode === 0x100) return repTxt + m;
+                if (targetMode === 0x200) return m + repTxt;
+                return repTxt;
+              });
+            }
+            if (targetMode === 0x100 || targetMode === 0x200) {
+              return src.replace(re, function () {
+                var args = Array.prototype.slice.call(arguments);
+                var m = args[0];
+                var single = buildRegexLocal(f, o, false);
+                var exp = single ? m.replace(single, repTxt) : repTxt;
+                return targetMode === 0x100 ? exp + m : m + exp;
+              });
+            }
+            return src.replace(re, repTxt);
+          };
           if (inSel && selection) {
             var norm = normalizeRange(selection);
             var selTxt = getSelectedTextLocal('\\n');
@@ -2785,7 +2862,7 @@ export function buildMacroWorkerSource(): string {
       RTrim: function () { applyLinesLocal(function (ls) { return ls.map(function (l) { return l.replace(/[ \\t　]+$/, ''); }); }); pushOp({ type: 'RTrim' }); },
       SortAsc: function () { applyLinesLocal(function (ls) { return ls.slice().sort(function (a, b) { return a.localeCompare(b); }); }); pushOp({ type: 'SortAsc' }); },
       SortDesc: function () { applyLinesLocal(function (ls) { return ls.slice().sort(function (a, b) { return b.localeCompare(a); }); }); pushOp({ type: 'SortDesc' }); },
-      Merge: function () { applyLinesLocal(function (ls) { var seen = new Set(); return ls.filter(function (l) { if (seen.has(l)) return false; seen.add(l); return true; }); }); pushOp({ type: 'Merge' }); },
+      Merge: function () { applyLinesLocal(function (ls) { if (ls.length <= 1) return ls.slice(); var res = [ls[0]]; for (var i = 1; i < ls.length; i++) { if (ls[i] !== ls[i - 1]) res.push(ls[i]); } return res; }); pushOp({ type: 'Merge' }); },
       GetSelectedString: function () {
         if (!selection) return '';
         var r = normalizeRange(selection);
@@ -3205,20 +3282,41 @@ export class MacroEngine {
    * サクラエディタの .mac 形式の記述を JavaScript 形式に変換
    */
   public static normalizeMacroScript(script: string): string {
-    const lines = script.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    const clean = script.replace(/^\uFEFF/, '');
+    const lines = clean.split(/\r\n|\r|\n/);
     const convertedLines: string[] = [];
+    let inTemplateLiteral = false;
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('//')) {
-        continue;
+      if (!inTemplateLiteral) {
+        const leadingMatch = rawLine.match(/^(\s*)S_([a-zA-Z0-9_]+)\((.*)\);?\s*$/);
+        if (leadingMatch) {
+          const indent = leadingMatch[1];
+          const cmd = leadingMatch[2];
+          const args = leadingMatch[3];
+          convertedLines.push(`${indent}Editor.${cmd}(${args});`);
+        } else {
+          convertedLines.push(rawLine);
+        }
+      } else {
+        convertedLines.push(rawLine);
       }
 
-      // S_ で始まる単行コマンド呼び出しを Editor.xxx 呼び出しに変換
-      if (/^S_([a-zA-Z0-9_]+)\((.*)\);?$/.test(line)) {
-        convertedLines.push(line.replace(/^S_/, 'Editor.') + (line.endsWith(';') ? '' : ';'));
-      } else {
-        convertedLines.push(line);
+      // 簡易バッククォート追跡（複数行テンプレートリテラル内の行を誤変換しない）
+      let escaped = false;
+      for (let i = 0; i < rawLine.length; i++) {
+        const ch = rawLine[i];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\') {
+          escaped = true;
+          continue;
+        }
+        if (ch === '`') {
+          inTemplateLiteral = !inTemplateLiteral;
+        }
       }
     }
 

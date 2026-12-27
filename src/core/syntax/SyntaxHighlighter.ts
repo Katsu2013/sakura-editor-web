@@ -718,30 +718,41 @@ export class SyntaxHighlighter {
       typeItem.syntaxName === 'Text' ||
       typeItem.syntaxName === 'Markdown';
 
-    // 文字列リテラル・数値の自動強調は、プログラミング言語タイプかつカラー表示 ON の場合のみ有効化
-    const singleStringShow = typeItem.colorSettings?.string?.show !== false;
+    // 文字列リテラル・数値の強調は colorSettings.{string,doubleString,number}.show に従う
+    const singleStringShow = typeItem.colorSettings?.string
+      ? typeItem.colorSettings.string.show !== false
+      : !isPlainDocumentType;
     const doubleStringShow = typeItem.colorSettings?.doubleString
       ? typeItem.colorSettings.doubleString.show !== false
       : singleStringShow;
-    const numberShow = typeItem.colorSettings?.number?.show !== false;
-    const stringDelimiters =
-      !isPlainDocumentType && base?.stringDelimiters
-        ? base.stringDelimiters.filter((d) =>
-            d === "'" ? singleStringShow : d === '"' ? doubleStringShow : singleStringShow || doubleStringShow
-          )
-        : [];
+    const numberShow = typeItem.colorSettings?.number
+      ? typeItem.colorSettings.number.show !== false
+      : !isPlainDocumentType;
+    const defaultStringDelims =
+      base?.stringDelimiters ?? (singleStringShow || doubleStringShow ? ["'", '"'] : []);
+    const stringDelimiters: string[] = [];
+    for (const d of defaultStringDelims) {
+      if (d === "'" && !singleStringShow) continue;
+      if (d === '"' && !doubleStringShow) continue;
+      stringDelimiters.push(d);
+    }
+    if (isPlainDocumentType) {
+      if (singleStringShow && !stringDelimiters.includes("'")) stringDelimiters.push("'");
+      if (doubleStringShow && !stringDelimiters.includes('"')) stringDelimiters.push('"');
+    }
     const multilineStrings =
-      !isPlainDocumentType && (singleStringShow || doubleStringShow) && base?.multilineStrings
+      (singleStringShow || doubleStringShow) && base?.multilineStrings
         ? [...base.multilineStrings]
         : [];
-    const highlightNumbers = !isPlainDocumentType && numberShow;
+    const highlightNumbers = numberShow;
 
     if (
-      isPlainDocumentType &&
       !hasKeywordSet1 &&
       !hasKeywordSets2to10 &&
       !hasRegexKeywords &&
-      !hasCommentStyle
+      !hasCommentStyle &&
+      stringDelimiters.length === 0 &&
+      !highlightNumbers
     ) {
       return undefined;
     }
@@ -794,8 +805,8 @@ export class SyntaxHighlighter {
       }
     }
 
-    // localStorage の最新キーワードセットデータを自動同期 (ユーザーの追加・編集を即時反映)
-    if (typeof window !== 'undefined' && window.localStorage) {
+    // localStorage の最新キーワードセットデータを自動同期 (commonKeywordSets 省略時のみ)
+    if (commonKeywordSets === undefined && typeof window !== 'undefined' && window.localStorage) {
       try {
         const savedKwd = localStorage.getItem('sakura_keyword_sets_data');
         if (savedKwd) {
@@ -920,27 +931,7 @@ export class SyntaxHighlighter {
       const delim = nextState.multilineStringDelimiter;
       const escMode = rule?.stringEscapeMode ?? 'backslash';
       const tokenType: TokenType = delim === '"' ? 'doubleString' : 'string';
-      let scan = i;
-      let foundEnd = -1;
-      if (delim.length === 1) {
-        while (scan < len) {
-          if (escMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
-            scan += 2;
-            continue;
-          }
-          if (text[scan] === delim) {
-            if (escMode === 'double' && scan + 1 < len && text[scan + 1] === delim) {
-              scan += 2;
-              continue;
-            }
-            foundEnd = scan;
-            break;
-          }
-          scan++;
-        }
-      } else {
-        foundEnd = text.indexOf(delim, i);
-      }
+      const foundEnd = SyntaxHighlighter.findClosingDelimiter(text, i, delim, escMode);
 
       if (foundEnd === -1) {
         tokens.push({ type: tokenType, start: i, end: len });
@@ -1087,12 +1078,17 @@ export class SyntaxHighlighter {
         return { tokens, nextState };
       }
 
-      // 3.3. 複数行文字列の判定
+      // 3.3. 複数行文字列の判定 (エスケープ対応)
       let matchedMultiline = false;
       for (const ml of multilineDelims) {
         if (text.startsWith(ml, i)) {
           const start = i;
-          const endIdx = text.indexOf(ml, i + ml.length);
+          const endIdx = SyntaxHighlighter.findClosingDelimiter(
+            text,
+            i + ml.length,
+            ml,
+            stringEscapeMode
+          );
           if (endIdx === -1) {
             tokens.push({ type: 'string', start, end: len });
             nextState.multilineStringDelimiter = ml;
@@ -1229,39 +1225,106 @@ export class SyntaxHighlighter {
         while (i < len && (allowHyphenInWord ? /[a-zA-Z0-9_-]/.test(text[i]) : /[a-zA-Z0-9_]/.test(text[i]))) {
           i++;
         }
-        const rawWord = text.substring(start, i);
+        let end = i;
+        const rawWord = text.substring(start, end);
         const testWord = isCaseSensitive ? rawWord : rawWord.toLowerCase();
 
-        let matchedType: TokenType = 'text';
+        const matchWord = (word: string): TokenType => {
+          if (rule.keywordSets !== undefined) {
+            for (const ks of rule.keywordSets) {
+              const wordToTest = ks.caseSensitive ? word : word.toLowerCase();
+              if (ks.keywords.has(wordToTest)) {
+                return ks.index === 1 ? 'keyword' : (`keyword${ks.index}` as TokenType);
+              }
+            }
+            return 'text';
+          }
+          if (rule.keywords.has(isCaseSensitive ? word : word.toLowerCase())) {
+            return 'keyword';
+          }
+          if (rule.keywords2?.has(isCaseSensitive ? word : word.toLowerCase())) {
+            return 'keyword2';
+          }
+          return 'text';
+        };
 
-        // 1. 強調キーワードセット（buildRuleForType 時に事前ソート済み）
-        if (rule.keywordSets !== undefined) {
-          for (const ks of rule.keywordSets) {
-            const wordToTest = ks.caseSensitive ? rawWord : rawWord.toLowerCase();
-            if (ks.keywords.has(wordToTest)) {
-              matchedType = ks.index === 1 ? 'keyword' : (`keyword${ks.index}` as TokenType);
-              break;
+        let matchedType = matchWord(rawWord);
+
+        // ハイフン許可時に return-1 のような式を単一識別子として飲み込まないよう、先頭セグメントを再判定
+        if (matchedType === 'text' && allowHyphenInWord) {
+          const hyphenPos = rawWord.indexOf('-');
+          if (hyphenPos > 0) {
+            const prefixWord = text.substring(start, start + hyphenPos);
+            const prefixType = matchWord(prefixWord);
+            if (prefixType !== 'text') {
+              matchedType = prefixType;
+              end = start + hyphenPos;
+              i = end;
+            } else {
+              end = start + hyphenPos;
+              i = end;
             }
           }
-        } else {
-          // 2. 後方互換性用 (SyntaxRule 単体を直接渡された場合のみ rule.keywords / rule.keywords2 を参照)
-          if (rule.keywords.has(testWord)) {
-            matchedType = 'keyword';
-          } else if (rule.keywords2?.has(testWord)) {
-            matchedType = 'keyword2';
-          }
         }
+        void testWord;
 
-        tokens.push({ type: matchedType, start, end: i });
+        if (matchedType === 'text') {
+          const prev = tokens.length > 0 ? tokens[tokens.length - 1] : undefined;
+          if (prev && prev.type === 'text' && prev.end === start) {
+            prev.end = end;
+          } else {
+            tokens.push({ type: 'text', start, end });
+          }
+        } else {
+          tokens.push({ type: matchedType, start, end });
+        }
         continue;
       }
 
-      // 3.10. 記号・空白・その他
-      tokens.push({ type: 'text', start: i, end: i + 1 });
+      // 3.10. 記号・空白・その他 (連続する text トークンは結合してアロケーション削減)
+      const prev = tokens.length > 0 ? tokens[tokens.length - 1] : undefined;
+      if (prev && prev.type === 'text' && prev.end === i) {
+        prev.end = i + 1;
+      } else {
+        tokens.push({ type: 'text', start: i, end: i + 1 });
+      }
       i++;
     }
 
     return { tokens, nextState };
+  }
+
+  /**
+   * エスケープシーケンス（backslash / double）を考慮して複数行文字列の閉じ区切り位置を返す
+   */
+  private static findClosingDelimiter(
+    text: string,
+    startIndex: number,
+    delim: string,
+    escMode: 'backslash' | 'double' | 'none'
+  ): number {
+    const len = text.length;
+    let scan = startIndex;
+    while (scan < len) {
+      if (escMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
+        scan += 2;
+        continue;
+      }
+      if (delim.length === 1 ? text[scan] === delim : text.startsWith(delim, scan)) {
+        if (
+          escMode === 'double' &&
+          delim.length === 1 &&
+          scan + 1 < len &&
+          text[scan + 1] === delim
+        ) {
+          scan += 2;
+          continue;
+        }
+        return scan;
+      }
+      scan++;
+    }
+    return -1;
   }
 
   private static isAsciiDigit(code: number): boolean {
@@ -1492,27 +1555,7 @@ export class SyntaxHighlighter {
     if (multilineStringDelimiter) {
       const delim = multilineStringDelimiter;
       const escMode = rule?.stringEscapeMode ?? 'backslash';
-      let foundEnd = -1;
-      if (delim.length === 1) {
-        let scan = i;
-        while (scan < len) {
-          if (escMode === 'backslash' && text[scan] === '\\' && scan + 1 < len) {
-            scan += 2;
-            continue;
-          }
-          if (text[scan] === delim) {
-            if (escMode === 'double' && scan + 1 < len && text[scan + 1] === delim) {
-              scan += 2;
-              continue;
-            }
-            foundEnd = scan;
-            break;
-          }
-          scan++;
-        }
-      } else {
-        foundEnd = text.indexOf(delim, i);
-      }
+      const foundEnd = SyntaxHighlighter.findClosingDelimiter(text, i, delim, escMode);
 
       if (foundEnd === -1) {
         return { multilineStringDelimiter };
@@ -1564,12 +1607,17 @@ export class SyntaxHighlighter {
         return {};
       }
 
-      // 複数行文字列
+      // 複数行文字列 (エスケープ対応)
       let matchedMultiline = false;
       for (let m = 0; m < multilineDelims.length; m++) {
         const ml = multilineDelims[m];
         if (text.startsWith(ml, i)) {
-          const endIdx = text.indexOf(ml, i + ml.length);
+          const endIdx = SyntaxHighlighter.findClosingDelimiter(
+            text,
+            i + ml.length,
+            ml,
+            stringEscapeMode
+          );
           if (endIdx === -1) {
             return { multilineStringDelimiter: ml };
           }

@@ -941,4 +941,58 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
       macros.add(entry.macroName.toLowerCase());
     }
   });
+
+  it('preserves trailing whitespace and outer quotes in INI values, handles nInts-only & -1 keyword index, and round-trips Edit flags (S29)', () => {
+    const ini = [
+      '[Format]',
+      'szInyouKigou=> ',
+      'szDateFormat="yyyy/MM/dd"',
+      '[Edit]',
+      'bCopyLineWhenNoSelection=0',
+      'bConvertEolOnPaste=1',
+    ].join('\r\n');
+    const parsed = SakuraIni.parseCommonSettingsFromIni(ini);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.settings.format.quoteString).toBe('> ');
+      expect(parsed.settings.format.dateFormat).toBe('"yyyy/MM/dd"');
+      expect(parsed.settings.edit.copyLineWhenNoSelection).toBe(false);
+      expect(parsed.settings.edit.convertEolOnPaste).toBe(true);
+
+      const reExported = SakuraIni.exportCommonSettingsToIni(parsed.settings);
+      expect(reExported).toContain('bCopyLineWhenNoSelection=0\r\n');
+      expect(reExported).toContain('bConvertEolOnPaste=1\r\n');
+    }
+
+    // nInts-only type section must be recognized and explicit -1 keyword index must clear base keywordSet1
+    const cppBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-cpp')!;
+    expect(cppBase.keywordSet1).toBe('C/C++');
+    const nIntsOnly = '[Types]\r\nnInts=2,96,0,8,-1,-1,0,1,1,0,0,0\r\n';
+    const parsedType = SakuraIni.parseTypeSettingFromIni(nIntsOnly, cppBase);
+    expect(parsedType).not.toBeNull();
+    expect(parsedType!.wrapConfig.wrapColumn).toBe(96);
+    expect(parsedType!.wrapConfig.tabSize).toBe(8);
+    expect(parsedType!.keywordSet1).toBe('');
+    expect(parsedType!.keywordSets2to10?.[0]).toBe('');
+    expect(cppBase.stringEndLine).toBe(false);
+  });
+
+  it('parses trailing + shortcuts and avoids bloating unboundKeys with non-default 0 slots (C54)', () => {
+    expect(parseShortcutToSakuraVk('+')).toEqual({ vkCode: 0x00bb, keyLabel: ';', modIndex: 1 });
+    expect(parseShortcutToSakuraVk('Ctrl++')).toEqual({ vkCode: 0x00bb, keyLabel: ';', modIndex: 3 });
+
+    const keyFile = [
+      '// テキストエディタキー設定 Ver2 Count=2',
+      '',
+      '[KeyBind]',
+      'KeyBind[000]=004E,0,0,FileNew,0,0,0,0,0,N',
+      'KeyBind[001]=0053,0,0,FileSave,0,0,0,0,0,S',
+    ].join('\r\n');
+
+    const detailed = SakuraIni.parseKeyBindingsDetailed(keyFile);
+    expect(detailed).not.toBeNull();
+    // On N row: none of the other 7 modifier slots are known defaults -> none added
+    // On S row: only Shift+Ctrl+S (save-as) and Ctrl+Alt+S (wrap-col) are known defaults
+    expect(detailed!.unboundKeys).toEqual(['Shift+Ctrl+S', 'Ctrl+Alt+S']);
+  });
 });
