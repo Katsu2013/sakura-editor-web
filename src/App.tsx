@@ -994,7 +994,7 @@ export const App: React.FC = () => {
       }
     }
     return map;
-  }, [showKeywordHelp, commonSettings.helper.useKeywordHelp, commonSettings.helper.keywordHelpDictPath]);
+  }, [showKeywordHelp, commonSettings.helper.useKeywordHelp]);
 
   const activeKeywordHelp = useMemo(() => {
     if (!keywordHelpLookup) return null;
@@ -1502,7 +1502,7 @@ export const App: React.FC = () => {
     try {
       await navigator.clipboard.writeText(parts.join(''));
     } catch {}
-  }, [currentDoc, activeTypeSetting]);
+  }, [currentDoc, activeSelection, activeTypeSetting]);
 
   // 矩形貼り付け
   const handleBoxPaste = useCallback(async () => {
@@ -2267,8 +2267,13 @@ export const App: React.FC = () => {
     maxUndoRef.current = commonSettings.edit.maxUndoCount;
   }, [commonSettings.edit.maxUndoCount]);
 
-  // 起動時に IndexedDB から前回終了時の全タブ・編集内容を自動復元
+  // 起動時に IndexedDB から前回終了時の全タブ・編集内容を自動復元（persistSession !== false の場合のみ）
+  const persistSessionInitialRef = useRef<boolean>(commonSettings.file.persistSession !== false);
   useEffect(() => {
+    if (!persistSessionInitialRef.current) {
+      sessionRestoredRef.current = true;
+      return;
+    }
     let cancelled = false;
     SessionStore.loadSession()
       .then((session) => {
@@ -2386,7 +2391,7 @@ export const App: React.FC = () => {
   const lastSavedContentSigRef = useRef(sessionContentSig);
 
   useEffect(() => {
-    if (!sessionRestoredRef.current) return;
+    if (!sessionRestoredRef.current || commonSettings.file.persistSession === false) return;
     const isContentChanged = lastSavedContentSigRef.current !== sessionContentSig;
     const delayMs = isContentChanged ? 400 : 2500;
     const timer = window.setTimeout(() => {
@@ -2402,12 +2407,12 @@ export const App: React.FC = () => {
       });
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [sessionContentSig, tabs, activeTabId, splitMode, buildSessionSnapshot, showStatusNotification]);
+  }, [sessionContentSig, tabs, activeTabId, splitMode, commonSettings.file.persistSession, buildSessionSnapshot, showStatusNotification]);
 
   // ブラウザ終了・タブ非表示・リロード直前に即時フラッシュ保存
   useEffect(() => {
     const flushNow = () => {
-      if (!sessionRestoredRef.current) return;
+      if (!sessionRestoredRef.current || commonSettingsRef.current.file.persistSession === false) return;
       void SessionStore.saveSession(buildSessionSnapshot());
     };
     const handleVisibilityChange = () => {
@@ -2496,23 +2501,23 @@ export const App: React.FC = () => {
   };
 
   // 共通設定のデフォルト新規文字コード・改行コード解決
-  const getDefaultNewDocEncoding = (): CharacterEncoding => {
+  const getDefaultNewDocEncoding = useCallback((): CharacterEncoding => {
     const base = commonSettings.file.defaultEncoding;
     if (base === 'UTF-8' && commonSettings.file.defaultBom) return 'UTF-8-BOM';
     return base;
-  };
-  const getDefaultNewDocLineEnding = (): LineEnding => commonSettings.file.defaultLineEnding || 'CRLF';
+  }, [commonSettings.file.defaultEncoding, commonSettings.file.defaultBom]);
+  const getDefaultNewDocLineEnding = useCallback((): LineEnding => commonSettings.file.defaultLineEnding || 'CRLF', [commonSettings.file.defaultLineEnding]);
 
   // タイプ別設定のデフォルト文字コード・改行コード解決（未設定・UTF-7等の未サポート時は共通設定へフォールバック）
-  const resolveTypeDefaultEncoding = (typeItem?: TypeSettingItem): CharacterEncoding => {
+  const resolveTypeDefaultEncoding = useCallback((typeItem?: TypeSettingItem): CharacterEncoding => {
     if (!typeItem || typeItem.defaultCodetype === undefined) return getDefaultNewDocEncoding();
     const mapped = CharEncoding.sakuraCodeTypeToEncoding(
       typeItem.defaultCodetype,
       !!typeItem.defaultBom
     );
     return mapped ?? getDefaultNewDocEncoding();
-  };
-  const resolveTypeDefaultLineEnding = (typeItem?: TypeSettingItem): LineEnding => {
+  }, [getDefaultNewDocEncoding]);
+  const resolveTypeDefaultLineEnding = useCallback((typeItem?: TypeSettingItem): LineEnding => {
     if (!typeItem || typeItem.defaultEoltype === undefined) return getDefaultNewDocLineEnding();
     switch (typeItem.defaultEoltype) {
       case 1: return 'CRLF';
@@ -2520,7 +2525,7 @@ export const App: React.FC = () => {
       case 3: return 'LF';
       default: return getDefaultNewDocLineEnding();
     }
-  };
+  }, [getDefaultNewDocLineEnding]);
 
   // 新規作成
   const handleNew = () => {
@@ -2951,7 +2956,7 @@ export const App: React.FC = () => {
     setTabs((prev) => [...prev, newDoc]);
     setActiveTabId(newId);
     setActiveTypeId('type-cpp');
-  }, [currentDoc, tabs, typeSettingsList, detectTypeFromFilename, setActiveTypeId]);
+  }, [currentDoc, tabs, typeSettingsList, detectTypeFromFilename, setActiveTypeId, resolveTypeDefaultEncoding, resolveTypeDefaultLineEnding]);
 
   // ファイルを開く (C29: ASCII のみファイル時は共通設定の既定文字コードを引き継ぐ / S10: hasBom 保持 / P22: 2MB超ハンドル付ファイルは rawBytes 常駐回避)
   const handleOpen = useCallback(async () => {
@@ -4212,11 +4217,15 @@ export const App: React.FC = () => {
       showStatusNotification('ビューモード（読み取り専用）のためマクロ編集は実行できません');
       return;
     }
+    // 低2: クリップボード参照 API を含むマクロの場合のみクリップボードを読み取る
     let clipboardText = '';
-    try {
-      clipboardText = await navigator.clipboard.readText();
-    } catch {
-      // クリップボード読み取り未許可環境でも実行継続
+    const mayReadClipboard = /\b(Paste|GetClipboard|S_Paste|S_GetClipboard|Replace|ReplaceAll)\b/i.test(script);
+    if (mayReadClipboard) {
+      try {
+        clipboardText = await navigator.clipboard.readText();
+      } catch {
+        // クリップボード読み取り未許可環境でも実行継続
+      }
     }
     try {
       pushUndoState();
@@ -4295,7 +4304,8 @@ export const App: React.FC = () => {
     const preview = script.length > 300 ? `${script.slice(0, 300)}\n...(以下省略)` : script;
     const confirmed = window.confirm(
       `登録マクロ「${macro.name || macro.id}」を実行しますか？\n\n` +
-        `※隔離サンドボックス（ストレージ・外部通信遮断）で実行され、現在の文書にのみ作用します。\n\n` +
+        `※隔離サンドボックス（ストレージ・外部通信遮断）で実行され、現在の文書にのみ作用します。\n` +
+        `※マクロがクリップボードの読み取り・書き換えを行う場合があります。\n\n` +
         `--- スクリプト先頭 ---\n${preview}`
     );
     if (!confirmed) return;

@@ -1383,3 +1383,37 @@ describe('MacroEngine', () => {
     expect(norm).toContain('Editor.ReDraw(0);');
   });
 });
+
+describe('MacroEngine host growth limits (低1)', () => {
+  it('blocks excessive document growth from repeated DuplicateLine / Paste / non-regex ReplaceAll', () => {
+    const bigLine = 'a'.repeat(60000);
+    const buffer = new TextBuffer(bigLine, 'CRLF');
+    const ctx = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: () => {},
+      setSelection: () => {},
+      triggerChange: () => {},
+      clipboardText: 'x'.repeat(200000),
+    };
+
+    // Repeated Paste exceeding 1,000,000 chars total growth
+    expect(() =>
+      replayMacroOps(
+        Array.from({ length: 6 }, () => ({ type: 'Paste' as const })),
+        ctx
+      )
+    ).toThrow(/上限/);
+
+    // Non-regex ReplaceAll expanding small pattern into >1,000,000 chars
+    const buf2 = new TextBuffer('a'.repeat(200), 'CRLF');
+    expect(() =>
+      replayMacroOps(
+        [{ type: 'ReplaceAll', from: 'a', to: 'B'.repeat(10000), opt: 0 }],
+        { ...ctx, buffer: buf2, clipboardText: '' }
+      )
+    ).toThrow(/上限/);
+  });
+});

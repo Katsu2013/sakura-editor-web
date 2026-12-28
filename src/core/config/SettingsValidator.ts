@@ -403,6 +403,7 @@ export function sanitizeCommonSettings(
       alertOnExclusiveLockError: asBool(f.alertOnExclusiveLockError, def.file.alertOnExclusiveLockError),
       autoSave: asBool(f.autoSave, def.file.autoSave),
       autoSaveIntervalMinutes: asNumber(f.autoSaveIntervalMinutes, def.file.autoSaveIntervalMinutes, 1, 1440),
+      persistSession: asBool(f.persistSession, def.file.persistSession ?? true),
       monitorFileUpdate: asBool(f.monitorFileUpdate, def.file.monitorFileUpdate),
       autoReloadModified: asBool(f.autoReloadModified, def.file.autoReloadModified),
       openDialogOnCloseOpen: asBool(f.openDialogOnCloseOpen, def.file.openDialogOnCloseOpen),

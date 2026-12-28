@@ -117,6 +117,8 @@ export interface CommonSettingsModel {
     alertOnExclusiveLockError: boolean;
     autoSave: boolean;
     autoSaveIntervalMinutes: number;
+    /** 中1: IndexedDB セッション永続化（全タブ本文・カーソル・分割状態をブラウザ再起動後に復元） */
+    persistSession?: boolean;
     monitorFileUpdate: boolean;
     autoReloadModified: boolean;
     openDialogOnCloseOpen: boolean;
@@ -471,6 +473,7 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     alertOnExclusiveLockError: true,
     autoSave: false,
     autoSaveIntervalMinutes: 5,
+    persistSession: true,
     monitorFileUpdate: true,
     autoReloadModified: false,
     openDialogOnCloseOpen: false,

@@ -662,6 +662,19 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
   let clipboard = context.clipboardText ?? '';
   let messageCount = 0;
 
+  // 低1: ホスト適用側の累積文書増加文字数上限 (DuplicateLine / Paste / ReplaceAll の肥大化攻撃・フリーズ防止)
+  const MAX_HOST_GROWTH_CHARS = 1_000_000;
+  let totalGrowthChars = 0;
+  const assertGrowthWithinLimit = (addedChars: number, opName: string) => {
+    if (addedChars <= 0) return;
+    totalGrowthChars += addedChars;
+    if (totalGrowthChars > MAX_HOST_GROWTH_CHARS) {
+      throw new Error(
+        `マクロの適用による累積文字数増加が上限（${MAX_HOST_GROWTH_CHARS.toLocaleString()}文字）を超えました（${opName}）。`
+      );
+    }
+  };
+
   let cursorDirty = false;
   let selectionDirty = false;
   let contentDirty = false;
@@ -1201,6 +1214,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'DuplicateLine': {
         const l = context.cursor.line;
         const lineText = buffer.getLine(l);
+        assertGrowthWithinLimit(lineText.length + eol.length, 'DuplicateLine');
         const lineEndingToPreserve =
           l < buffer.getLineCount() - 1
             ? buffer.getLineEnding(l)
@@ -1469,6 +1483,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       }
       case 'Paste': {
         if (clipboard) {
+          assertGrowthWithinLimit(clipboard.length, 'Paste');
           let pos = clampPosToCharBoundary(context.cursor);
           if (context.selection) pos = deleteCurrentSelection();
           const newPos = buffer.insert(pos, clipboard);
@@ -1547,10 +1562,24 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
               return kept.length === 0 ? '' : kept.join('\n');
             }
             if (useClipboard || !isRegex) {
+              let growth = 0;
               return src.replace(regex, (m) => {
-                if (wrapMode === 'head') return repText + m;
-                if (wrapMode === 'tail') return m + repText;
-                return repText;
+                const nextPart =
+                  wrapMode === 'head'
+                    ? repText + m
+                    : wrapMode === 'tail'
+                    ? m + repText
+                    : repText;
+                const delta = nextPart.length - m.length;
+                if (delta > 0) {
+                  growth += delta;
+                  if (totalGrowthChars + growth > MAX_HOST_GROWTH_CHARS) {
+                    throw new Error(
+                      `マクロの適用による累積文字数増加が上限（${MAX_HOST_GROWTH_CHARS.toLocaleString()}文字）を超えました（ReplaceAll）。`
+                    );
+                  }
+                }
+                return nextPart;
               });
             }
             return replaceTextForGrep(
@@ -1571,6 +1600,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
             const selText = buffer.getTextInRange(context.selection, tabSize);
             const replaced = doReplace(selText);
             if (replaced !== selText) {
+              assertGrowthWithinLimit(replaced.length - selText.length, 'ReplaceAll');
               const delPos = deleteCurrentSelection();
               const endPos = buffer.insert(delPos, replaced);
               context.selection = { start: norm.start, end: endPos, isBoxSelect: false };
@@ -1600,6 +1630,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
             const full = buffer.getText('LF');
             const replaced = doReplace(full);
             if (replaced !== full) {
+              assertGrowthWithinLimit(replaced.length - full.length, 'ReplaceAll');
               buffer.setText(replaced.replace(/\n/g, eol));
               context.selection = null;
               context.cursor = { line: Math.min(context.cursor.line, buffer.getLineCount() - 1), column: 0 };

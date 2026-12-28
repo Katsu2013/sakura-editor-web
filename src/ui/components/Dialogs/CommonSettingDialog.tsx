@@ -10,6 +10,7 @@ import {
 } from '../../../core/config/CommonSettingsModel';
 import { ALL_COMMANDS } from './CommandListDialog';
 import { PlatformService, type BackupItem } from '../../../core/platform/PlatformService';
+import { SessionStore } from '../../../core/storage/SessionStore';
 import { SakuraIni } from '../../../core/config/SakuraIni';
 import { normalizeShortcutCombo } from '../../../core/config/SakuraFunctionCodes';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
@@ -2524,6 +2525,34 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </div>
                       <div style={{ fontSize: '10px', color: '#666' }}>
                         ※自動保存データはブラウザ内ストレージ（平文）に最大10件・7日間・1件25万文字/合計100万文字（約2MB）まで保持され、起動時に復元できます。機密情報の編集時はオフを推奨します。
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                        <label style={{ display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={data.file.persistSession !== false}
+                            onChange={(e) =>
+                              setData({ ...data, file: { ...data.file, persistSession: e.target.checked } })
+                            }
+                          />
+                          <span style={{ marginLeft: '4px' }}>前回終了時の作業セッションを復元・保存する (IndexedDB)</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          style={{ marginLeft: 'auto' }}
+                          onClick={async () => {
+                            if (window.confirm('ブラウザ内に保存されている作業セッション（IndexedDB）をすべて消去しますか？')) {
+                              await SessionStore.clearSession();
+                              alert('保存済みセッションを消去しました。');
+                            }
+                          }}
+                        >
+                          セッションを消去
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '10px', color: '#666' }}>
+                        ※セッション永続化が有効な場合、開いている全タブ（未保存内容含む）が IndexedDB に平文で自動保存されます（最大50タブ・合計5,000万文字）。共有 PC や機密データではオフおよび消去を推奨します。
                       </div>
                       <label style={{ display: 'flex', alignItems: 'center' }}>
                         <input
