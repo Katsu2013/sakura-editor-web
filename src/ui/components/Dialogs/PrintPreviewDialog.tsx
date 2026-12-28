@@ -217,7 +217,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
           className="sakura-dialog-btn"
         >
-          前のページ(P)
+          前のページ(B)
         </button>
         <button
           disabled={safeCurrentPage >= totalPages}

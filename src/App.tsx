@@ -366,8 +366,34 @@ export const App: React.FC = () => {
   });
   const [isRecoveryOpen, setIsRecoveryOpen] = useState<boolean>(() => recoveryItems.length > 0);
 
-  // 画面分割状態 (none, vertical, horizontal, quad) & 分割ペイン間のスクロール同期値
+  // 画面分割状態 (none, vertical, horizontal, quad) & 分割比率・スクロール同期値
   const [splitMode, setSplitMode] = useState<'none' | 'vertical' | 'horizontal' | 'quad'>('none');
+  const [splitRatioX, setSplitRatioX] = useState<number>(0.5);
+  const [splitRatioY, setSplitRatioY] = useState<number>(0.5);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const startSplitDrag = useCallback(
+    (axis: 'x' | 'y') => (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const rect = splitContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      const onMove = (ev: MouseEvent) => {
+        if (axis === 'x') {
+          const next = Math.min(0.85, Math.max(0.15, (ev.clientX - rect.left) / rect.width));
+          setSplitRatioX(next);
+        } else {
+          const next = Math.min(0.85, Math.max(0.15, (ev.clientY - rect.top) / rect.height));
+          setSplitRatioY(next);
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    []
+  );
   // §5.1.2: アクティブ分割ペイン追跡 (1..4)
   const [activePaneIndex, setActivePaneIndex] = useState<1 | 2 | 3 | 4>(1);
   const [paneScrolls, setPaneScrolls] = useState({
@@ -5957,6 +5983,8 @@ export const App: React.FC = () => {
       {effectiveFnKeyShow && effectiveFnKeyPos === 'top' && (
         <FunctionKeyBar
           onExecuteCommand={handleExecuteCommand}
+          keyBindings={commonSettings.keyBindings}
+          multiKeyBindings={commonSettings.multiKeyBindings}
           position="top"
           groupCount={commonSettings.window.fnKeyGroupCount}
         />
@@ -5994,6 +6022,10 @@ export const App: React.FC = () => {
           equalWidth={commonSettings.tabbar.equalWidth}
           multiLine={commonSettings.tabbar.multiLine}
           mouseWheelSwitch={commonSettings.tabbar.mouseWheelSwitch}
+          fontName={commonSettings.tabbar.fontName}
+          showIcon={commonSettings.tabbar.showIcon}
+          customContextMenu={commonSettings.custMenu.menus[2]}
+          onExecuteCommand={handleExecuteCommand}
           position="top"
         />
       )}
@@ -6017,6 +6049,7 @@ export const App: React.FC = () => {
 
         {/* エディタ分割コンテナ */}
         <div
+          ref={splitContainerRef}
           style={{
             flexGrow: 1,
             display: 'flex',
@@ -6028,8 +6061,8 @@ export const App: React.FC = () => {
           {splitMode === 'quad' ? (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
               {/* 上段 (Pane 1 & Pane 2) */}
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
-                <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+              <div style={{ flex: splitRatioY, display: 'flex', flexDirection: 'row', overflow: 'hidden', minHeight: 0 }}>
+                <div style={{ flex: splitRatioX, position: 'relative', overflow: 'hidden', minWidth: 0 }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-1`}
                     isActivePane={effectivePane === 1}
@@ -6044,6 +6077,9 @@ export const App: React.FC = () => {
                     rulerTextGap={commonSettings.window.rulerTextGap}
                     lineNumTextGap={commonSettings.window.lineNumTextGap}
                     stopWordEnd={commonSettings.general.stopWordEnd}
+                    noCursorMoveOnActivate={commonSettings.general.noCursorMoveOnActivate}
+                    stopParagraphEnd={commonSettings.general.stopParagraphEnd}
+                    wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
@@ -6112,8 +6148,8 @@ export const App: React.FC = () => {
                     }
                   />
                 </div>
-                <div style={{ backgroundColor: '#808080', width: '4px', cursor: 'col-resize', zIndex: 5 }} />
-                <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+                <div style={{ backgroundColor: '#808080', width: '4px', cursor: 'col-resize', zIndex: 5 }} onMouseDown={startSplitDrag('x')} onDoubleClick={() => setSplitRatioX(0.5)} title="ドラッグで分割比率を変更（ダブルクリックで均等）" />
+                <div style={{ flex: 1 - splitRatioX, position: 'relative', overflow: 'hidden', minWidth: 0 }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-2`}
                     isActivePane={effectivePane === 2}
@@ -6128,6 +6164,9 @@ export const App: React.FC = () => {
                     rulerTextGap={commonSettings.window.rulerTextGap}
                     lineNumTextGap={commonSettings.window.lineNumTextGap}
                     stopWordEnd={commonSettings.general.stopWordEnd}
+                    noCursorMoveOnActivate={commonSettings.general.noCursorMoveOnActivate}
+                    stopParagraphEnd={commonSettings.general.stopParagraphEnd}
+                    wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
@@ -6199,11 +6238,11 @@ export const App: React.FC = () => {
               </div>
 
               {/* 水平スプリッター */}
-              <div style={{ backgroundColor: '#808080', height: '4px', cursor: 'row-resize', zIndex: 5 }} />
+              <div style={{ backgroundColor: '#808080', height: '4px', cursor: 'row-resize', zIndex: 5 }} onMouseDown={startSplitDrag('y')} onDoubleClick={() => setSplitRatioY(0.5)} title="ドラッグで分割比率を変更（ダブルクリックで均等）" />
 
               {/* 下段 (Pane 3 & Pane 4) */}
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
-                <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+              <div style={{ flex: 1 - splitRatioY, display: 'flex', flexDirection: 'row', overflow: 'hidden', minHeight: 0 }}>
+                <div style={{ flex: splitRatioX, position: 'relative', overflow: 'hidden', minWidth: 0 }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-3`}
                     isActivePane={effectivePane === 3}
@@ -6218,6 +6257,9 @@ export const App: React.FC = () => {
                     rulerTextGap={commonSettings.window.rulerTextGap}
                     lineNumTextGap={commonSettings.window.lineNumTextGap}
                     stopWordEnd={commonSettings.general.stopWordEnd}
+                    noCursorMoveOnActivate={commonSettings.general.noCursorMoveOnActivate}
+                    stopParagraphEnd={commonSettings.general.stopParagraphEnd}
+                    wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
@@ -6286,8 +6328,8 @@ export const App: React.FC = () => {
                     }
                   />
                 </div>
-                <div style={{ backgroundColor: '#808080', width: '4px', cursor: 'col-resize', zIndex: 5 }} />
-                <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+                <div style={{ backgroundColor: '#808080', width: '4px', cursor: 'col-resize', zIndex: 5 }} onMouseDown={startSplitDrag('x')} onDoubleClick={() => setSplitRatioX(0.5)} title="ドラッグで分割比率を変更（ダブルクリックで均等）" />
+                <div style={{ flex: 1 - splitRatioX, position: 'relative', overflow: 'hidden', minWidth: 0 }}>
                   <EditorView
                     key={`${currentDoc.id}-quad-4`}
                     isActivePane={effectivePane === 4}
@@ -6302,6 +6344,9 @@ export const App: React.FC = () => {
                     rulerTextGap={commonSettings.window.rulerTextGap}
                     lineNumTextGap={commonSettings.window.lineNumTextGap}
                     stopWordEnd={commonSettings.general.stopWordEnd}
+                    noCursorMoveOnActivate={commonSettings.general.noCursorMoveOnActivate}
+                    stopParagraphEnd={commonSettings.general.stopParagraphEnd}
+                    wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
@@ -6375,7 +6420,7 @@ export const App: React.FC = () => {
           ) : (
             <>
               {/* ペイン 1 */}
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
+              <div style={{ flex: splitMode === 'vertical' ? splitRatioX : splitMode === 'horizontal' ? splitRatioY : 1, display: 'flex', flexDirection: 'row', overflow: 'hidden', minWidth: 0, minHeight: 0 }}>
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
                   <EditorView
                     key={currentDoc.id}
@@ -6391,6 +6436,9 @@ export const App: React.FC = () => {
                     rulerTextGap={commonSettings.window.rulerTextGap}
                     lineNumTextGap={commonSettings.window.lineNumTextGap}
                     stopWordEnd={commonSettings.general.stopWordEnd}
+                    noCursorMoveOnActivate={commonSettings.general.noCursorMoveOnActivate}
+                    stopParagraphEnd={commonSettings.general.stopParagraphEnd}
+                    wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
@@ -6486,6 +6534,9 @@ export const App: React.FC = () => {
               {splitMode !== 'none' && (
                 <>
                   <div
+                    onMouseDown={startSplitDrag(splitMode === 'vertical' ? 'x' : 'y')}
+                    onDoubleClick={() => (splitMode === 'vertical' ? setSplitRatioX(0.5) : setSplitRatioY(0.5))}
+                    title="ドラッグで分割比率を変更（ダブルクリックで均等）"
                     style={{
                       backgroundColor: '#808080',
                       width: splitMode === 'vertical' ? '4px' : '100%',
@@ -6494,7 +6545,7 @@ export const App: React.FC = () => {
                       zIndex: 5,
                     }}
                   />
-                  <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+                  <div style={{ flex: splitMode === 'vertical' ? 1 - splitRatioX : 1 - splitRatioY, position: 'relative', overflow: 'hidden', minWidth: 0, minHeight: 0 }}>
                     <EditorView
                       key={`${currentDoc.id}-split-pane`}
                       isActivePane={effectivePane === 2}
@@ -6509,6 +6560,9 @@ export const App: React.FC = () => {
                       rulerTextGap={commonSettings.window.rulerTextGap}
                       lineNumTextGap={commonSettings.window.lineNumTextGap}
                       stopWordEnd={commonSettings.general.stopWordEnd}
+                      noCursorMoveOnActivate={commonSettings.general.noCursorMoveOnActivate}
+                      stopParagraphEnd={commonSettings.general.stopParagraphEnd}
+                      wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                       enableBoxSelect={commonSettings.edit.enableBoxSelect}
                       useCompletion={commonSettings.helper.useCompletion}
                       compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
@@ -6622,6 +6676,10 @@ export const App: React.FC = () => {
           equalWidth={commonSettings.tabbar.equalWidth}
           multiLine={commonSettings.tabbar.multiLine}
           mouseWheelSwitch={commonSettings.tabbar.mouseWheelSwitch}
+          fontName={commonSettings.tabbar.fontName}
+          showIcon={commonSettings.tabbar.showIcon}
+          customContextMenu={commonSettings.custMenu.menus[2]}
+          onExecuteCommand={handleExecuteCommand}
           position="bottom"
         />
       )}
@@ -6675,6 +6733,8 @@ export const App: React.FC = () => {
       {effectiveFnKeyShow && effectiveFnKeyPos !== 'top' && (
         <FunctionKeyBar
           onExecuteCommand={handleExecuteCommand}
+          keyBindings={commonSettings.keyBindings}
+          multiKeyBindings={commonSettings.multiKeyBindings}
           position="bottom"
           groupCount={commonSettings.window.fnKeyGroupCount}
         />

@@ -58,6 +58,9 @@ interface EditorViewProps {
   rulerTextGap?: number;
   lineNumTextGap?: number;
   stopWordEnd?: boolean;
+  noCursorMoveOnActivate?: boolean;
+  stopParagraphEnd?: boolean;
+  wordWrapByPunctuation?: boolean;
   enableBoxSelect?: boolean;
   useCompletion?: boolean;
   compFromCurrentDoc?: boolean;
@@ -148,9 +151,10 @@ const SYNTAX_KEYWORDS: Record<string, string[]> = {
 /**
  * サクラエディタ準拠の文字種クラス判定（英数字・ひらがな・カタカナ・半角カナ・漢字・空白・記号）
  */
-function getSakuraWordCharClass(ch: string): string {
+function getSakuraWordCharClass(ch: string, wordWrapByPunctuation = false): string {
   if (!ch) return 'none';
   if (ch === ' ' || ch === '\t' || ch === '\u3000') return 'space';
+  if (wordWrapByPunctuation && '、。，．！？'.includes(ch)) return 'punct';
   const code = ch.charCodeAt(0);
   if (
     (code >= 0x30 && code <= 0x39) ||
@@ -193,7 +197,7 @@ function findSakuraWordBounds(lineText: string, col: number): { start: number; e
   return { start, end };
 }
 
-export const EditorView: React.FC<EditorViewProps> = ({
+export const EditorView: React.FC<EditorViewProps> = React.memo(({
   buffer,
   settings,
   cursor,
@@ -218,6 +222,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
   rulerTextGap = 0,
   lineNumTextGap = 0,
   stopWordEnd = false,
+  noCursorMoveOnActivate = false,
+  stopParagraphEnd = false,
+  wordWrapByPunctuation = false,
   enableBoxSelect = true,
   useCompletion = true,
   compFromCurrentDoc = true,
@@ -1796,24 +1803,25 @@ export const EditorView: React.FC<EditorViewProps> = ({
       let line = curCursor.line;
       let col = curCursor.column;
       const lineText = curBuffer.getLine(line);
+      const charClass = (ch: string) => getSakuraWordCharClass(ch, wordWrapByPunctuation);
 
       if (direction === 'left') {
         if (col > 0) {
           if (stopWordEnd) {
             // §5.3: 単語の末尾に止まる
-            while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === 'space') col--;
+            while (col > 0 && charClass(lineText[col - 1]) === 'space') col--;
             if (col > 0) {
-              const cls = getSakuraWordCharClass(lineText[col - 1]);
-              while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === cls) col--;
+              const cls = charClass(lineText[col - 1]);
+              while (col > 0 && charClass(lineText[col - 1]) === cls) col--;
             }
-            while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === 'space') col--;
+            while (col > 0 && charClass(lineText[col - 1]) === 'space') col--;
           } else {
             col--;
-            while (col > 0 && getSakuraWordCharClass(lineText[col]) === 'space') col--;
-            const cls = getSakuraWordCharClass(lineText[col]);
-            while (col > 0 && getSakuraWordCharClass(lineText[col - 1]) === cls) col--;
+            while (col > 0 && charClass(lineText[col]) === 'space') col--;
+            const cls = charClass(lineText[col]);
+            while (col > 0 && charClass(lineText[col - 1]) === cls) col--;
           }
-        } else if (line > 0) {
+        } else if (line > 0 && !(stopParagraphEnd && lineText.length > 0)) {
           line--;
           col = curBuffer.getLine(line).length;
         }
@@ -1821,17 +1829,17 @@ export const EditorView: React.FC<EditorViewProps> = ({
         if (col < lineText.length) {
           if (stopWordEnd) {
             // §5.3: 単語の末尾に止まる
-            while (col < lineText.length && getSakuraWordCharClass(lineText[col]) === 'space') col++;
+            while (col < lineText.length && charClass(lineText[col]) === 'space') col++;
             if (col < lineText.length) {
-              const cls = getSakuraWordCharClass(lineText[col]);
-              while (col < lineText.length && getSakuraWordCharClass(lineText[col]) === cls) col++;
+              const cls = charClass(lineText[col]);
+              while (col < lineText.length && charClass(lineText[col]) === cls) col++;
             }
           } else {
-            const cls = getSakuraWordCharClass(lineText[col]);
-            while (col < lineText.length && getSakuraWordCharClass(lineText[col]) === cls) col++;
-            while (col < lineText.length && getSakuraWordCharClass(lineText[col]) === 'space') col++;
+            const cls = charClass(lineText[col]);
+            while (col < lineText.length && charClass(lineText[col]) === cls) col++;
+            while (col < lineText.length && charClass(lineText[col]) === 'space') col++;
           }
-        } else if (line < curBuffer.getLineCount() - 1) {
+        } else if (line < curBuffer.getLineCount() - 1 && !(stopParagraphEnd && lineText.length > 0)) {
           line++;
           col = 0;
         }
@@ -2071,6 +2079,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button === 2) return; // 右クリックはコンテキストメニューへ
+    if (noCursorMoveOnActivate && !isPaneFocusedRef.current) {
+      isPaneFocusedRef.current = true;
+      caretVisibleRef.current = true;
+      onPaneFocus?.();
+      inputBridgeRef.current?.focus();
+      requestRenderRef.current();
+      return;
+    }
     // クリック時に即座に不可視 textarea へフォーカス付与
     inputBridgeRef.current?.focus();
     lastTypingRef.current = null;
@@ -2891,4 +2907,5 @@ export const EditorView: React.FC<EditorViewProps> = ({
       />
     </div>
   );
-};
+});
+EditorView.displayName = 'EditorView';

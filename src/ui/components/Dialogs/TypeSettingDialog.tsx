@@ -1182,7 +1182,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               input.click();
                             }}
                           >
-                            背景色(K)...
+                            背景色(S)...
                           </button>
                           <span
                             style={{
@@ -1913,7 +1913,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               }
                             }}
                           >
-                            下へ(D)
+                            下へ(W)
                           </button>
                           <button
                             className="sakura-dialog-btn"
@@ -2208,7 +2208,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               }
                             }}
                           >
-                            下へ(D)
+                            下へ(V)
                           </button>
                           <button
                             className="sakura-dialog-btn"

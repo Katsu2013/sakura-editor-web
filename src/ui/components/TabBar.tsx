@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { ChevronDown, X } from 'lucide-react';
+import { ChevronDown, FileText, X } from 'lucide-react';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { CloseIcon, SaveIcon, CopyIcon } from './Icons/SakuraIcons';
 
@@ -28,6 +28,10 @@ interface TabBarProps {
   equalWidth?: boolean;
   multiLine?: boolean;
   mouseWheelSwitch?: boolean;
+  fontName?: string;
+  showIcon?: boolean;
+  customContextMenu?: Array<{ id: string; name: string; isSeparator?: boolean }>;
+  onExecuteCommand?: (cmdId: string) => void;
 }
 
 export const TabBar: React.FC<TabBarProps> = React.memo(({
@@ -48,6 +52,10 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   equalWidth = false,
   multiLine = false,
   mouseWheelSwitch = false,
+  fontName,
+  showIcon = false,
+  customContextMenu,
+  onExecuteCommand,
 }) => {
   const [isTabMenuOpen, setIsTabMenuOpen] = useState(false);
   const tabMenuRef = useRef<HTMLDivElement>(null);
@@ -132,6 +140,20 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
             if (target) navigator.clipboard.writeText(target.title);
           },
         },
+        ...(customContextMenu && customContextMenu.length > 0
+          ? [
+              { id: 'tcm-sep-custom', label: '', separator: true },
+              ...customContextMenu.map((item, idx) =>
+                item.isSeparator
+                  ? { id: `tcm-custom-sep-${idx}-${item.id}`, label: '', separator: true }
+                  : {
+                      id: `tcm-custom-${idx}-${item.id}`,
+                      label: item.name,
+                      action: () => onExecuteCommand?.(item.id),
+                    }
+              ),
+            ]
+          : []),
       ]
     : [];
 
@@ -272,7 +294,16 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
                 boxShadow: isOver ? 'inset 0 0 4px #0066cc' : 'none',
               }}
             >
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {showIcon && (
+                <FileText size={11} style={{ flexShrink: 0, color: '#555555' }} aria-hidden="true" />
+              )}
+              <span
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  fontFamily: fontName && fontName.trim() ? fontName.trim() : undefined,
+                }}
+              >
                 {tab.title}{marker}
               </span>
               {showTabCloseBtn && (

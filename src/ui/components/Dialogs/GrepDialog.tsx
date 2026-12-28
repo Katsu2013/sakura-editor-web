@@ -534,7 +534,7 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
                 onChange={(e) => setSubFolders(e.target.checked)}
                 disabled={targetScope !== 'folder'}
               />
-              サブフォルダからも検索(S)
+              サブフォルダからも検索(U)
             </label>
           </div>
 

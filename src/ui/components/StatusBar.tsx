@@ -12,6 +12,10 @@ export interface StatusBarConfig {
   showInsOvr?: boolean;
   showZoom?: boolean;
   showMacroRec?: boolean;
+  widthCursorPos?: number;
+  widthCharCount?: number;
+  widthEncoding?: number;
+  widthLineEnding?: number;
 }
 
 interface StatusBarProps {
@@ -97,6 +101,10 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         className="sakura-status-panel"
         style={{
           flexGrow: 1,
+          minWidth:
+            config.widthCharCount && config.widthCharCount > 0
+              ? `${config.widthCharCount}px`
+              : undefined,
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
@@ -136,7 +144,10 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div
           className="sakura-status-panel"
           style={{
-            minWidth: '90px',
+            minWidth:
+              config.widthCursorPos && config.widthCursorPos > 0
+                ? `${config.widthCursorPos}px`
+                : '90px',
             padding: '0 4px',
             textAlign: 'center',
             color: '#000000',
@@ -159,7 +170,14 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div
           className="sakura-status-panel"
           style={{
-            width: '54px',
+            width:
+              config.widthLineEnding && config.widthLineEnding > 0
+                ? undefined
+                : '54px',
+            minWidth:
+              config.widthLineEnding && config.widthLineEnding > 0
+                ? `${config.widthLineEnding}px`
+                : undefined,
             textAlign: 'center',
             cursor: onLineEndingClick ? 'pointer' : 'default',
             color: '#000000',
@@ -195,7 +213,14 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div
           className="sakura-status-panel"
           style={{
-            width: '74px',
+            width:
+              config.widthEncoding && config.widthEncoding > 0
+                ? undefined
+                : '74px',
+            minWidth:
+              config.widthEncoding && config.widthEncoding > 0
+                ? `${config.widthEncoding}px`
+                : undefined,
             textAlign: 'center',
             cursor: onEncodingClick ? 'pointer' : 'default',
             color: '#000000',

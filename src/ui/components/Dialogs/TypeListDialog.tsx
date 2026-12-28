@@ -487,7 +487,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
                 onClick={handleMoveDown}
                 disabled={selectedIndex >= typeSettingsList.length - 1}
               >
-                ↓ (D)
+                ↓ (W)
               </button>
               <button className="sakura-dialog-btn" style={{ width: '100%' }} onClick={handleAdd}>
                 追加(A)
@@ -569,7 +569,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
               ・<b>インポート(I) / エクスポート(E)</b>: 独自に設定したタイプ設定を外部ファイルとして読み書きします。<br />
               ・<b>初期化(N)</b>: 選択タイプの設定を出荷時の初期値に戻します。<br />
               ・<b>複製(C) / 追加(A) / 削除(D)</b>: 新規ファイルタイプを作成、複製、または削除します。<br />
-              ・<b>↑(U) / ↓(D)</b>: 拡張子マッチング時の優先順位を上下に変更します。
+              ・<b>↑(U) / ↓(W)</b>: 拡張子マッチング時の優先順位を上下に変更します。
             </div>
           )}
         </div>

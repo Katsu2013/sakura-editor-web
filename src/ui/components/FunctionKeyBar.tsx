@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 
 export interface FunctionKeyItem {
   keyNum: number; // 1..12
@@ -10,6 +10,8 @@ export interface FunctionKeyBarProps {
   onExecuteCommand: (command: string) => void;
   position?: 'top' | 'bottom';
   groupCount?: number;
+  keyBindings?: Record<string, string>;
+  multiKeyBindings?: Record<string, string[]>;
 }
 
 // 本家サクラエディタ 32bit Ver. 2.4.3.7173 標準ファンクションキー割当準拠
@@ -73,10 +75,48 @@ const ALT_F_KEYS: Record<number, { label: string; cmd: string }> = {
   12: { label: 'タグジャンプ', cmd: 'tag-jump' },
 };
 
+const DEFAULT_CMD_LABELS: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const table of [DEFAULT_F_KEYS, SHIFT_F_KEYS, CTRL_F_KEYS, ALT_F_KEYS]) {
+    for (const def of Object.values(table)) {
+      if (!(def.cmd in map)) {
+        map[def.cmd] = def.label;
+      }
+    }
+  }
+  return map;
+})();
+
+function normalizeShortcutCombo(combo: string): string {
+  const parts = combo
+    .split('+')
+    .map((p) => p.trim().toUpperCase())
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  let hasCtrl = false;
+  let hasAlt = false;
+  let hasShift = false;
+  let mainKey = '';
+  for (const part of parts) {
+    if (part === 'CTRL' || part === 'CONTROL') hasCtrl = true;
+    else if (part === 'ALT') hasAlt = true;
+    else if (part === 'SHIFT') hasShift = true;
+    else mainKey = part;
+  }
+  const normalized: string[] = [];
+  if (hasCtrl) normalized.push('CTRL');
+  if (hasAlt) normalized.push('ALT');
+  if (hasShift) normalized.push('SHIFT');
+  if (mainKey) normalized.push(mainKey);
+  return normalized.join('+');
+}
+
 export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = React.memo(({
   onExecuteCommand,
   position = 'bottom',
   groupCount = 4,
+  keyBindings,
+  multiKeyBindings,
 }) => {
   const [isShift, setIsShift] = useState(false);
   const [isCtrl, setIsCtrl] = useState(false);
@@ -113,7 +153,47 @@ export const FunctionKeyBar: React.FC<FunctionKeyBarProps> = React.memo(({
     };
   }, []);
 
+  const customComboToCmd = useMemo(() => {
+    const map = new Map<string, string>();
+    if (multiKeyBindings) {
+      for (const [cmdId, list] of Object.entries(multiKeyBindings)) {
+        if (!Array.isArray(list)) continue;
+        for (const sc of list) {
+          if (!sc) continue;
+          const norm = normalizeShortcutCombo(sc);
+          if (norm && !map.has(norm)) {
+            map.set(norm, cmdId);
+          }
+        }
+      }
+    }
+    if (keyBindings) {
+      for (const [cmdId, sc] of Object.entries(keyBindings)) {
+        if (!sc) continue;
+        const norm = normalizeShortcutCombo(sc);
+        if (norm && !map.has(norm)) {
+          map.set(norm, cmdId);
+        }
+      }
+    }
+    return map;
+  }, [keyBindings, multiKeyBindings]);
+
   const getDef = (fNum: number) => {
+    const combo = isAlt
+      ? `ALT+F${fNum}`
+      : isShift
+        ? `SHIFT+F${fNum}`
+        : isCtrl
+          ? `CTRL+F${fNum}`
+          : `F${fNum}`;
+    const customCmd = customComboToCmd.get(combo);
+    if (customCmd) {
+      return {
+        label: DEFAULT_CMD_LABELS[customCmd] ?? customCmd,
+        cmd: customCmd,
+      };
+    }
     if (isAlt) return ALT_F_KEYS[fNum] || DEFAULT_F_KEYS[fNum];
     if (isShift) return SHIFT_F_KEYS[fNum] || DEFAULT_F_KEYS[fNum];
     if (isCtrl) return CTRL_F_KEYS[fNum] || DEFAULT_F_KEYS[fNum];

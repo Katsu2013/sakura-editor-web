@@ -2067,7 +2067,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         ↑(U)
                       </button>
                       <button type="button" className="sakura-dialog-btn" onClick={handleToolbarMoveDown}>
-                        ↓(D)
+                        ↓(V)
                       </button>
                       <button type="button" className="sakura-dialog-btn" onClick={handleToolbarInsertWrap}>
                         折返(W)
