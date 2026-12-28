@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import type { TypeSettingItem } from '../../../core/config/TypeSettingsModel';
 import { DEFAULT_TYPE_SETTINGS } from '../../../core/config/TypeSettingsModel';
 import { DEFAULT_COMMON_SETTINGS } from '../../../core/config/CommonSettingsModel';
@@ -37,12 +37,19 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // ダイアログが開いた際やアクティブタイプ・リスト更新時に選択状態を同期
-  useEffect(() => {
-    if (!isOpen) return;
-    const exists = typeSettingsList.some((t) => t.id === activeTypeId);
-    setSelectedId(exists ? activeTypeId : (typeSettingsList[0]?.id || 'type-base'));
-    setIsHelpOpen(false);
-  }, [isOpen, activeTypeId, typeSettingsList]);
+  const [prevSync, setPrevSync] = useState({ isOpen, activeTypeId, typeSettingsList });
+  if (
+    prevSync.isOpen !== isOpen ||
+    prevSync.activeTypeId !== activeTypeId ||
+    prevSync.typeSettingsList !== typeSettingsList
+  ) {
+    setPrevSync({ isOpen, activeTypeId, typeSettingsList });
+    if (isOpen) {
+      const exists = typeSettingsList.some((t) => t.id === activeTypeId);
+      setSelectedId(exists ? activeTypeId : (typeSettingsList[0]?.id || 'type-base'));
+      setIsHelpOpen(false);
+    }
+  }
 
   if (!isOpen) return null;
 

@@ -4217,10 +4217,9 @@ export const App: React.FC = () => {
       showStatusNotification('ビューモード（読み取り専用）のためマクロ編集は実行できません');
       return;
     }
-    // 低2: クリップボード参照 API を含むマクロの場合のみクリップボードを読み取る
+    // 低2: コメント・文字列を除外した上でクリップボード参照 API を含むマクロの場合のみ読み取る
     let clipboardText = '';
-    const mayReadClipboard = /\b(Paste|GetClipboard|S_Paste|S_GetClipboard|Replace|ReplaceAll)\b/i.test(script);
-    if (mayReadClipboard) {
+    if (MacroEngine.scriptMayReadClipboard(script)) {
       try {
         clipboardText = await navigator.clipboard.readText();
       } catch {
@@ -6091,6 +6090,8 @@ export const App: React.FC = () => {
                     stopParagraphEnd={commonSettings.general.stopParagraphEnd}
                     wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
+                    enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
+                    dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6178,6 +6179,8 @@ export const App: React.FC = () => {
                     stopParagraphEnd={commonSettings.general.stopParagraphEnd}
                     wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
+                    enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
+                    dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6271,6 +6274,8 @@ export const App: React.FC = () => {
                     stopParagraphEnd={commonSettings.general.stopParagraphEnd}
                     wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
+                    enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
+                    dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6358,6 +6363,8 @@ export const App: React.FC = () => {
                     stopParagraphEnd={commonSettings.general.stopParagraphEnd}
                     wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
+                    enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
+                    dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6450,6 +6457,8 @@ export const App: React.FC = () => {
                     stopParagraphEnd={commonSettings.general.stopParagraphEnd}
                     wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
+                    enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
+                    dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6574,6 +6583,8 @@ export const App: React.FC = () => {
                       stopParagraphEnd={commonSettings.general.stopParagraphEnd}
                       wordWrapByPunctuation={commonSettings.general.wordWrapByPunctuation}
                       enableBoxSelect={commonSettings.edit.enableBoxSelect}
+                    enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
+                    dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
                       useCompletion={commonSettings.helper.useCompletion}
                       compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                       compFromKeyword={commonSettings.helper.compFromKeyword}

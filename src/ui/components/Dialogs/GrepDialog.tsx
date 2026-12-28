@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { SearchEngine, type SearchOptions } from '../../../core/search/SearchEngine';
 import {
   compileGrepFileFilter,
@@ -93,20 +93,44 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
   const [replaceHistory, setReplaceHistory] = useState<string[]>([]);
   const selectedDirHandleRef = useRef<any>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    if (initialQuery) setQuery(initialQuery);
-    setMatchCase(defaultMatchCase);
-    setMatchWholeWord(defaultMatchWholeWord);
-    setIsRegex(defaultIsRegex);
-    setSubFolders(defaultSubFolders);
-    try {
-      const sh = localStorage.getItem('sakura_search_history');
-      setSearchHistory(sh ? JSON.parse(sh) : []);
-      const rh = localStorage.getItem('sakura_replace_history');
-      setReplaceHistory(rh ? JSON.parse(rh) : []);
-    } catch {}
-  }, [isOpen, initialQuery, defaultMatchCase, defaultMatchWholeWord, defaultIsRegex, defaultSubFolders]);
+  const [prevSync, setPrevSync] = useState({
+    isOpen,
+    initialQuery,
+    defaultMatchCase,
+    defaultMatchWholeWord,
+    defaultIsRegex,
+    defaultSubFolders,
+  });
+  if (
+    prevSync.isOpen !== isOpen ||
+    prevSync.initialQuery !== initialQuery ||
+    prevSync.defaultMatchCase !== defaultMatchCase ||
+    prevSync.defaultMatchWholeWord !== defaultMatchWholeWord ||
+    prevSync.defaultIsRegex !== defaultIsRegex ||
+    prevSync.defaultSubFolders !== defaultSubFolders
+  ) {
+    setPrevSync({
+      isOpen,
+      initialQuery,
+      defaultMatchCase,
+      defaultMatchWholeWord,
+      defaultIsRegex,
+      defaultSubFolders,
+    });
+    if (isOpen) {
+      if (initialQuery) setQuery(initialQuery);
+      setMatchCase(defaultMatchCase);
+      setMatchWholeWord(defaultMatchWholeWord);
+      setIsRegex(defaultIsRegex);
+      setSubFolders(defaultSubFolders);
+      try {
+        const sh = localStorage.getItem('sakura_search_history');
+        setSearchHistory(sh ? JSON.parse(sh) : []);
+        const rh = localStorage.getItem('sakura_replace_history');
+        setReplaceHistory(rh ? JSON.parse(rh) : []);
+      } catch {}
+    }
+  }
 
   if (!isOpen) return null;
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { PrintIcon } from '../Icons/SakuraIcons';
 import {
   type PageSetupSettings,
@@ -30,7 +30,9 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
   const [headerText, setHeaderText] = useState(settings.headerText);
   const [footerText, setFooterText] = useState(settings.footerText);
 
-  useEffect(() => {
+  const [prevSync, setPrevSync] = useState({ isOpen, settings });
+  if (prevSync.isOpen !== isOpen || prevSync.settings !== settings) {
+    setPrevSync({ isOpen, settings });
     if (isOpen) {
       setPaperSize(settings.paperSize);
       setOrientation(settings.orientation);
@@ -42,7 +44,7 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
       setHeaderText(settings.headerText);
       setFooterText(settings.footerText);
     }
-  }, [isOpen, settings]);
+  }
 
   if (!isOpen) return null;
 

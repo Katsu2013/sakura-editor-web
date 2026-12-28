@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { TextTransform } from '../../../core/transform/TextTransform';
 
 interface NumberingDialogProps {
@@ -19,11 +19,13 @@ export const NumberingDialog: React.FC<NumberingDialogProps> = ({
   const [count, setCount] = useState(Math.max(1, selectedLineCount));
   const [zeroPad, setZeroPad] = useState(0);
 
-  useEffect(() => {
+  const [prevSync, setPrevSync] = useState({ isOpen, selectedLineCount });
+  if (prevSync.isOpen !== isOpen || prevSync.selectedLineCount !== selectedLineCount) {
+    setPrevSync({ isOpen, selectedLineCount });
     if (isOpen) {
       setCount(Math.max(1, selectedLineCount));
     }
-  }, [isOpen, selectedLineCount]);
+  }
 
   if (!isOpen) return null;
 

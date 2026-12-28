@@ -111,7 +111,14 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   ]);
 
   // ダイアログが開くたびに状態を同期
-  React.useEffect(() => {
+  const [prevSync, setPrevSync] = useState({ typeItem, isOpen, initialTab, commonKeywordSets });
+  if (
+    prevSync.typeItem !== typeItem ||
+    prevSync.isOpen !== isOpen ||
+    prevSync.initialTab !== initialTab ||
+    prevSync.commonKeywordSets !== commonKeywordSets
+  ) {
+    setPrevSync({ typeItem, isOpen, initialTab, commonKeywordSets });
     const initialColors = { ...INITIAL_COLOR_SETTINGS, ...(typeItem.colorSettings || {}) };
     setData({ ...typeItem, colorSettings: initialColors });
     setSelectedColorKey('text');
@@ -162,7 +169,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     } catch {
       setAvailableKeywordSetNames(standardNames);
     }
-  }, [typeItem, isOpen, initialTab, commonKeywordSets]);
+  }
 
   if (!isOpen) return null;
 

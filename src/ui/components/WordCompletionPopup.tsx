@@ -25,9 +25,11 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  const [prevKey, setPrevKey] = useState({ prefix, candidates });
+  if (prevKey.prefix !== prefix || prevKey.candidates !== candidates) {
+    setPrevKey({ prefix, candidates });
     setSelectedIndex(0);
-  }, [prefix, candidates]);
+  }
 
   // キーボード操作
   useEffect(() => {

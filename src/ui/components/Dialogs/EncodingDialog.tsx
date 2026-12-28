@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import type { CharacterEncoding, LineEnding } from '../../../core/buffer/types';
 
 interface EncodingDialogProps {
@@ -21,11 +21,18 @@ export const EncodingDialog: React.FC<EncodingDialogProps> = ({
   const [selectedEncoding, setSelectedEncoding] = useState<CharacterEncoding>(currentEncoding);
   const [selectedLineEnding, setSelectedLineEnding] = useState<LineEnding>(currentLineEnding);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setSelectedEncoding(currentEncoding);
-    setSelectedLineEnding(currentLineEnding);
-  }, [isOpen, currentEncoding, currentLineEnding]);
+  const [prevSync, setPrevSync] = useState({ isOpen, currentEncoding, currentLineEnding });
+  if (
+    prevSync.isOpen !== isOpen ||
+    prevSync.currentEncoding !== currentEncoding ||
+    prevSync.currentLineEnding !== currentLineEnding
+  ) {
+    setPrevSync({ isOpen, currentEncoding, currentLineEnding });
+    if (isOpen) {
+      setSelectedEncoding(currentEncoding);
+      setSelectedLineEnding(currentLineEnding);
+    }
+  }
 
   if (!isOpen) return null;
 

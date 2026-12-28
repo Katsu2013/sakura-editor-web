@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import type { CharacterEncoding, LineEnding } from '../../../core/buffer/types';
 
 export interface SaveAsParams {
@@ -63,13 +63,22 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
   const [withBom, setWithBom] = useState<boolean>(toInitialBom(currentEncoding, currentHasBom));
   const [lineEnding, setLineEnding] = useState<LineEnding | 'keep'>('keep');
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setFileName(defaultSuggestedFileName(currentTitle));
-    setBaseEncoding(toBaseEncoding(currentEncoding));
-    setWithBom(toInitialBom(currentEncoding, currentHasBom));
-    setLineEnding('keep');
-  }, [isOpen, currentTitle, currentEncoding, currentLineEnding, currentHasBom]);
+  const [prevSync, setPrevSync] = useState({ isOpen, currentTitle, currentEncoding, currentLineEnding, currentHasBom });
+  if (
+    prevSync.isOpen !== isOpen ||
+    prevSync.currentTitle !== currentTitle ||
+    prevSync.currentEncoding !== currentEncoding ||
+    prevSync.currentLineEnding !== currentLineEnding ||
+    prevSync.currentHasBom !== currentHasBom
+  ) {
+    setPrevSync({ isOpen, currentTitle, currentEncoding, currentLineEnding, currentHasBom });
+    if (isOpen) {
+      setFileName(defaultSuggestedFileName(currentTitle));
+      setBaseEncoding(toBaseEncoding(currentEncoding));
+      setWithBom(toInitialBom(currentEncoding, currentHasBom));
+      setLineEnding('keep');
+    }
+  }
 
   if (!isOpen) return null;
 

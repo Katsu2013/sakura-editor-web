@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 
 export interface HistoryItem {
   id: string;
@@ -36,61 +36,63 @@ export const HistoryManagementDialog: React.FC<HistoryManagementDialogProps> = (
   const [replaceList, setReplaceList] = useState<HistoryItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  const [prevSync, setPrevSync] = useState({ isOpen, recentFiles });
+  if (prevSync.isOpen !== isOpen || prevSync.recentFiles !== recentFiles) {
+    setPrevSync({ isOpen, recentFiles });
+    if (isOpen) {
+      const safeParseArray = (key: string, fallback: string[]): string[] => {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return fallback;
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : fallback;
+        } catch {
+          return fallback;
+        }
+      };
 
-    const safeParseArray = (key: string, fallback: string[]): string[] => {
-      try {
-        const raw = localStorage.getItem(key);
-        if (!raw) return fallback;
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : fallback;
-      } catch {
-        return fallback;
-      }
-    };
+      // ファイル履歴のロード
+      const savedFavs = safeParseArray('sakura_fav_files', []);
+      const files: HistoryItem[] = recentFiles.map((f, idx) => ({
+        id: `f-${idx}-${f}`,
+        text: f,
+        isFavorite: savedFavs.includes(f),
+      }));
+      setFileList(files);
 
-    // ファイル履歴のロード
-    const savedFavs = safeParseArray('sakura_fav_files', []);
-    const files: HistoryItem[] = recentFiles.map((f, idx) => ({
-      id: `f-${idx}-${f}`,
-      text: f,
-      isFavorite: savedFavs.includes(f),
-    }));
-    setFileList(files);
+      // フォルダー履歴のロード (C34: 共通設定と同一キー sakura_recent_folders を参照)
+      const savedFolders = safeParseArray(SAKURA_RECENT_FOLDERS_KEY, []);
+      const favFolders = safeParseArray('sakura_fav_folders', []);
+      setFolderList(
+        savedFolders.map((dir, idx) => ({
+          id: `dir-${idx}-${dir}`,
+          text: dir,
+          isFavorite: favFolders.includes(dir),
+        }))
+      );
 
-    // フォルダー履歴のロード (C34: 共通設定と同一キー sakura_recent_folders を参照)
-    const savedFolders = safeParseArray(SAKURA_RECENT_FOLDERS_KEY, []);
-    const favFolders = safeParseArray('sakura_fav_folders', []);
-    setFolderList(
-      savedFolders.map((dir, idx) => ({
-        id: `dir-${idx}-${dir}`,
-        text: dir,
-        isFavorite: favFolders.includes(dir),
-      }))
-    );
+      // 検索・置換履歴のロード (C34: SearchDialog と同一キーを参照しハードコードダミーを廃止)
+      const savedSearch = safeParseArray(SAKURA_SEARCH_HISTORY_KEY, []);
+      setSearchList(
+        savedSearch.map((s, idx) => ({
+          id: `s-${idx}-${s}`,
+          text: s,
+          isFavorite: false,
+        }))
+      );
 
-    // 検索・置換履歴のロード (C34: SearchDialog と同一キーを参照しハードコードダミーを廃止)
-    const savedSearch = safeParseArray(SAKURA_SEARCH_HISTORY_KEY, []);
-    setSearchList(
-      savedSearch.map((s, idx) => ({
-        id: `s-${idx}-${s}`,
-        text: s,
-        isFavorite: false,
-      }))
-    );
+      const savedReplace = safeParseArray(SAKURA_REPLACE_HISTORY_KEY, []);
+      setReplaceList(
+        savedReplace.map((r, idx) => ({
+          id: `r-${idx}-${r}`,
+          text: r,
+          isFavorite: false,
+        }))
+      );
 
-    const savedReplace = safeParseArray(SAKURA_REPLACE_HISTORY_KEY, []);
-    setReplaceList(
-      savedReplace.map((r, idx) => ({
-        id: `r-${idx}-${r}`,
-        text: r,
-        isFavorite: false,
-      }))
-    );
-
-    setSelectedIndex(files.length > 0 ? 0 : -1);
-  }, [isOpen, recentFiles]);
+      setSelectedIndex(files.length > 0 ? 0 : -1);
+    }
+  }
 
   if (!isOpen) return null;
 

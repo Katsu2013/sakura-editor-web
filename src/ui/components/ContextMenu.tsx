@@ -29,9 +29,16 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
 
-  useEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  if (prevOpen !== isOpen) {
+    setPrevOpen(isOpen);
     if (!isOpen) {
       setHighlightedIdx(-1);
+    }
+  }
+
+  useEffect(() => {
+    if (!isOpen) {
       return;
     }
 

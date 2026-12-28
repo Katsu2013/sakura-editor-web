@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import type { SearchOptions } from '../../../core/search/SearchEngine';
 
 export interface ReplaceExtraOptions {
@@ -61,28 +61,52 @@ export const SearchDialog: React.FC<SearchDialogProps> = ({
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const [replaceHistory, setReplaceHistory] = useState<string[]>([]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setIsHelpOpen(false);
-    // §5.5.3: 選択文字列またはカーソル単語を検索欄へ自動セット
-    if (initialQuery) {
-      setQuery(initialQuery);
+  const [prevSync, setPrevSync] = useState({
+    isOpen,
+    initialQuery,
+    defaultMatchCase,
+    defaultMatchWholeWord,
+    defaultIsRegex,
+    defaultAutoClose,
+  });
+  if (
+    prevSync.isOpen !== isOpen ||
+    prevSync.initialQuery !== initialQuery ||
+    prevSync.defaultMatchCase !== defaultMatchCase ||
+    prevSync.defaultMatchWholeWord !== defaultMatchWholeWord ||
+    prevSync.defaultIsRegex !== defaultIsRegex ||
+    prevSync.defaultAutoClose !== defaultAutoClose
+  ) {
+    setPrevSync({
+      isOpen,
+      initialQuery,
+      defaultMatchCase,
+      defaultMatchWholeWord,
+      defaultIsRegex,
+      defaultAutoClose,
+    });
+    if (isOpen) {
+      setIsHelpOpen(false);
+      // §5.5.3: 選択文字列またはカーソル単語を検索欄へ自動セット
+      if (initialQuery) {
+        setQuery(initialQuery);
+      }
+      // §5.3: 共通設定の検索既定オプションを同期
+      setMatchCase(defaultMatchCase);
+      setMatchWholeWord(defaultMatchWholeWord);
+      setIsRegex(defaultIsRegex);
+      setAutoClose(defaultAutoClose);
+      // C34: 履歴管理ダイアログからの削除・編集を次回オープン時に即時反映
+      try {
+        const sh = localStorage.getItem(SEARCH_HISTORY_KEY);
+        setSearchHistory(sh ? JSON.parse(sh) : []);
+        const rh = localStorage.getItem(REPLACE_HISTORY_KEY);
+        setReplaceHistory(rh ? JSON.parse(rh) : []);
+      } catch {
+        // ignore
+      }
     }
-    // §5.3: 共通設定の検索既定オプションを同期
-    setMatchCase(defaultMatchCase);
-    setMatchWholeWord(defaultMatchWholeWord);
-    setIsRegex(defaultIsRegex);
-    setAutoClose(defaultAutoClose);
-    // C34: 履歴管理ダイアログからの削除・編集を次回オープン時に即時反映
-    try {
-      const sh = localStorage.getItem(SEARCH_HISTORY_KEY);
-      setSearchHistory(sh ? JSON.parse(sh) : []);
-      const rh = localStorage.getItem(REPLACE_HISTORY_KEY);
-      setReplaceHistory(rh ? JSON.parse(rh) : []);
-    } catch {
-      // ignore
-    }
-  }, [isOpen, initialQuery, defaultMatchCase, defaultMatchWholeWord, defaultIsRegex, defaultAutoClose]);
+  }
 
   if (!isOpen) return null;
 

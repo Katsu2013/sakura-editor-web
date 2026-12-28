@@ -8,7 +8,7 @@ import {
   DEFAULT_MAIN_MENU_TREE,
   DEFAULT_TOOLBAR_ITEMS,
 } from '../../../core/config/CommonSettingsModel';
-import { ALL_COMMANDS } from './CommandListDialog';
+import { ALL_COMMANDS } from '../../../core/config/CommandList';
 import { PlatformService, type BackupItem } from '../../../core/platform/PlatformService';
 import { SessionStore } from '../../../core/storage/SessionStore';
 import { SakuraIni } from '../../../core/config/SakuraIni';
@@ -387,12 +387,14 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
   const kwdFileInputRef = useRef<HTMLInputElement>(null);
   const custMenuFileInputRef = useRef<HTMLInputElement>(null);
 
-  React.useEffect(() => {
+  const [prevSync, setPrevSync] = useState({ settings, isOpen, initialTab });
+  if (prevSync.settings !== settings || prevSync.isOpen !== isOpen || prevSync.initialTab !== initialTab) {
+    setPrevSync({ settings, isOpen, initialTab });
     setData(settings);
     if (initialTab) setActiveTab(initialTab);
     setWinPosDraft(settings.window?.winPosSize || DEFAULT_COMMON_SETTINGS.window.winPosSize);
     setTabFontDraft(settings.tabbar?.fontName || DEFAULT_COMMON_SETTINGS.tabbar.fontName);
-  }, [settings, isOpen, initialTab]);
+  }
 
   // メインメニュー操作ハンドラ用フラットツリー
   const flatMenuTree = useMemo(() => {

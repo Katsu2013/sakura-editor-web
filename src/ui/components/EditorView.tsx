@@ -62,6 +62,8 @@ interface EditorViewProps {
   stopParagraphEnd?: boolean;
   wordWrapByPunctuation?: boolean;
   enableBoxSelect?: boolean;
+  enableDragAndDrop?: boolean;
+  dropCopyWithoutCtrl?: boolean;
   useCompletion?: boolean;
   compFromCurrentDoc?: boolean;
   compFromKeyword?: boolean;
@@ -226,6 +228,8 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   stopParagraphEnd = false,
   wordWrapByPunctuation = false,
   enableBoxSelect = true,
+  enableDragAndDrop = false,
+  dropCopyWithoutCtrl = false,
   useCompletion = true,
   compFromCurrentDoc = true,
   compFromKeyword = true,
@@ -286,8 +290,9 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       : settings.fontFamily;
   const effectiveFontSize = Math.max(8, Math.round(settings.fontSize * (zoomPercent / 100)));
 
-  const [metrics, setMetrics] = useState<FontMetricsInfo>(() =>
-    FontMetrics.getMetrics(effectiveFontFamily, effectiveFontSize)
+  const metrics: FontMetricsInfo = useMemo(
+    () => FontMetrics.getMetrics(effectiveFontFamily, effectiveFontSize),
+    [effectiveFontFamily, effectiveFontSize]
   );
 
   // TypeSettingItem から LayoutEngine 用 WrapConfig（英文ワードラップ・禁則処理含む）を組み立てる
@@ -322,6 +327,15 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   });
 
   // コンテキストメニュー状態
+  const textDragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    clickPos: Position;
+    sourceSelection: SelectionRange;
+    copyMode: boolean;
+  } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ isOpen: boolean; x: number; y: number }>({
     isOpen: false,
     x: 0,
@@ -479,29 +493,16 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     lastBuiltVersionRef.current = buffer.getVersion();
   }, [lineMap, getWindowWrapColumns, metrics.charWidth, buffer]);
 
-  // 設定・ビューポート幅・ズーム変更時のみフォントメトリクス更新および行マップ再構築
+  // 設定・ビューポート幅・ズーム変更時のみテーマ・折り返し設定および行マップ再構築
   // (requestRender を依存に含めないことで、カーソル移動・スクロール時の毎フレーム全行再レイアウトを完全に根絶)
   useEffect(() => {
-    const curEffectiveFontSize = Math.max(8, Math.round(settings.fontSize * (zoomPercent / 100)));
-    const newMetrics = FontMetrics.getMetrics(
-      effectiveFontFamily,
-      curEffectiveFontSize
-    );
-    setMetrics((prev) =>
-      prev.fontFamily === newMetrics.fontFamily &&
-      prev.fontSize === newMetrics.fontSize &&
-      prev.charWidth === newMetrics.charWidth &&
-      prev.lineHeight === newMetrics.lineHeight
-        ? prev
-        : newMetrics
-    );
     if (rendererRef.current && settings.theme) {
       rendererRef.current.setTheme(settings.theme);
     }
     layoutEngine.setConfig(buildEffectiveWrapConfig(settings));
-    lineMap.rebuildAll(getWindowWrapColumns(newMetrics.charWidth));
+    lineMap.rebuildAll(getWindowWrapColumns(metrics.charWidth));
     lastBuiltVersionRef.current = buffer.getVersion();
-  }, [settings, effectiveFontFamily, viewport.width, zoomPercent, layoutEngine, lineMap, buffer, buildEffectiveWrapConfig, getWindowWrapColumns]);
+  }, [settings, effectiveFontFamily, viewport.width, zoomPercent, metrics.charWidth, layoutEngine, lineMap, buffer, buildEffectiveWrapConfig, getWindowWrapColumns]);
 
   // バッファインスタンス変更時の行マップ再構築
   useEffect(() => {
@@ -669,27 +670,43 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     onScrollViewportRef.current = onScrollViewport;
   }, [onScrollViewport]);
 
-  useEffect(() => {
-    if (syncedScrollTop === undefined) return;
-    const clamped = Math.max(0, Math.min(maxScrollY, syncedScrollTop));
-    lastEmittedScrollRef.current.top = clamped;
-    setViewport((prev) => (Math.abs(prev.scrollTop - clamped) < 0.5 ? prev : { ...prev, scrollTop: clamped }));
-  }, [syncedScrollTop, maxScrollY]);
+  const [prevSyncedScrollTop, setPrevSyncedScrollTop] = useState(syncedScrollTop);
+  if (syncedScrollTop !== prevSyncedScrollTop) {
+    setPrevSyncedScrollTop(syncedScrollTop);
+    if (syncedScrollTop !== undefined) {
+      const clamped = Math.max(0, Math.min(maxScrollY, syncedScrollTop));
+      setViewport((prev) => (Math.abs(prev.scrollTop - clamped) < 0.5 ? prev : { ...prev, scrollTop: clamped }));
+    }
+  }
 
-  useEffect(() => {
-    if (syncedScrollLeft === undefined) return;
-    const clamped = Math.max(0, Math.min(maxScrollX, syncedScrollLeft));
-    lastEmittedScrollRef.current.left = clamped;
-    setViewport((prev) => (Math.abs(prev.scrollLeft - clamped) < 0.5 ? prev : { ...prev, scrollLeft: clamped }));
-  }, [syncedScrollLeft, maxScrollX]);
+  const [prevSyncedScrollLeft, setPrevSyncedScrollLeft] = useState(syncedScrollLeft);
+  if (syncedScrollLeft !== prevSyncedScrollLeft) {
+    setPrevSyncedScrollLeft(syncedScrollLeft);
+    if (syncedScrollLeft !== undefined) {
+      const clamped = Math.max(0, Math.min(maxScrollX, syncedScrollLeft));
+      setViewport((prev) => (Math.abs(prev.scrollLeft - clamped) < 0.5 ? prev : { ...prev, scrollLeft: clamped }));
+    }
+  }
 
+  const lastSyncedScrollRef = useRef<{ top: number | undefined; left: number | undefined }>({
+    top: syncedScrollTop,
+    left: syncedScrollLeft,
+  });
   useEffect(() => {
+    if (syncedScrollTop !== undefined && syncedScrollTop !== lastSyncedScrollRef.current.top) {
+      lastSyncedScrollRef.current.top = syncedScrollTop;
+      lastEmittedScrollRef.current.top = Math.max(0, Math.min(maxScrollY, syncedScrollTop));
+    }
+    if (syncedScrollLeft !== undefined && syncedScrollLeft !== lastSyncedScrollRef.current.left) {
+      lastSyncedScrollRef.current.left = syncedScrollLeft;
+      lastEmittedScrollRef.current.left = Math.max(0, Math.min(maxScrollX, syncedScrollLeft));
+    }
     const prev = lastEmittedScrollRef.current;
     if (Math.abs(prev.top - viewport.scrollTop) >= 0.5 || Math.abs(prev.left - viewport.scrollLeft) >= 0.5) {
       lastEmittedScrollRef.current = { top: viewport.scrollTop, left: viewport.scrollLeft };
       onScrollViewportRef.current?.(viewport.scrollTop, viewport.scrollLeft);
     }
-  }, [viewport.scrollTop, viewport.scrollLeft]);
+  }, [syncedScrollTop, syncedScrollLeft, maxScrollY, maxScrollX, viewport.scrollTop, viewport.scrollLeft]);
 
   // 単語補完用のバッファ単語キャッシュ（buffer.getVersion() が変わらない限り全文再走査しない）
   const wordCompletionCacheRef = useRef<{ buffer: TextBuffer | null; version: number; words: string[] }>({
@@ -2172,6 +2189,42 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     }
 
     const isAlt = enableBoxSelect && e.altKey;
+
+    // 選択範囲内ドラッグによるテキスト移動／コピー編集 (edit.enableDragAndDrop)
+    if (enableDragAndDrop && !readOnly && !e.shiftKey && !e.altKey && selection) {
+      let insideSelection = false;
+      if (selection.isBoxSelect && selection.boxStartCol !== undefined && selection.boxEndCol !== undefined) {
+        const sLine = Math.min(selection.start.line, selection.end.line);
+        const eLine = Math.max(selection.start.line, selection.end.line);
+        const sCol = Math.min(selection.boxStartCol, selection.boxEndCol);
+        const eCol = Math.max(selection.boxStartCol, selection.boxEndCol);
+        insideSelection = finalPos.line >= sLine && finalPos.line <= eLine && vCol >= sCol && vCol < eCol;
+      } else {
+        const isRev =
+          selection.start.line > selection.end.line ||
+          (selection.start.line === selection.end.line && selection.start.column > selection.end.column);
+        const nStart = isRev ? selection.end : selection.start;
+        const nEnd = isRev ? selection.start : selection.end;
+        const afterStart =
+          finalPos.line > nStart.line || (finalPos.line === nStart.line && finalPos.column >= nStart.column);
+        const beforeEnd =
+          finalPos.line < nEnd.line || (finalPos.line === nEnd.line && finalPos.column < nEnd.column);
+        insideSelection = afterStart && beforeEnd;
+      }
+      if (insideSelection) {
+        textDragRef.current = {
+          active: true,
+          moved: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          clickPos: finalPos,
+          sourceSelection: selection,
+          copyMode: dropCopyWithoutCtrl ? !e.ctrlKey : e.ctrlKey,
+        };
+        return;
+      }
+    }
+
     if (!e.shiftKey) {
       isMouseDownRef.current = true;
       isGutterDragRef.current = false;
@@ -2203,6 +2256,36 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    if (textDragRef.current?.active && rendererRef.current) {
+      const drag = textDragRef.current;
+      drag.copyMode = dropCopyWithoutCtrl ? !e.ctrlKey : e.ctrlKey;
+      const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+      if (dist > 4) {
+        drag.moved = true;
+      }
+      if (drag.moved) {
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (rect) {
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+          const gw = rendererRef.current.getGutterWidth(
+            settings.showLineNumbers,
+            buffer.getLineCount(),
+            metrics.charWidth,
+            settings.lineNumWidth ?? 2,
+            settings.lineTermType === 2,
+            lineNumTextGap
+          );
+          const rh = rendererRef.current.getRulerHeight(settings.showRuler);
+          const top = rh + effectiveRulerTextGap;
+          const vr = Math.max(0, Math.floor((my - top + viewport.scrollTop) / effectiveLineHeight));
+          const vc = Math.max(0, Math.round((mx - gw + viewport.scrollLeft) / effectiveCharWidth));
+          const target = lineMap.visualToLogical(vr, vc);
+          updateCursorDetails(target);
+        }
+      }
+      return;
+    }
     if (!isMouseDownRef.current || !rendererRef.current) return;
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -2277,7 +2360,85 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     updateCursorDetails(finalPos);
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: React.MouseEvent) => {
+    if (textDragRef.current?.active) {
+      const drag = textDragRef.current;
+      textDragRef.current = null;
+      if (!drag.moved) {
+        onSelectionChange(null);
+        updateCursorDetails(drag.clickPos);
+        return;
+      }
+      if (readOnly || !rendererRef.current) return;
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const gw = rendererRef.current.getGutterWidth(
+        settings.showLineNumbers,
+        buffer.getLineCount(),
+        metrics.charWidth,
+        settings.lineNumWidth ?? 2,
+        settings.lineTermType === 2,
+        lineNumTextGap
+      );
+      const rh = rendererRef.current.getRulerHeight(settings.showRuler);
+      const top = rh + effectiveRulerTextGap;
+      const vr = Math.max(0, Math.floor((my - top + viewport.scrollTop) / effectiveLineHeight));
+      const vc = Math.max(0, Math.round((mx - gw + viewport.scrollLeft) / effectiveCharWidth));
+      const dropPos = lineMap.visualToLogical(vr, vc);
+
+      const sel = drag.sourceSelection;
+      const isRev =
+        sel.start.line > sel.end.line ||
+        (sel.start.line === sel.end.line && sel.start.column > sel.end.column);
+      const nStart = isRev ? sel.end : sel.start;
+      const nEnd = isRev ? sel.start : sel.end;
+      const cmp = (a: Position, b: Position) => (a.line !== b.line ? a.line - b.line : a.column - b.column);
+
+      // 移動時に元選択範囲の内側へドロップした場合は何もしない
+      if (!drag.copyMode && !sel.isBoxSelect && cmp(dropPos, nStart) >= 0 && cmp(dropPos, nEnd) <= 0) {
+        return;
+      }
+
+      const tabSize = settings.wrapConfig?.tabSize || 4;
+      const dragText = buffer.getTextInRange(sel, tabSize);
+      if (!dragText) return;
+
+      const beforeLines = buffer.getLineCount();
+      onBeforeChange?.();
+
+      let insertPos = dropPos;
+      if (!drag.copyMode) {
+        if (sel.isBoxSelect && sel.boxStartCol !== undefined && sel.boxEndCol !== undefined) {
+          buffer.deleteBox(sel.start.line, sel.end.line, sel.boxStartCol, sel.boxEndCol, tabSize);
+          const safeLine = Math.min(dropPos.line, Math.max(0, buffer.getLineCount() - 1));
+          insertPos = { line: safeLine, column: Math.min(dropPos.column, buffer.getLine(safeLine).length) };
+        } else if (cmp(dropPos, nEnd) >= 0) {
+          const delRes = buffer.deleteRange(sel);
+          if (dropPos.line > nEnd.line) {
+            insertPos = { line: dropPos.line - (nEnd.line - nStart.line), column: dropPos.column };
+          } else {
+            insertPos = { line: delRes.newPos.line, column: delRes.newPos.column + (dropPos.column - nEnd.column) };
+          }
+        } else {
+          buffer.deleteRange(sel);
+        }
+      }
+
+      const endPos = buffer.insert(insertPos, dragText, preservePastedLineEndings);
+      const afterLines = buffer.getLineCount();
+      if (afterLines !== beforeLines) {
+        const minLine = Math.min(nStart.line, insertPos.line);
+        bookmarkManager.adjustForLineEdit(minLine, Math.max(1, beforeLines - minLine), Math.max(1, afterLines - minLine));
+        onBookmarksEditedRef.current?.(minLine, Math.max(1, beforeLines - minLine), Math.max(1, afterLines - minLine));
+      }
+      onSelectionChange({ start: insertPos, end: endPos, isBoxSelect: false });
+      rebuildLayout();
+      updateCursorDetails(endPos);
+      onContentChange();
+      return;
+    }
     isMouseDownRef.current = false;
     isGutterDragRef.current = false;
   };
@@ -2287,6 +2448,7 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     const clearDrag = () => {
       isMouseDownRef.current = false;
       isGutterDragRef.current = false;
+      textDragRef.current = null;
     };
     window.addEventListener('mouseup', clearDrag);
     window.addEventListener('blur', clearDrag);
@@ -2411,207 +2573,232 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
 
   // コンテキストメニュー項目定義 (P21: 閉じている間は毎キー入力の JSX・クロージャ生成を完全回避)
   const tabSizeForCtx = settings.wrapConfig?.tabSize || 4;
+  const ctxCut = useCallback(() => {
+    if (readOnly) return;
+    bridgeHandlersRef.current.onCut();
+  }, [readOnly]);
+  const ctxCopy = useCallback(() => {
+    bridgeHandlersRef.current.onCopy();
+  }, []);
+  const ctxPaste = useCallback(async () => {
+    if (readOnly) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        bridgeHandlersRef.current.onPaste(text);
+      }
+    } catch {}
+  }, [readOnly]);
+  const ctxDelete = useCallback(() => {
+    if (readOnly) return;
+    if (selection) {
+      bridgeHandlersRef.current.onDeleteSelection?.();
+    } else {
+      bridgeHandlersRef.current.onDeleteChar('delete');
+    }
+  }, [readOnly, selection]);
+  const ctxBookmarkToggle = useCallback(() => {
+    bridgeHandlersRef.current.onBookmarkToggle?.();
+  }, []);
   const contextMenuItems: ContextMenuItem[] = useMemo(() => {
     if (!contextMenu.isOpen) return [];
-    const defaultContextMenuItems: ContextMenuItem[] = [
-      { id: 'cm-undo', label: '元に戻す(U)', shortcut: 'Ctrl+Z', icon: <UndoIcon size={14} />, disabled: readOnly, action: () => { if (!readOnly) onUndo(); } },
-      { id: 'cm-redo', label: 'やり直し(R)', shortcut: 'Ctrl+Y', icon: <RedoIcon size={14} />, disabled: readOnly, action: () => { if (!readOnly) onRedo(); } },
-      { id: 'cm-sep1', label: '', separator: true },
-      {
-        id: 'cm-cut',
-        label: '切り取り(T)',
-        shortcut: 'F7',
-        icon: <CutIcon size={14} />,
-        disabled: readOnly,
-        action: () => {
-          if (readOnly) return;
-          bridgeHandlersRef.current.onCut();
-        },
+    const cmUndo: ContextMenuItem = { id: 'cm-undo', label: '元に戻す(U)', shortcut: 'Ctrl+Z', icon: <UndoIcon size={14} />, disabled: readOnly, action: () => { if (!readOnly) onUndo(); } };
+    const cmRedo: ContextMenuItem = { id: 'cm-redo', label: 'やり直し(R)', shortcut: 'Ctrl+Y', icon: <RedoIcon size={14} />, disabled: readOnly, action: () => { if (!readOnly) onRedo(); } };
+    const cmCut: ContextMenuItem = {
+      id: 'cm-cut',
+      label: '切り取り(T)',
+      shortcut: 'F7',
+      icon: <CutIcon size={14} />,
+      disabled: readOnly,
+      action: ctxCut,
+    };
+    const cmCopy: ContextMenuItem = {
+      id: 'cm-copy',
+      label: 'コピー(C)',
+      shortcut: 'F8',
+      icon: <CopyIcon size={14} />,
+      action: ctxCopy,
+    };
+    const cmPaste: ContextMenuItem = {
+      id: 'cm-paste',
+      label: '貼り付け(P)',
+      shortcut: 'F9',
+      icon: <PasteIcon size={14} />,
+      disabled: readOnly,
+      action: ctxPaste,
+    };
+    const cmDel: ContextMenuItem = {
+      id: 'cm-del',
+      label: '削除(D)',
+      shortcut: 'Del',
+      icon: <DeleteIcon size={14} />,
+      disabled: readOnly,
+      action: ctxDelete,
+    };
+    const cmSelAll: ContextMenuItem = {
+      id: 'cm-sel-all',
+      label: 'すべて選択(A)',
+      shortcut: 'Ctrl+A',
+      icon: <SelectAllIcon size={14} />,
+      action: () => {
+        const lastIdx = buffer.getLineCount() - 1;
+        onSelectionChange({
+          start: { line: 0, column: 0 },
+          end: { line: lastIdx, column: buffer.getLine(lastIdx).length },
+          isBoxSelect: false,
+        });
       },
-      {
-        id: 'cm-copy',
-        label: 'コピー(C)',
-        shortcut: 'F8',
-        icon: <CopyIcon size={14} />,
-        action: () => {
-          bridgeHandlersRef.current.onCopy();
-        },
+    };
+    const cmSelWord: ContextMenuItem = {
+      id: 'cm-sel-word',
+      label: '単語選択(W)',
+      action: () => {
+        const lineText = buffer.getLine(cursor.line);
+        const { start: s, end: e } = findSakuraWordBounds(lineText, cursor.column);
+        if (s < e) {
+          onSelectionChange({ start: { line: cursor.line, column: s }, end: { line: cursor.line, column: e }, isBoxSelect: false });
+          updateCursorDetails({ line: cursor.line, column: e });
+        }
       },
-      {
-        id: 'cm-paste',
-        label: '貼り付け(P)',
-        shortcut: 'F9',
-        icon: <PasteIcon size={14} />,
-        disabled: readOnly,
-        action: async () => {
-          if (readOnly) return;
-          try {
-            const text = await navigator.clipboard.readText();
-            if (text) {
-              bridgeHandlersRef.current.onPaste(text);
-            }
-          } catch {}
-        },
+    };
+    const cmSelLine: ContextMenuItem = {
+      id: 'cm-sel-line',
+      label: '行選択(L)',
+      action: () => {
+        const l = cursor.line;
+        if (l < buffer.getLineCount() - 1) {
+          onSelectionChange({ start: { line: l, column: 0 }, end: { line: l + 1, column: 0 }, isBoxSelect: false });
+          updateCursorDetails({ line: l + 1, column: 0 });
+        } else {
+          const len = buffer.getLine(l).length;
+          onSelectionChange({ start: { line: l, column: 0 }, end: { line: l, column: len }, isBoxSelect: false });
+          updateCursorDetails({ line: l, column: len });
+        }
       },
-      {
-        id: 'cm-del',
-        label: '削除(D)',
-        shortcut: 'Del',
-        icon: <DeleteIcon size={14} />,
-        disabled: readOnly,
-        action: () => {
-          if (readOnly) return;
-          if (selection) {
-            bridgeHandlersRef.current.onDeleteSelection?.();
-          } else {
-            bridgeHandlersRef.current.onDeleteChar('delete');
-          }
-        },
-      },
-      {
-        id: 'cm-sel-all',
-        label: 'すべて選択(A)',
-        shortcut: 'Ctrl+A',
-        icon: <SelectAllIcon size={14} />,
-        action: () => {
-          const lastIdx = buffer.getLineCount() - 1;
-          onSelectionChange({
-            start: { line: 0, column: 0 },
-            end: { line: lastIdx, column: buffer.getLine(lastIdx).length },
-            isBoxSelect: false,
-          });
-        },
-      },
-      { id: 'cm-sep2', label: '', separator: true },
-      {
-        id: 'cm-sel-word',
-        label: '単語選択(W)',
-        action: () => {
-          const lineText = buffer.getLine(cursor.line);
-          const { start: s, end: e } = findSakuraWordBounds(lineText, cursor.column);
-          if (s < e) {
-            onSelectionChange({ start: { line: cursor.line, column: s }, end: { line: cursor.line, column: e }, isBoxSelect: false });
-            updateCursorDetails({ line: cursor.line, column: e });
-          }
-        },
-      },
-      {
-        id: 'cm-sel-line',
-        label: '行選択(L)',
-        action: () => {
-          const l = cursor.line;
-          if (l < buffer.getLineCount() - 1) {
-            onSelectionChange({ start: { line: l, column: 0 }, end: { line: l + 1, column: 0 }, isBoxSelect: false });
-            updateCursorDetails({ line: l + 1, column: 0 });
-          } else {
-            const len = buffer.getLine(l).length;
-            onSelectionChange({ start: { line: l, column: 0 }, end: { line: l, column: len }, isBoxSelect: false });
-            updateCursorDetails({ line: l, column: len });
-          }
-        },
-      },
-      {
-        id: 'cm-reconvert',
-        label: '再変換(R)',
-        icon: <ReconvertIcon size={14} />,
-        disabled: readOnly || !selection,
-        action: () => {
-          if (readOnly || !selection) return;
-          const convertCase = (t: string) =>
-            /[a-z]/.test(t) ? t.toUpperCase() : /[A-Z]/.test(t) ? t.toLowerCase() : t;
-          // S18: 矩形選択時は矩形外文字と改行を破壊せず行ごとに対象列のみ変換
-          if (selection.isBoxSelect && selection.boxStartCol !== undefined && selection.boxEndCol !== undefined) {
-            const sLine = Math.max(0, Math.min(selection.start.line, selection.end.line));
-            const eLine = Math.min(buffer.getLineCount() - 1, Math.max(selection.start.line, selection.end.line));
-            const sCol = Math.min(selection.boxStartCol, selection.boxEndCol);
-            const eCol = Math.max(selection.boxStartCol, selection.boxEndCol);
-            onBeforeChange?.();
-            let changed = false;
-            for (let l = sLine; l <= eLine; l++) {
-              const lineText = buffer.getLine(l);
-              const { startIdx, endIdx } = TextBuffer.visualColsToCharRange(lineText, sCol, eCol, tabSizeForCtx);
-              if (startIdx < endIdx) {
-                const next = lineText.slice(0, startIdx) + convertCase(lineText.slice(startIdx, endIdx)) + lineText.slice(endIdx);
-                if (next !== lineText) {
-                  buffer.replaceLine(l, next);
-                  changed = true;
-                }
+    };
+    const cmReconvert: ContextMenuItem = {
+      id: 'cm-reconvert',
+      label: '再変換(R)',
+      icon: <ReconvertIcon size={14} />,
+      disabled: readOnly || !selection,
+      action: () => {
+        if (readOnly || !selection) return;
+        const convertCase = (t: string) =>
+          /[a-z]/.test(t) ? t.toUpperCase() : /[A-Z]/.test(t) ? t.toLowerCase() : t;
+        // S18: 矩形選択時は矩形外文字と改行を破壊せず行ごとに対象列のみ変換
+        if (selection.isBoxSelect && selection.boxStartCol !== undefined && selection.boxEndCol !== undefined) {
+          const sLine = Math.max(0, Math.min(selection.start.line, selection.end.line));
+          const eLine = Math.min(buffer.getLineCount() - 1, Math.max(selection.start.line, selection.end.line));
+          const sCol = Math.min(selection.boxStartCol, selection.boxEndCol);
+          const eCol = Math.max(selection.boxStartCol, selection.boxEndCol);
+          onBeforeChange?.();
+          let changed = false;
+          for (let l = sLine; l <= eLine; l++) {
+            const lineText = buffer.getLine(l);
+            const { startIdx, endIdx } = TextBuffer.visualColsToCharRange(lineText, sCol, eCol, tabSizeForCtx);
+            if (startIdx < endIdx) {
+              const next = lineText.slice(0, startIdx) + convertCase(lineText.slice(startIdx, endIdx)) + lineText.slice(endIdx);
+              if (next !== lineText) {
+                buffer.replaceLine(l, next);
+                changed = true;
               }
             }
-            if (changed) {
-              rebuildLayout();
-              onContentChange();
-            }
-            return;
           }
-          const text = buffer.getTextInRange(selection, tabSizeForCtx);
-          const reconverted = convertCase(text);
-          onBeforeChange?.();
-          const delRes = buffer.deleteRange(selection);
-          const endPos = buffer.insert(delRes.newPos, reconverted);
-          rebuildLayout();
-          onSelectionChange({ start: delRes.newPos, end: endPos, isBoxSelect: false });
-          updateCursorDetails(endPos);
-          onContentChange();
-        },
+          if (changed) {
+            rebuildLayout();
+            onContentChange();
+          }
+          return;
+        }
+        const text = buffer.getTextInRange(selection, tabSizeForCtx);
+        const reconverted = convertCase(text);
+        onBeforeChange?.();
+        const delRes = buffer.deleteRange(selection);
+        const endPos = buffer.insert(delRes.newPos, reconverted);
+        rebuildLayout();
+        onSelectionChange({ start: delRes.newPos, end: endPos, isBoxSelect: false });
+        updateCursorDetails(endPos);
+        onContentChange();
       },
-      { id: 'cm-sep3', label: '', separator: true },
-      {
-        id: 'cm-word-complete',
-        label: '単語補完(W)',
-        shortcut: 'Ctrl+Space',
-        icon: <WordCompleteIcon size={14} />,
-        action: handleTriggerWordCompletion,
-      },
-      { id: 'cm-find', label: '検索(F)...', shortcut: 'Ctrl+F', icon: <FindIcon size={14} />, action: onOpenSearch },
-      { id: 'cm-find-next', label: '次を検索(N)', shortcut: 'F3', icon: <FindNextIcon size={14} />, action: onFindNext },
-      { id: 'cm-find-prev', label: '前を検索(P)', shortcut: 'Shift+F3', icon: <FindPrevIcon size={14} />, action: onFindPrev },
-      { id: 'cm-replace', label: '置換(R)...', shortcut: 'Ctrl+R', icon: <ReplaceIcon size={14} />, action: onOpenReplace },
-      { id: 'cm-sep4', label: '', separator: true },
-      {
-        id: 'cm-bm',
-        label: 'ブックマーク設定・解除(M)',
-        shortcut: 'Ctrl+F2',
-        icon: <BookmarkIcon size={14} />,
-        action: () => {
-          bridgeHandlersRef.current.onBookmarkToggle?.();
-        },
-      },
-      { id: 'cm-sep5', label: '', separator: true },
-      { id: 'cm-prop', label: 'プロパティ(P)...', shortcut: 'Alt+Enter', icon: <PropertyIcon size={14} />, action: onOpenProperty },
-    ];
+    };
+    const cmWordComplete: ContextMenuItem = {
+      id: 'cm-word-complete',
+      label: '単語補完(W)',
+      shortcut: 'Ctrl+Space',
+      icon: <WordCompleteIcon size={14} />,
+      action: handleTriggerWordCompletion,
+    };
+    const cmFind: ContextMenuItem = { id: 'cm-find', label: '検索(F)...', shortcut: 'Ctrl+F', icon: <FindIcon size={14} />, action: onOpenSearch };
+    const cmFindNext: ContextMenuItem = { id: 'cm-find-next', label: '次を検索(N)', shortcut: 'F3', icon: <FindNextIcon size={14} />, action: onFindNext };
+    const cmFindPrev: ContextMenuItem = { id: 'cm-find-prev', label: '前を検索(P)', shortcut: 'Shift+F3', icon: <FindPrevIcon size={14} />, action: onFindPrev };
+    const cmReplace: ContextMenuItem = { id: 'cm-replace', label: '置換(R)...', shortcut: 'Ctrl+R', icon: <ReplaceIcon size={14} />, action: onOpenReplace };
+    const cmBm: ContextMenuItem = {
+      id: 'cm-bm',
+      label: 'ブックマーク設定・解除(M)',
+      shortcut: 'Ctrl+F2',
+      icon: <BookmarkIcon size={14} />,
+      action: ctxBookmarkToggle,
+    };
+    const cmProp: ContextMenuItem = { id: 'cm-prop', label: 'プロパティ(P)...', shortcut: 'Alt+Enter', icon: <PropertyIcon size={14} />, action: onOpenProperty };
 
     if (!customContextMenu || customContextMenu.length === 0) {
-      return defaultContextMenuItems;
+      return [
+        cmUndo,
+        cmRedo,
+        { id: 'cm-sep1', label: '', separator: true },
+        cmCut,
+        cmCopy,
+        cmPaste,
+        cmDel,
+        cmSelAll,
+        { id: 'cm-sep2', label: '', separator: true },
+        cmSelWord,
+        cmSelLine,
+        cmReconvert,
+        { id: 'cm-sep3', label: '', separator: true },
+        cmWordComplete,
+        cmFind,
+        cmFindNext,
+        cmFindPrev,
+        cmReplace,
+        { id: 'cm-sep4', label: '', separator: true },
+        cmBm,
+        { id: 'cm-sep5', label: '', separator: true },
+        cmProp,
+      ];
     }
 
-    const builtinContextMap: Record<string, ContextMenuItem | undefined> = {
-      undo: defaultContextMenuItems.find((i) => i.id === 'cm-undo'),
-      redo: defaultContextMenuItems.find((i) => i.id === 'cm-redo'),
-      cut: defaultContextMenuItems.find((i) => i.id === 'cm-cut'),
-      copy: defaultContextMenuItems.find((i) => i.id === 'cm-copy'),
-      paste: defaultContextMenuItems.find((i) => i.id === 'cm-paste'),
-      del: defaultContextMenuItems.find((i) => i.id === 'cm-del'),
-      delete: defaultContextMenuItems.find((i) => i.id === 'cm-del'),
-      'select-all': defaultContextMenuItems.find((i) => i.id === 'cm-sel-all'),
-      'select-word': defaultContextMenuItems.find((i) => i.id === 'cm-sel-word'),
-      'select-line': defaultContextMenuItems.find((i) => i.id === 'cm-sel-line'),
-      reconvert: defaultContextMenuItems.find((i) => i.id === 'cm-reconvert'),
-      'word-complete': defaultContextMenuItems.find((i) => i.id === 'cm-word-complete'),
-      find: defaultContextMenuItems.find((i) => i.id === 'cm-find'),
-      'find-next': defaultContextMenuItems.find((i) => i.id === 'cm-find-next'),
-      'find-prev': defaultContextMenuItems.find((i) => i.id === 'cm-find-prev'),
-      replace: defaultContextMenuItems.find((i) => i.id === 'cm-replace'),
-      'bm-toggle': defaultContextMenuItems.find((i) => i.id === 'cm-bm'),
-      prop: defaultContextMenuItems.find((i) => i.id === 'cm-prop'),
-      property: defaultContextMenuItems.find((i) => i.id === 'cm-prop'),
+    const resolveBuiltinItem = (cmdId: string): ContextMenuItem | undefined => {
+      switch (cmdId) {
+        case 'undo': return cmUndo;
+        case 'redo': return cmRedo;
+        case 'cut': return cmCut;
+        case 'copy': return cmCopy;
+        case 'paste': return cmPaste;
+        case 'del':
+        case 'delete': return cmDel;
+        case 'select-all': return cmSelAll;
+        case 'select-word': return cmSelWord;
+        case 'select-line': return cmSelLine;
+        case 'reconvert': return cmReconvert;
+        case 'word-complete': return cmWordComplete;
+        case 'find': return cmFind;
+        case 'find-next': return cmFindNext;
+        case 'find-prev': return cmFindPrev;
+        case 'replace': return cmReplace;
+        case 'bm-toggle': return cmBm;
+        case 'prop':
+        case 'property': return cmProp;
+        default: return undefined;
+      }
     };
 
+    // oxlint-disable-next-line react/refs -- bridgeHandlersRef.current はクリック時の action コールバック内でのみ参照される（レンダー中は未参照）
     return customContextMenu.map((item, idx) => {
       if (item.isSeparator || item.id === '---' || item.name === '---' || item.id.startsWith('sep')) {
         return { id: `cm-cust-sep-${idx}`, label: '', separator: true };
       }
-      const builtin = builtinContextMap[item.id];
+      const builtin = resolveBuiltinItem(item.id);
       if (builtin) {
         return {
           ...builtin,
@@ -2630,6 +2817,11 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     readOnly,
     onUndo,
     onRedo,
+    ctxCut,
+    ctxCopy,
+    ctxPaste,
+    ctxDelete,
+    ctxBookmarkToggle,
     selection,
     buffer,
     cursor.line,

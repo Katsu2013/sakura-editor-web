@@ -1431,3 +1431,19 @@ describe('MacroEngine host growth limits (低1)', () => {
     ).toThrow(/上限/);
   });
 });
+
+describe('MacroEngine.scriptMayReadClipboard (低2)', () => {
+  it('ignores Paste/GetClipboard/Replace mentions inside comments and string literals', () => {
+    expect(
+      MacroEngine.scriptMayReadClipboard('// Paste from clipboard\n/* GetClipboard() */\nS_InsText("Paste ReplaceAll");\nS_InsText(`GetClipboard`);')
+    ).toBe(false);
+    expect(MacroEngine.scriptMayReadClipboard('S_InsText("hello \\"Paste\\" world");')).toBe(false);
+  });
+
+  it('detects actual clipboard-reading API calls outside comments and strings', () => {
+    expect(MacroEngine.scriptMayReadClipboard('S_Paste(0);')).toBe(true);
+    expect(MacroEngine.scriptMayReadClipboard('var s = GetClipboard(0);')).toBe(true);
+    expect(MacroEngine.scriptMayReadClipboard('Editor.Paste();')).toBe(true);
+    expect(MacroEngine.scriptMayReadClipboard("S_ReplaceAll('a', '', 0x40);")).toBe(true);
+  });
+});

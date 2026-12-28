@@ -3134,6 +3134,57 @@ export function buildMacroSandboxIframeHtml(token: string): string {
 
 export class MacroEngine {
   /**
+   * 低2: コメント（//, /* *\/）および文字列リテラル（'...' / "..." / `...`）を除外した上で、
+   * スクリプトがクリップボードを読み取る API（Paste / GetClipboard / Replace / ReplaceAll）を呼び出し得るか判定する。
+   */
+  public static scriptMayReadClipboard(scriptText: string): boolean {
+    if (!scriptText) return false;
+    let stripped = '';
+    const len = scriptText.length;
+    let i = 0;
+    while (i < len) {
+      const ch = scriptText[i];
+      const next = scriptText[i + 1];
+      // 単一行コメント
+      if (ch === '/' && next === '/') {
+        i += 2;
+        while (i < len && scriptText[i] !== '\n' && scriptText[i] !== '\r') i++;
+        stripped += ' ';
+        continue;
+      }
+      // ブロックコメント
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i < len && !(scriptText[i] === '*' && scriptText[i + 1] === '/')) i++;
+        i += 2;
+        stripped += ' ';
+        continue;
+      }
+      // 文字列リテラル ('...', "...", `...`)
+      if (ch === '\'' || ch === '"' || ch === '`') {
+        const quote = ch;
+        i++;
+        while (i < len) {
+          if (scriptText[i] === '\\' && i + 1 < len) {
+            i += 2;
+            continue;
+          }
+          if (scriptText[i] === quote) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        stripped += ' ';
+        continue;
+      }
+      stripped += ch;
+      i++;
+    }
+    return /\b(?:Paste|GetClipboard|S_Paste|S_GetClipboard|Replace|ReplaceAll|S_Replace|S_ReplaceAll)\b/i.test(stripped);
+  }
+
+  /**
    * サクラエディタのマクロ (.mac または .js) を安全に隔離実行する。
    * - 純粋なコマンド列 (.mac 等) は eval / Function を使わず直接解釈実行する。
    * - 任意の JavaScript 構文を含むマクロは、opaque (null) origin の sandbox iframe +
