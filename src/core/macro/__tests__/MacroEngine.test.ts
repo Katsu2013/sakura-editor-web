@@ -1415,5 +1415,19 @@ describe('MacroEngine host growth limits (低1)', () => {
         { ...ctx, buffer: buf2, clipboardText: '' }
       )
     ).toThrow(/上限/);
+
+    // Repeated single Replace exceeding 1,000,000 chars total growth
+    const buf3 = new TextBuffer('x'.repeat(20), 'CRLF');
+    expect(() =>
+      replayMacroOps(
+        Array.from({ length: 12 }, () => ({
+          type: 'Replace' as const,
+          from: 'x',
+          to: 'Y'.repeat(100000),
+          opt: 0,
+        })),
+        { ...ctx, buffer: buf3, cursor: { line: 0, column: 0 }, selection: null, clipboardText: '' }
+      )
+    ).toThrow(/上限/);
   });
 });

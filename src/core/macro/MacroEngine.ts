@@ -1532,6 +1532,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
               tabSize
             );
             const replaced = useClipboard || !isRegex ? repText : matchedText.replace(regex, repText);
+            assertGrowthWithinLimit(replaced.length - matchedText.length, 'Replace');
             buffer.deleteRange({ start: target.start, end: target.end, isBoxSelect: false });
             const endPos = buffer.insert(target.start, replaced);
             context.selection = null;
