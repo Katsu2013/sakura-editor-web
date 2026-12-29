@@ -1489,3 +1489,108 @@ describe('MacroEngine.scriptMayReadClipboard (低2)', () => {
     expect(MacroEngine.scriptMayReadClipboard("S_ReplaceAll('a', '', 0x40);")).toBe(true);
   });
 });
+
+describe('MacroEngine Phase 4 API expansion (16 official APIs)', () => {
+  it('supports LineDeleteToStart, LineCutToStart, and WordCut', () => {
+    let copied = '';
+    const buffer = new TextBuffer('hello world test', 'LF');
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 6 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; },
+      triggerChange: () => {},
+      setClipboardText: (t) => { copied = t; },
+    };
+
+    replayMacroOps([{ type: 'LineCutToStart' }], ctx);
+    expect(copied).toBe('hello ');
+    expect(buffer.getLine(0)).toBe('world test');
+    expect(ctx.cursor).toEqual({ line: 0, column: 0 });
+
+    ctx.cursor = { line: 0, column: 6 };
+    replayMacroOps([{ type: 'LineDeleteToStart' }], ctx);
+    expect(buffer.getLine(0)).toBe('test');
+    expect(ctx.cursor).toEqual({ line: 0, column: 0 });
+
+    ctx.cursor = { line: 0, column: 2 };
+    replayMacroOps([{ type: 'WordCut' }], ctx);
+    expect(copied).toBe('test');
+    expect(buffer.getLine(0)).toBe('');
+  });
+
+  it('supports CopyAddCRLF, CopyLines, CopyLinesWithLineNumber, and CopyFilename', () => {
+    let copied = '';
+    const buffer = new TextBuffer('alpha\nbeta\ngamma', 'LF');
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: { start: { line: 0, column: 2 }, end: { line: 1, column: 2 }, isBoxSelect: false },
+      bookmarkManager: new BookmarkManager(),
+      fileName: 'sample.txt',
+      lineEnding: 'LF',
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; },
+      triggerChange: () => {},
+      setClipboardText: (t) => { copied = t; },
+    };
+
+    replayMacroOps([{ type: 'CopyAddCRLF' }], ctx);
+    expect(copied).toBe('pha\nbe');
+
+    replayMacroOps([{ type: 'CopyLines' }], ctx);
+    expect(copied).toBe('alpha\nbeta\n');
+
+    replayMacroOps([{ type: 'CopyLinesWithLineNumber' }], ctx);
+    expect(copied).toBe('1: alpha\n2: beta\n');
+
+    replayMacroOps([{ type: 'CopyFilename' }], ctx);
+    expect(copied).toBe('sample.txt');
+  });
+
+  it('supports selection/state query APIs inside the worker sandbox', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var info = [
+            Editor.GetSelectLineFrom(),
+            Editor.GetSelectColmFrom(),
+            Editor.GetSelectColumnFrom(),
+            Editor.GetSelectLineTo(),
+            Editor.GetSelectColmTo(),
+            Editor.GetSelectColumnTo(),
+            Editor.IsInsMode(),
+            Editor.IsPossibleUndo(),
+            Editor.IsPossibleRedo()
+          ].join(',');
+          Editor.MessageBox(info);
+        `,
+        snapshot: {
+          lines: ['abc', 'defgh'],
+          cursor: { line: 1, column: 3 },
+          selection: { start: { line: 0, column: 1 }, end: { line: 1, column: 3 }, isBoxSelect: false },
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '1,2,2,2,4,4,1,0,0' }]);
+  });
+});

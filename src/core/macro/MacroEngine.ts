@@ -72,9 +72,12 @@ export type MacroOp =
   | { type: 'DeleteBack' }
   | { type: 'DeleteLine' }
   | { type: 'CutLine' }
+  | { type: 'LineDeleteToStart' }
+  | { type: 'LineCutToStart' }
   | { type: 'LineDeleteToEnd' }
   | { type: 'LineCutToEnd' }
   | { type: 'WordDelete' }
+  | { type: 'WordCut' }
   | { type: 'WordDeleteToStart' }
   | { type: 'WordDeleteToEnd' }
   | { type: 'DuplicateLine' }
@@ -119,6 +122,10 @@ export type MacroOp =
   | { type: 'CancelMode' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
+  | { type: 'CopyAddCRLF' }
+  | { type: 'CopyLines' }
+  | { type: 'CopyLinesWithLineNumber' }
+  | { type: 'CopyFilename' }
   | { type: 'CopyLine' }
   | { type: 'Cut' }
   | { type: 'Paste' }
@@ -164,9 +171,12 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'DeleteBack',
   'DeleteLine',
   'CutLine',
+  'LineDeleteToStart',
+  'LineCutToStart',
   'LineDeleteToEnd',
   'LineCutToEnd',
   'WordDelete',
+  'WordCut',
   'WordDeleteToStart',
   'WordDeleteToEnd',
   'DuplicateLine',
@@ -209,6 +219,10 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'CancelMode',
   'Copy',
   'CopyCRLF',
+  'CopyAddCRLF',
+  'CopyLines',
+  'CopyLinesWithLineNumber',
+  'CopyFilename',
   'CopyLine',
   'Cut',
   'Paste',
@@ -1121,6 +1135,29 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         contentDirty = true;
         break;
       }
+      case 'LineDeleteToStart':
+      case 'LineCutToStart': {
+        const l = context.cursor.line;
+        const lineText = buffer.getLine(l);
+        const endCol = clampUtf16Col(lineText, context.cursor.column);
+        if (endCol > 0) {
+          if (op.type === 'LineCutToStart') {
+            clipboard = lineText.slice(0, endCol);
+            context.setClipboardText?.(clipboard);
+          }
+          buffer.deleteRange({
+            start: { line: l, column: 0 },
+            end: { line: l, column: endCol },
+            isBoxSelect: false,
+          });
+          context.cursor = { line: l, column: 0 };
+          context.selection = null;
+          selectionDirty = true;
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
       case 'LineDeleteToEnd':
       case 'LineCutToEnd': {
         const l = context.cursor.line;
@@ -1146,7 +1183,8 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         }
         break;
       }
-      case 'WordDelete': {
+      case 'WordDelete':
+      case 'WordCut': {
         const l = context.cursor.line;
         const lineText = buffer.getLine(l);
         let s = context.cursor.column;
@@ -1154,6 +1192,10 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         while (s > 0 && isWordChar(lineText[s - 1])) s--;
         while (e < lineText.length && isWordChar(lineText[e])) e++;
         if (s < e) {
+          if (op.type === 'WordCut') {
+            clipboard = lineText.slice(s, e);
+            context.setClipboardText?.(clipboard);
+          }
           buffer.deleteRange({ start: { line: l, column: s }, end: { line: l, column: e }, isBoxSelect: false });
           context.cursor = { line: l, column: s };
           context.selection = null;
@@ -1459,6 +1501,32 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
           ? buffer.getTextInRange(context.selection, tabSize)
           : buffer.getLine(context.cursor.line) + '\r\n';
         clipboard = raw.replace(/\r\n|\r|\n/g, '\r\n');
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'CopyAddCRLF': {
+        const raw = context.selection
+          ? buffer.getTextInRange(context.selection, tabSize)
+          : buffer.getLine(context.cursor.line) + eol;
+        clipboard = raw.replace(/\r\n|\r|\n/g, eol);
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'CopyLines':
+      case 'CopyLinesWithLineNumber': {
+        const sLine = context.selection ? normalizeSel(context.selection).start.line : context.cursor.line;
+        const eLine = context.selection ? normalizeSel(context.selection).end.line : context.cursor.line;
+        const outLines: string[] = [];
+        for (let l = sLine; l <= eLine; l++) {
+          const text = buffer.getLine(l);
+          outLines.push(op.type === 'CopyLinesWithLineNumber' ? `${l + 1}: ${text}` : text);
+        }
+        clipboard = outLines.join(eol) + eol;
+        context.setClipboardText?.(clipboard);
+        break;
+      }
+      case 'CopyFilename': {
+        clipboard = context.fileName || '';
         context.setClipboardText?.(clipboard);
         break;
       }
@@ -2421,6 +2489,23 @@ export function buildMacroWorkerSource(): string {
         selection = null;
         pushOp({ type: 'CutLine' });
       },
+      LineDeleteToStart: function () {
+        var cur = lines[cursor.line] || '';
+        var endCol = clampColLocal(cur, cursor.column);
+        lines[cursor.line] = cur.slice(endCol);
+        cursor = { line: cursor.line, column: 0 };
+        selection = null;
+        pushOp({ type: 'LineDeleteToStart' });
+      },
+      LineCutToStart: function () {
+        var cur = lines[cursor.line] || '';
+        var endCol = clampColLocal(cur, cursor.column);
+        clipboard = cur.slice(0, endCol);
+        lines[cursor.line] = cur.slice(endCol);
+        cursor = { line: cursor.line, column: 0 };
+        selection = null;
+        pushOp({ type: 'LineCutToStart' });
+      },
       LineDeleteToEnd: function () {
         var cur = lines[cursor.line] || '';
         var startCol = clampColLocal(cur, cursor.column);
@@ -2453,6 +2538,19 @@ export function buildMacroWorkerSource(): string {
           selection = null;
         }
         pushOp({ type: 'WordDelete' });
+      },
+      WordCut: function () {
+        var lt = lines[cursor.line] || '';
+        var s = cursor.column, e = cursor.column;
+        while (s > 0 && isWordCh(lt[s - 1])) s--;
+        while (e < lt.length && isWordCh(lt[e])) e++;
+        if (s < e) {
+          clipboard = lt.slice(s, e);
+          lines[cursor.line] = lt.slice(0, s) + lt.slice(e);
+          cursor = { line: cursor.line, column: s };
+          selection = null;
+        }
+        pushOp({ type: 'WordCut' });
       },
       WordDeleteToStart: function () {
         var lt = lines[cursor.line] || '';
@@ -2751,6 +2849,29 @@ export function buildMacroWorkerSource(): string {
         clipboard = raw.replace(/\\r\\n|\\r|\\n/g, '\\r\\n');
         pushOp({ type: 'CopyCRLF' });
       },
+      CopyAddCRLF: function () {
+        var raw = selection ? getSelectedTextLocal(eol) : ((lines[cursor.line] || '') + eol);
+        clipboard = raw.replace(/\\r\\n|\\r|\\n/g, eol);
+        pushOp({ type: 'CopyAddCRLF' });
+      },
+      CopyLines: function () {
+        var r = selection ? normalizeRange(selection) : { start: cursor, end: cursor };
+        var out = [];
+        for (var l = r.start.line; l <= r.end.line; l++) out.push(lines[l] || '');
+        clipboard = out.join(eol) + eol;
+        pushOp({ type: 'CopyLines' });
+      },
+      CopyLinesWithLineNumber: function () {
+        var r = selection ? normalizeRange(selection) : { start: cursor, end: cursor };
+        var out = [];
+        for (var l = r.start.line; l <= r.end.line; l++) out.push((l + 1) + ': ' + (lines[l] || ''));
+        clipboard = out.join(eol) + eol;
+        pushOp({ type: 'CopyLinesWithLineNumber' });
+      },
+      CopyFilename: function () {
+        clipboard = fileName;
+        pushOp({ type: 'CopyFilename' });
+      },
       CopyLine: function () {
         clipboard = (lines[cursor.line] || '') + eol;
         pushOp({ type: 'CopyLine' });
@@ -2921,6 +3042,39 @@ export function buildMacroWorkerSource(): string {
         if (!selection) return 0;
         return selection.isBoxSelect ? 2 : 1;
       },
+      GetSelectLineFrom: function () {
+        if (!selection) return 0;
+        return normalizeRange(selection).start.line + 1;
+      },
+      GetSelectColmFrom: function () {
+        if (!selection) return 0;
+        return normalizeRange(selection).start.column + 1;
+      },
+      GetSelectColumnFrom: function () {
+        if (!selection) return 0;
+        return normalizeRange(selection).start.column + 1;
+      },
+      GetSelectLineTo: function () {
+        if (!selection) return 0;
+        return normalizeRange(selection).end.line + 1;
+      },
+      GetSelectColmTo: function () {
+        if (!selection) return 0;
+        return normalizeRange(selection).end.column + 1;
+      },
+      GetSelectColumnTo: function () {
+        if (!selection) return 0;
+        return normalizeRange(selection).end.column + 1;
+      },
+      IsInsMode: function () {
+        return 1;
+      },
+      IsPossibleUndo: function () {
+        return 0;
+      },
+      IsPossibleRedo: function () {
+        return 0;
+      },
       GetLineStr: function (line) {
         var n = Math.floor(Number(line));
         var idx = (!Number.isFinite(n) || n === 0) ? cursor.line : (n - 1);
@@ -3012,7 +3166,7 @@ export function buildMacroWorkerSource(): string {
 
   var API_NAMES = [
     'InsText', 'Char', 'CharIme', 'Delete', 'DeleteBack', 'DeleteLine', 'CutLine',
-    'LineDeleteToEnd', 'LineCutToEnd', 'WordDelete', 'WordDeleteToStart', 'WordDeleteToEnd', 'DuplicateLine',
+    'LineDeleteToStart', 'LineCutToStart', 'LineDeleteToEnd', 'LineCutToEnd', 'WordDelete', 'WordCut', 'WordDeleteToStart', 'WordDeleteToEnd', 'DuplicateLine',
     'IndentTab', 'UnindentTab',
     'Down', 'Up', 'Left', 'Right', 'Down_Sel', 'Up_Sel', 'Left_Sel', 'Right_Sel',
     'PageUp', 'PageDown', 'PageUp_Sel', 'PageDown_Sel', 'HalfPageUp', 'HalfPageDown', 'HalfPageUp_Sel', 'HalfPageDown_Sel',
@@ -3021,12 +3175,12 @@ export function buildMacroWorkerSource(): string {
     'GoLineTop', 'GoLineTop_Sel', 'GoLineEnd', 'GoLineEnd_Sel',
     'GoFileTop', 'GoFileTop_Sel', 'GoFileEnd', 'GoFileEnd_Sel',
     'SelectAll', 'SelectLine', 'SelectWord', 'CancelMode',
-    'Copy', 'CopyCRLF', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
+    'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',
     'ToLower', 'ToUpper', 'ToHankaku', 'ToZenkaku', 'ToZenKata', 'ToZenHira', 'ToHanKata',
     'ToHanEi', 'ToZenEi', 'TABToSPACE', 'SPACEToTAB', 'LTrim', 'RTrim', 'SortAsc', 'SortDesc', 'Merge',
     'BookmarkSet', 'BookmarkNext', 'BookmarkPrev', 'BookmarkReset',
-    'GetSelectedString', 'IsTextSelected', 'GetLineStr', 'GetLineData', 'GetLineCount',
+    'GetSelectedString', 'IsTextSelected', 'GetSelectLineFrom', 'GetSelectColmFrom', 'GetSelectColumnFrom', 'GetSelectLineTo', 'GetSelectColmTo', 'GetSelectColumnTo', 'IsInsMode', 'IsPossibleUndo', 'IsPossibleRedo', 'GetLineStr', 'GetLineData', 'GetLineCount',
     'GetFilename', 'GetLineCode', 'GetCharCode', 'ExpandParameter',
     'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'TraceOut'
   ];

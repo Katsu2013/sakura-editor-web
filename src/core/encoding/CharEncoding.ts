@@ -55,7 +55,7 @@ export class CharEncoding {
 
   /**
    * 本家サクラエディタ Ver. 2.4.3.7173 の ECodeType 数値を CharacterEncoding へ変換する。
-   * 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(未サポート: null), 6=UTF-16BE
+   * 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(未サポート: null), 6=UTF-16BE, 7=CESU-8, 8=Latin1
    */
   public static sakuraCodeTypeToEncoding(
     codeType: number,
@@ -73,10 +73,14 @@ export class CharEncoding {
       case 4:
         return bom ? 'UTF-8-BOM' : 'UTF-8';
       case 5:
-        // ECodeType::CODE_UTF7 はブラウザ版未サポート
+        // ECodeType::CODE_UTF7 はブラウザ標準 API / encoding-japanese 非対応かつセキュリティ制約のため未サポート
         return null;
       case 6:
         return 'UTF-16BE';
+      case 7:
+        return 'CESU-8';
+      case 8:
+        return 'Latin1';
       default:
         return null;
     }
@@ -100,9 +104,83 @@ export class CharEncoding {
         return 4;
       case 'UTF-16BE':
         return 6;
+      case 'CESU-8':
+        return 7;
+      case 'Latin1':
+        return 8;
       default:
         return 0;
     }
+  }
+
+  private static decodeLatin1(buffer: Uint8Array): string {
+    const CHUNK = 0x8000;
+    const parts: string[] = [];
+    for (let i = 0; i < buffer.length; i += CHUNK) {
+      const end = Math.min(i + CHUNK, buffer.length);
+      const codes: number[] = [];
+      for (let j = i; j < end; j++) codes.push(buffer[j]);
+      parts.push(String.fromCharCode(...codes));
+    }
+    return parts.join('');
+  }
+
+  private static decodeCesu8(buffer: Uint8Array): string {
+    const units: number[] = [];
+    let i = 0;
+    while (i < buffer.length) {
+      const b0 = buffer[i];
+      if (b0 < 0x80) {
+        units.push(b0);
+        i += 1;
+      } else if ((b0 & 0xe0) === 0xc0 && i + 1 < buffer.length) {
+        const b1 = buffer[i + 1];
+        if ((b1 & 0xc0) === 0x80) {
+          units.push(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+          i += 2;
+        } else {
+          units.push(0xfffd);
+          i += 1;
+        }
+      } else if ((b0 & 0xf0) === 0xe0 && i + 2 < buffer.length) {
+        const b1 = buffer[i + 1];
+        const b2 = buffer[i + 2];
+        if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
+          // CESU-8 ではサロゲートペアの前後コード単位がそれぞれ 3 バイトで格納される
+          units.push(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
+          i += 3;
+        } else {
+          units.push(0xfffd);
+          i += 1;
+        }
+      } else if ((b0 & 0xf8) === 0xf0 && i + 3 < buffer.length) {
+        const b1 = buffer[i + 1];
+        const b2 = buffer[i + 2];
+        const b3 = buffer[i + 3];
+        if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
+          const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+          if (cp >= 0x10000 && cp <= 0x10ffff) {
+            const adj = cp - 0x10000;
+            units.push(0xd800 + (adj >>> 10), 0xdc00 + (adj & 0x3ff));
+          } else {
+            units.push(0xfffd);
+          }
+          i += 4;
+        } else {
+          units.push(0xfffd);
+          i += 1;
+        }
+      } else {
+        units.push(0xfffd);
+        i += 1;
+      }
+    }
+    const CHUNK = 0x8000;
+    const parts: string[] = [];
+    for (let j = 0; j < units.length; j += CHUNK) {
+      parts.push(String.fromCharCode(...units.slice(j, j + CHUNK)));
+    }
+    return parts.join('');
   }
 
   /**
@@ -113,6 +191,16 @@ export class CharEncoding {
     encoding: CharacterEncoding,
     stripBom: boolean
   ): string {
+    if (encoding === 'Latin1') {
+      return CharEncoding.decodeLatin1(buffer);
+    }
+    if (encoding === 'CESU-8') {
+      const data =
+        stripBom && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf
+          ? buffer.subarray(3)
+          : buffer;
+      return CharEncoding.decodeCesu8(data);
+    }
     let data = buffer;
     if (stripBom) {
       if ((encoding === 'UTF-8' || encoding === 'UTF-8-BOM') && buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
@@ -314,6 +402,39 @@ export class CharEncoding {
         break;
     }
 
+    // Latin1 (ISO-8859-1): 1バイト <-> U+0000..U+00FF
+    if (targetEncoding === 'Latin1') {
+      const result = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        result[i] = code <= 0xff ? code : 0x3f;
+      }
+      return result;
+    }
+
+    // CESU-8: UTF-16 各コード単位を個別に 1..3 バイト UTF-8 化（サロゲートペアは 3+3 バイト）
+    if (targetEncoding === 'CESU-8') {
+      const bytes: number[] = [];
+      if (options?.bom) {
+        bytes.push(0xef, 0xbb, 0xbf);
+      }
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code < 0x80) {
+          bytes.push(code);
+        } else if (code < 0x800) {
+          bytes.push(0xc0 | (code >>> 6), 0x80 | (code & 0x3f));
+        } else {
+          bytes.push(
+            0xe0 | (code >>> 12),
+            0x80 | ((code >>> 6) & 0x3f),
+            0x80 | (code & 0x3f)
+          );
+        }
+      }
+      return new Uint8Array(bytes);
+    }
+
     // UTF-8 はブラウザ組み込み TextEncoder で高速エンコード
     if ((targetEncoding === 'UTF-8' || targetEncoding === 'UTF-8-BOM') && typeof TextEncoder !== 'undefined') {
       const encoded = new TextEncoder().encode(text);
@@ -417,9 +538,28 @@ export class CharEncoding {
       encoding === 'UTF-8' ||
       encoding === 'UTF-8-BOM' ||
       encoding === 'UTF-16LE' ||
-      encoding === 'UTF-16BE'
+      encoding === 'UTF-16BE' ||
+      encoding === 'CESU-8'
     ) {
       return { lossless: true, lossyCount: 0 };
+    }
+
+    if (encoding === 'Latin1') {
+      let lossyCount = 0;
+      let firstLossyChar: string | undefined;
+      let firstLossyIndex: number | undefined;
+      for (let i = 0; i < text.length; i++) {
+        if (text.charCodeAt(i) > 0xff) {
+          if (lossyCount === 0) {
+            firstLossyChar = text[i];
+            firstLossyIndex = i;
+          }
+          lossyCount++;
+        }
+      }
+      return lossyCount === 0
+        ? { lossless: true, lossyCount: 0 }
+        : { lossless: false, firstLossyChar, firstLossyIndex, lossyCount };
     }
 
     const toEnc: 'SJIS' | 'EUCJP' | 'JIS' =
@@ -488,6 +628,8 @@ export class CharEncoding {
       case 'ISO-2022-JP': return 'JIS';
       case 'UTF-16LE': return 'Unicode (LE)';
       case 'UTF-16BE': return 'Unicode (BE)';
+      case 'CESU-8': return 'CESU-8';
+      case 'Latin1': return 'Latin1';
     }
   }
 

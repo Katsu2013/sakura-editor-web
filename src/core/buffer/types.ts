@@ -7,7 +7,9 @@ export type CharacterEncoding =
   | 'EUC-JP'
   | 'ISO-2022-JP'
   | 'UTF-16LE'
-  | 'UTF-16BE';
+  | 'UTF-16BE'
+  | 'CESU-8'
+  | 'Latin1';
 
 export interface Position {
   line: number; // 0-based logical line

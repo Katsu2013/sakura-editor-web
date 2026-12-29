@@ -243,4 +243,30 @@ describe('CharEncoding', () => {
       expect(decoded.text).toBe('こんにちは世界');
     }
   });
+
+  it('supports Latin1 (CODE_LATIN1=8) and CESU-8 (CODE_CESU8=7) round-trip and lossy checks (Phase 5)', () => {
+    expect(CharEncoding.sakuraCodeTypeToEncoding(7)).toBe('CESU-8');
+    expect(CharEncoding.sakuraCodeTypeToEncoding(8)).toBe('Latin1');
+    expect(CharEncoding.encodingToSakuraCodeType('CESU-8')).toBe(7);
+    expect(CharEncoding.encodingToSakuraCodeType('Latin1')).toBe(8);
+
+    // Latin1: 0x00..0xFF 1:1 round-trip and lossy detection for >0xFF
+    const latinSample = 'Café résumé £100 ©';
+    const latinBytes = CharEncoding.encode(latinSample, 'Latin1');
+    expect(CharEncoding.decodeWithEncoding(latinBytes, 'Latin1').text).toBe(latinSample);
+    expect(CharEncoding.checkLosslessEncoding(latinSample, 'Latin1')).toEqual({ lossless: true, lossyCount: 0 });
+    expect(CharEncoding.checkLosslessEncoding('abcあ', 'Latin1').lossless).toBe(false);
+
+    // CESU-8: emoji U+1F600 (D83D DE00) encodes as two 3-byte UTF-8 sequences
+    const cesuSample = 'Aあ😀';
+    const cesuBytes = CharEncoding.encode(cesuSample, 'CESU-8');
+    expect(Array.from(cesuBytes)).toEqual([
+      0x41,
+      0xe3, 0x81, 0x82,
+      0xed, 0xa0, 0xbd,
+      0xed, 0xb8, 0x80,
+    ]);
+    expect(CharEncoding.decodeWithEncoding(cesuBytes, 'CESU-8').text).toBe(cesuSample);
+    expect(CharEncoding.checkLosslessEncoding(cesuSample, 'CESU-8')).toEqual({ lossless: true, lossyCount: 0 });
+  });
 });

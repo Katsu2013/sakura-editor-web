@@ -24,7 +24,9 @@ type BaseEncodingChoice =
   | 'EUC-JP'
   | 'UTF-16LE'
   | 'UTF-16BE'
-  | 'UTF-8';
+  | 'UTF-8'
+  | 'CESU-8'
+  | 'Latin1';
 
 function toBaseEncoding(enc: CharacterEncoding): BaseEncodingChoice {
   if (enc === 'UTF-8-BOM') return 'UTF-8';
@@ -168,6 +170,8 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
                 <option value="UTF-16LE">Unicode (UTF-16LE)</option>
                 <option value="UTF-16BE">UnicodeBE (UTF-16BE)</option>
                 <option value="UTF-8">UTF-8</option>
+                <option value="CESU-8">CESU-8</option>
+                <option value="Latin1">Latin1 (ISO-8859-1)</option>
               </select>
             </div>
 

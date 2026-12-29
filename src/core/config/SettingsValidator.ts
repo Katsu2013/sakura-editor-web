@@ -51,6 +51,8 @@ const VALID_ENCODINGS: readonly CharacterEncoding[] = [
   'ISO-2022-JP',
   'UTF-16LE',
   'UTF-16BE',
+  'CESU-8',
+  'Latin1',
 ];
 
 const VALID_LINE_ENDINGS: readonly LineEnding[] = ['CRLF', 'LF', 'CR'];
