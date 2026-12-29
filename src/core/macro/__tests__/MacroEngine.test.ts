@@ -1430,6 +1430,48 @@ describe('MacroEngine host growth limits (低1)', () => {
       )
     ).toThrow(/上限/);
   });
+
+  it('blocks excessive document growth from repeated IndentTab across a large selection', () => {
+    const lineCount = 200_000;
+    const buffer = new TextBuffer('a\n'.repeat(lineCount - 1) + 'a', 'LF');
+    expect(() =>
+      replayMacroOps(
+        Array.from({ length: 6 }, () => ({ type: 'IndentTab' as const })),
+        {
+          buffer,
+          cursor: { line: lineCount - 1, column: 1 },
+          selection: {
+            start: { line: 0, column: 0 },
+            end: { line: lineCount - 1, column: 1 },
+            isBoxSelect: false,
+          },
+          bookmarkManager: new BookmarkManager(),
+          setCursor: () => {},
+          setSelection: () => {},
+          triggerChange: () => {},
+        }
+      )
+    ).toThrow(/上限/);
+  });
+
+  it('blocks excessive document growth from TABToSPACE expansion', () => {
+    const buffer = new TextBuffer('\t'.repeat(150_000), 'LF');
+    expect(() =>
+      replayMacroOps(
+        [{ type: 'TABToSPACE' as const }],
+        {
+          buffer,
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          tabSize: 8,
+          bookmarkManager: new BookmarkManager(),
+          setCursor: () => {},
+          setSelection: () => {},
+          triggerChange: () => {},
+        }
+      )
+    ).toThrow(/上限/);
+  });
 });
 
 describe('MacroEngine.scriptMayReadClipboard (低2)', () => {

@@ -754,11 +754,12 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
     return newPos;
   };
 
-  const applySelectionOrAllTransform = (fn: (text: string) => string) => {
+  const applySelectionOrAllTransform = (fn: (text: string) => string, opName: string) => {
     if (context.selection) {
       const norm = normalizeSel(context.selection);
       const selected = buffer.getTextInRange(context.selection, tabSize);
       const transformed = fn(selected);
+      assertGrowthWithinLimit(transformed.length - selected.length, opName);
       const delPos = deleteCurrentSelection();
       const endPos = buffer.insert(delPos, transformed);
       context.selection = { start: norm.start, end: endPos, isBoxSelect: false };
@@ -768,12 +769,14 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       contentDirty = true;
     } else {
       const full = buffer.getText();
-      buffer.setText(fn(full));
+      const transformed = fn(full);
+      assertGrowthWithinLimit(transformed.length - full.length, opName);
+      buffer.setText(transformed);
       contentDirty = true;
     }
   };
 
-  const applyTabSpaceTransform = (fn: (text: string, startVisualCol: number) => string) => {
+  const applyTabSpaceTransform = (fn: (text: string, startVisualCol: number) => string, opName: string) => {
     if (context.selection) {
       if (
         context.selection.isBoxSelect &&
@@ -795,6 +798,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
             const transformed = fn(mid, startVCol);
             const nextLineText = left + transformed + right;
             if (nextLineText !== lineText) {
+              assertGrowthWithinLimit(nextLineText.length - lineText.length, opName);
               buffer.replaceLine(l, nextLineText);
               changed = true;
             }
@@ -835,6 +839,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         const transformed = segStart < segEnd ? fn(mid, lineStartVCol) : '';
         const nextLineText = left + transformed + right;
         if (nextLineText !== lineText) {
+          assertGrowthWithinLimit(nextLineText.length - lineText.length, opName);
           buffer.replaceLine(l, nextLineText);
           changed = true;
         }
@@ -857,6 +862,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         const lineText = buffer.getLine(l);
         const nextLineText = fn(lineText, 0);
         if (nextLineText !== lineText) {
+          assertGrowthWithinLimit(nextLineText.length - lineText.length, opName);
           buffer.replaceLine(l, nextLineText);
           changed = true;
         }
@@ -1235,6 +1241,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'IndentTab': {
         const sLine = context.selection ? normalizeSel(context.selection).start.line : context.cursor.line;
         const eLine = context.selection ? normalizeSel(context.selection).end.line : context.cursor.line;
+        assertGrowthWithinLimit(Math.max(0, eLine - sLine + 1), 'IndentTab');
         for (let i = sLine; i <= eLine; i++) {
           buffer.insert({ line: i, column: 0 }, '\t');
         }
@@ -1647,20 +1654,20 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         context.onClearSearchMark?.();
         break;
       }
-      case 'ToLower': applySelectionOrAllTransform(TextTransform.toLowerCase); break;
-      case 'ToUpper': applySelectionOrAllTransform(TextTransform.toUpperCase); break;
-      case 'ToHankaku': applySelectionOrAllTransform(TextTransform.toHalfWidth); break;
-      case 'ToZenkaku': applySelectionOrAllTransform(TextTransform.toFullWidth); break;
-      case 'ToZenKata': applySelectionOrAllTransform(TextTransform.hanPlusZenHiraToZenKata); break;
-      case 'ToZenHira': applySelectionOrAllTransform(TextTransform.hanPlusZenKataToZenHira); break;
-      case 'ToHanKata': applySelectionOrAllTransform(TextTransform.zenKataToHan); break;
-      case 'ToHanEi': applySelectionOrAllTransform(TextTransform.zenAlnumToHan); break;
-      case 'ToZenEi': applySelectionOrAllTransform(TextTransform.hanAlnumToZen); break;
+      case 'ToLower': applySelectionOrAllTransform(TextTransform.toLowerCase, 'ToLower'); break;
+      case 'ToUpper': applySelectionOrAllTransform(TextTransform.toUpperCase, 'ToUpper'); break;
+      case 'ToHankaku': applySelectionOrAllTransform(TextTransform.toHalfWidth, 'ToHankaku'); break;
+      case 'ToZenkaku': applySelectionOrAllTransform(TextTransform.toFullWidth, 'ToZenkaku'); break;
+      case 'ToZenKata': applySelectionOrAllTransform(TextTransform.hanPlusZenHiraToZenKata, 'ToZenKata'); break;
+      case 'ToZenHira': applySelectionOrAllTransform(TextTransform.hanPlusZenKataToZenHira, 'ToZenHira'); break;
+      case 'ToHanKata': applySelectionOrAllTransform(TextTransform.zenKataToHan, 'ToHanKata'); break;
+      case 'ToHanEi': applySelectionOrAllTransform(TextTransform.zenAlnumToHan, 'ToHanEi'); break;
+      case 'ToZenEi': applySelectionOrAllTransform(TextTransform.hanAlnumToZen, 'ToZenEi'); break;
       case 'TABToSPACE':
-        applyTabSpaceTransform((t, startVCol) => TextTransform.tabToSpaces(t, tabSize, startVCol));
+        applyTabSpaceTransform((t, startVCol) => TextTransform.tabToSpaces(t, tabSize, startVCol), 'TABToSPACE');
         break;
       case 'SPACEToTAB':
-        applyTabSpaceTransform((t, startVCol) => TextTransform.spacesToTab(t, tabSize, startVCol));
+        applyTabSpaceTransform((t, startVCol) => TextTransform.spacesToTab(t, tabSize, startVCol), 'SPACEToTAB');
         break;
       case 'LTrim': applyLineTransform(TextTransform.trimLineStart); break;
       case 'RTrim': applyLineTransform(TextTransform.trimLineEnd); break;
