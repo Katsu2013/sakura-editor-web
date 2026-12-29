@@ -6,24 +6,29 @@
 
 ## 1. 仕様・設計の大原則（絶対規約）
 
-- **ブラウザ動作上の制約を除き、本家サクラエディタ 32bit Ver. 2.4.3.7173 との完全互換性を担保する**
-  - 一般的な Web エディタや VS Code の挙動・独自フォーマット（JSON 等）で妥協せず、必ず本家サクラエディタ Ver. 2.4.3.7173 の実機仕様・ファイル形式に合わせる。
+- **ブラウザ動作上の制約を除き、本家サクラエディタ 32bit Ver. 2.4.3.7173 との互換性を目標とする（到達範囲は実測値で管理する）**
+  - 一般的な Web エディタや VS Code の挙動・独自フォーマット（JSON 等）に妥協せず、本家サクラエディタ Ver. 2.4.3.7173 の実機仕様・ファイル形式（一次情報: `sakura-editor/sakura` `v2.4.3` タグ）に合わせることを目標とする。
+  - **現状の到達範囲（実測値）**:
+    - 機能コード表（`src/core/config/SakuraFunctionCodes.ts`）: 登録 134 件のうち、本家 `Funccode_x.hsrc` 一致 **122 件**（本家 `30000..32767` 全 366 件中のサブセット）、Web版独自（非衝突域 `60001..60012`）**12 件**。
+    - アウトライン解析種別（`EOutlineType`）: `0..16`（`C/C++=1`、`C++=16` 含む）および `FILETREE=20` は本家 `CType.h` 一致（`17`=`OUTLINE_CODEMAX` は種別として扱わない）。
+    - マクロ API: 監査表（2026-12-29）時点で本家 385 名中 同名実装 **93 名（24.2%）**・未実装 **292 名**。未対応コマンドを「完全サポート」と記載しない。
+    - 文字コード: `Shift_JIS` / `EUC-JP` / `ISO-2022-JP` / `UTF-8` / `UTF-8-BOM` / `UTF-16LE` / `UTF-16BE` 対応。`UTF-7` / `CESU-8` / `Latin1` は未対応。
   - **操作・描画仕様の例**: 未選択時 `Ctrl+C`（F8）で現在行全体（改行含む）をコピー、単一行選択時の `Tab` 挙動、ソフトタブ（SPACE 挿入）、逆インデント（`Shift+Tab`）の空白幅補正、全角括弧ジャンプ、循環検索時のステータスバー通知、印刷ヘッダー/フッター位置マクロ（`&l`, `&c`, `&r`）、強調キーワード／正規表現キーワードのみによる厳密な色分け（ハードコードによる勝手な装飾の禁止）。
-  - **設定ファイル形式の完全互換（JSON 廃止）**:
-    - すべての設定インポート／エクスポートは本家形式のみとする（`sakura.ini` / タイプ別設定 `.ini` / 色設定 `.col` / 正規表現キーワード `.rkw` / 強調キーワード `.kwd` / アウトラインルールファイル `.rule`・`.rul` / キーワードヘルプ `.khp` / キー割り当て `.key` / メニュー `.mnu`）。
-    - タイプ別設定 `.ini` は本家 2.4.3.7173 実機出力と完全一致させる（1行目 `; タイプ別設定 Ver1` + `[Types]`（`nInts` 12要素パック・`C[LNO]`/`C[MRK]`/`C[NUM]`/`C[BRC]`/`C[EOL]`/`C[KWA]`/`C[RKA]`/`C[CMT]`/`C[SQT]`/`C[WQT]` 等、`bUseTypeFont=0` 時は `lfFaceName=` 空文字、ON 時は単一フォント名 1 種類のみ）+ `[TypeEx]` + `[Info]`（`szVersion=2.4.3.7173`・`vStructureVersion=182`＋末尾空行））。
-    - 色設定 `.col`（`; テキストエディタ色設定 Ver3` + `[SakuraColor]`）、正規表現キーワード `.rkw`（`// 正規表現キーワード Ver1` + `RxKey[NNN]=<色コード>,/<パターン>/k`）、強調キーワード `.kwd`（`// <セット名> キーワード定義ファイル` + `// CASE=True|False`）、キーワードヘルプ `.khp`（`単語1,単語2 /// 説明文` + `; コメント`）、キー割り当て `.key`（`// テキストエディタキー設定 Ver2 Count=N` + `[KeyBind]` `KeyBind[NNN]=<4桁VK>,<8修飾スロット機能名>,<キー名>`）、メインメニュー `.mnu`（`; メインメニュー設定 Ver1` + `[MainMenu]` `MM[NNN]=level,type,EFunctionCode,accessKey,label`）、カスタムメニュー `.mnu`（`; カスタムメニュー設定 Ver1` + `[CustMenu]` `szCMName` / `nCMCount` / `nCMIF[mm][ii]` / `cCMIK[mm][ii]`）、共通設定 `sakura.ini` すべて本家 Ver. 2.4.3.7173 形式で双方向互換とする。
-    - アウトライン解析方法の標準ルールは本家 `EOutlineType`（`0..17`）のみとし独自項目（Markdown 等）を混入させない。Markdown 等の見出し解析は本家互換のルールファイル（`nDefaultOutline=12` + `szOutlineRuleFilename` + `;Mode=Regex` / `///` / `,Lv=N` 形式 `.rule`）で実現し、タイプ別設定エクスポート時には関連 `.kwd` / `.rule` も同時出力する。ファイル名の `/` は本家同様の全角 `／` に変換する。
+  - **設定ファイル形式（本家形式のみ・JSON 廃止）**:
+    - すべての設定インポート／エクスポートは本家形式のみを対象とする（`sakura.ini` / タイプ別設定 `.ini` / 色設定 `.col` / 正規表現キーワード `.rkw` / 強調キーワード `.kwd` / アウトラインルールファイル `.rule`・`.rul` / キーワードヘルプ `.khp` / キー割り当て `.key` / メニュー `.mnu`）。
+    - タイプ別設定 `.ini` は本家 2.4.3.7173 の形式に合わせる（1行目 `; タイプ別設定 Ver1` + `[Types]`（`nInts` 12要素パック・`C[LNO]`/`C[MRK]`/`C[NUM]`/`C[BRC]`/`C[EOL]`/`C[KWA]`/`C[RKA]`/`C[CMT]`/`C[SQT]`/`C[WQT]` 等、`bUseTypeFont=0` 時は `lfFaceName=` 空文字、ON 時は単一フォント名 1 種類のみ）+ `[TypeEx]` + `[Info]`（`szVersion=2.4.3.7173`・`vStructureVersion=182`＋末尾空行））。
+    - 色設定 `.col`（`; テキストエディタ色設定 Ver3` + `[SakuraColor]`）、正規表現キーワード `.rkw`（`// 正規表現キーワード Ver1` + `RxKey[NNN]=<色コード>,/<パターン>/k`）、強調キーワード `.kwd`（`// <セット名> キーワード定義ファイル` + `// CASE=True|False`）、キーワードヘルプ `.khp`（`単語1,単語2 /// 説明文` + `; コメント`）、キー割り当て `.key`（`// テキストエディタキー設定 Ver2 Count=N` + `[KeyBind]` `KeyBind[NNN]=<4桁VK>,<8修飾スロット機能名>,<キー名>`）、メインメニュー `.mnu`（`; メインメニュー設定 Ver1` + `[MainMenu]` `MM[NNN]=level,type,EFunctionCode,accessKey,label`）、カスタムメニュー `.mnu`（`; カスタムメニュー設定 Ver1` + `[CustMenu]` `szCMName` / `nCMCount` / `nCMIF[mm][ii]` / `cCMIK[mm][ii]`）、共通設定 `sakura.ini` は本家形式ベースで読み書きする（本家の全キー・全セクションの完全網羅は未達成）。
+    - アウトライン解析方法の標準ルールは本家 `EOutlineType`（`0..16`）を基準とし独自項目（Markdown 等）を混入させない。Markdown 等の見出し解析は本家互換のルールファイル（`nDefaultOutline=12` + `szOutlineRuleFilename` + `;Mode=Regex` / `///` / `,Lv=N` 形式 `.rule`）で実現し、タイプ別設定エクスポート時には関連 `.kwd` / `.rule` も同時出力する。ファイル名の `/` は本家同様の全角 `／` に変換する。
     - 色値は Win32 `COLORREF` 順（`BBGGRR`）、出力は UTF-8 (BOM付) + CRLF、読み込み時は `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-8-BOM / UTF-16LE / UTF-16BE 等を自動判別する。
   - **編集セッションの IndexedDB 永続化・作業再開**:
     - 画面上で編集中の全タブ（未保存内容・文字コード・改行コード・カーソル位置・ブックマーク・タイプ別設定ID・アクティブタブ・画面分割状態）は `src/core/storage/SessionStore.ts` 経由で **IndexedDB** へ自動保存し、ブラウザを閉じて開き直しても直前の作業状態からシームレスに再開できるようにする（保存済み `FileSystemFileHandle` も `FileHandleStore` から再紐付け）。
   - **ファイル保存・文字コード互換**:
     - 「名前を付けて保存」は `SaveAsDialog` を経由し、文字コード（`Shift_JIS` / `ISO-2022-JP` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `UTF-8`）、BOM 有無、改行コード（`変換しない` / `CRLF` / `LF` / `CR`）を選択可能とする。
     - 新規作成時は共通設定の `defaultEncoding` / `defaultBom` / `defaultLineEnding` を反映する。
-  - **マクロ記録・読み込み・実行の完全互換**:
-    - キーマクロ記録は本家 `.mac` 形式（`//キーボードマクロのファイル` + `S_*` コマンド + `S_ReDraw(0);`）で出力し、本家サクラエディタと双方向互換を保つ。
+  - **マクロ記録・読み込み・実行の現状**:
+    - キーマクロ記録は本家 `.mac` 形式（`//キーボードマクロのファイル` + `S_*` コマンド + `S_ReDraw(0);`）で出力する。
     - マクロファイル（`.mac` / `.js`）の読み込みは `CharEncoding.decode()` で Shift_JIS / UTF-8 / UTF-16 等を自動判別し、保存時も文字コード（既定 `Shift_JIS`）・改行コードを選択可能とする。
-    - マクロ実行エンジンは本家 `.mac` 固有の `(0)` ダミー引数・`S_Char(code)`・`S_ReDraw(0)`・ビットフラグ付き `SearchNext` / `ReplaceAll` および `.js` 標準 API（`GetLineStr`, `IsTextSelected`, `ExpandParameter`, `MoveCursor` 等）を完全サポートする。
+    - マクロ実行エンジンは本家 `.mac` の `(0)` ダミー引数・`S_Char(code)`・`S_ReDraw(0)`・ビットフラグ付き `SearchNext` / `ReplaceAll` および主要な `.js` API（本家 385 名中 93 名実装、24.2%）に対応する。未実装の 292 名は段階的に拡充対象とする。
   - **ブラウザ制約として明確に対象外とする領域**:
     - Windows レジストリ操作、エクスプローラー右クリック統合、`.chm` ヘルプ、ネイティブ Win32 DLL プラグイン、VBScript（`.vbs`）/ ActiveX（`WScript.Shell` / `Scripting.FileSystemObject`）、バイナリ `LOGFONT` 構造体。
 - **改行コードの保護**

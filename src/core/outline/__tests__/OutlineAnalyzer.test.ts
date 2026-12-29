@@ -14,7 +14,8 @@ describe('OutlineAnalyzer (Sakura Editor 2.4.3.7173 authentic compatibility)', (
     const labels = SAKURA_STANDARD_OUTLINE_OPTIONS.map((o) => o.label);
     expect(labels).not.toContain('Markdown');
     expect(SAKURA_STANDARD_OUTLINE_OPTIONS.some((o) => o.id === SAKURA_OUTLINE_TYPES.FILE)).toBe(false);
-    expect(SAKURA_STANDARD_OUTLINE_OPTIONS.find((o) => o.id === 1)?.label).toBe('C++');
+    expect(SAKURA_STANDARD_OUTLINE_OPTIONS.find((o) => o.id === 1)?.label).toBe('C/C++');
+    expect(SAKURA_STANDARD_OUTLINE_OPTIONS.find((o) => o.id === 16)?.label).toBe('C++');
     expect(SAKURA_STANDARD_OUTLINE_OPTIONS.find((o) => o.id === 3)?.label).toBe('テキスト');
     expect(SAKURA_STANDARD_OUTLINE_OPTIONS.find((o) => o.id === 10)?.label).toBe('HTML');
     expect(SAKURA_STANDARD_OUTLINE_OPTIONS.find((o) => o.id === 13)?.label).toBe('Python');
@@ -151,7 +152,7 @@ describe('OutlineAnalyzer (Sakura Editor 2.4.3.7173 authentic compatibility)', (
     ]);
   });
 
-  it('handles FILETREE (17) distinctly without falling back to TEXT heading extraction (C33)', () => {
+  it('handles FILETREE (20) distinctly without falling back to TEXT heading extraction (C33)', () => {
     const textBuf = new TextBuffer('■ トピック1\n【概要】\n第1章 はじめに\n');
     const textItems = analyzeOutline(textBuf, SAKURA_OUTLINE_TYPES.TEXT);
     expect(textItems).toHaveLength(3);

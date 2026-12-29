@@ -68,7 +68,7 @@ export interface TypeSettingItem {
   smartIndent?: number;     // 本家 nSmartIndent (0=なし, 1=C/C++)
   autoIndentZenSpace?: boolean; // 本家 bAutoIndent_ZENSPACE (全角空白もインデント対象、既定: true)
   rtrimPrevLine?: boolean;  // 本家 bRTrimPrevLine (改行時に末尾の空白を削除)
-  defaultOutline?: number;  // 本家 nDefaultOutline (EOutlineType: 0=C, 1=C++, 3=テキスト, 10=HTML, 12=ルールファイル 等)
+  defaultOutline?: number;  // 本家 nDefaultOutline (EOutlineType: 0=C, 1=C/C++, 3=テキスト, 10=HTML, 12=ルールファイル, 16=C++ 等)
   outlineRuleFilename?: string; // 本家 szOutlineRuleFilename (ルールファイル名)
   outlineRuleContent?: string;  // 読み込んだルールファイル (.rule / .rul) の本文
   wordWrap?: boolean;       // 本家 nInts[9] bWordWrap (英文ワードラップ)
@@ -293,7 +293,7 @@ export const DEFAULT_TYPE_SETTINGS: TypeSettingItem[] = [
     'C/C++',
     'c,cpp,cxx,cc,cp,c++,h,hpp,hxx,hh,hp,h++,rc,hm',
     'C/C++',
-    'cpp',
+    'c_cpp',
     'none',
     10240,
     4,
@@ -302,7 +302,7 @@ export const DEFAULT_TYPE_SETTINGS: TypeSettingItem[] = [
     {
       stringLineOnly: true,
       smartIndent: 1,
-      defaultOutline: 1,
+      defaultOutline: SAKURA_OUTLINE_TYPES.C_CPP,
       colorOverrides: CODE_COLOR_OVERRIDES,
     }
   ),

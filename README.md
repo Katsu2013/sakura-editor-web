@@ -56,7 +56,8 @@ HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input
   * 縦2分割、横2分割、4象限分割（Quad Split）、分割解除
 * **設定保持 & 互換性**:
   * `localStorage` 設定保存（スキーマ検証・破損時フォールバック付き）
-  * `sakura.ini` 簡易テキストインポート / エクスポート、共通設定 JSON インポート / エクスポート
+  * 本家形式の設定インポート / エクスポート（`sakura.ini` / タイプ別 `.ini` / `.col` / `.rkw` / `.kwd` / `.rule` / `.khp` / `.key` / `.mnu`、JSON 設定入出力は廃止済み）。ただし本家の全設定キー・全機能コード（機能コード表 134 件中 本家 `v2.4.3` 一致 122 件・Web版独自 12 件）を網羅しているわけではありません。
+  * 文字コードは `Shift_JIS` / `EUC-JP` / `ISO-2022-JP` / `UTF-8` / `UTF-8-BOM` / `UTF-16LE` / `UTF-16BE` に対応（`UTF-7` / `CESU-8` / `Latin1` は未対応）。
 
 ---
 
@@ -68,7 +69,7 @@ HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input
   * 純粋なコマンド列（`.mac` の `S_InsText` / `Editor.Down` 等）は `eval` / `Function` を使わず安全に解釈実行します。
   * 任意の JavaScript 構文を含むマクロは、別オリジン隔離された `sandbox="allow-scripts"` iframe（`allow-same-origin` 無効）＋ CSP（`default-src 'none'; connect-src 'none'`）＋ Web Worker 内でタイムアウト（5秒）・操作回数上限（10,000回）・挿入文字数上限（1回10万文字／合計100万文字）付きで実行され、アプリの `localStorage` や外部ネットワークにはアクセスできません。
   * 外部設定 JSON インポート時にはマクロ登録を自動取り込みせず除外し、登録済み・外部マクロの実行前には確認ダイアログを表示します。
-  * マクロ API は主要コマンド（`InsText`, `Delete`, `DeleteBack`, カーソル移動, `SelectAll`, `GetSelectedString`, `GetLineData`, `GetLineCount`, `Bookmark*`, `Jump`, `Undo`, `Redo`）のみ対応しており、本家の全コマンドを網羅しているわけではありません。
+  * マクロ API は主要コマンドのみ対応しており（監査表時点で本家 385 名中 同名実装 93 名 / 24.2%、未実装 292 名）、本家の全コマンドを網羅しているわけではありません。
 * **外部コマンド実行ダイアログ**:
   * ブラウザ上では OS シェルコマンドや任意 JavaScript を実行せず、内蔵ユーティリティ（`echo`, `date`, `iso`, `uuid`, `json`, `base64`/`unbase64`, `urlencode`/`urldecode`）および安全な算術式パーサー（`eval` / `Function` 不使用）のみ評価します。
 * **HTMLブラウズ（Ctrl+B）**:

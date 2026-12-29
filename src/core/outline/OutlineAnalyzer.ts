@@ -7,7 +7,7 @@ import { SearchEngine } from '../search/SearchEngine';
  */
 export const SAKURA_OUTLINE_TYPES = {
   C: 0,
-  CPP: 1,
+  C_CPP: 1,
   PLSQL: 2,
   TEXT: 3,
   JAVA: 4,
@@ -22,8 +22,8 @@ export const SAKURA_OUTLINE_TYPES = {
   PYTHON: 13,
   ERLANG: 14,
   XML: 15,
-  C_CPP: 16,
-  FILETREE: 17,
+  CPP: 16,
+  FILETREE: 20, // 本家 CType.h: OUTLINE_CODEMAX=17, OUTLINE_BOOKMARK=18, OUTLINE_PLUGIN=19, OUTLINE_FILETREE=20
 } as const;
 
 export type SakuraOutlineTypeId = (typeof SAKURA_OUTLINE_TYPES)[keyof typeof SAKURA_OUTLINE_TYPES];
@@ -34,7 +34,7 @@ export type SakuraOutlineTypeId = (typeof SAKURA_OUTLINE_TYPES)[keyof typeof SAK
  */
 export const SAKURA_STANDARD_OUTLINE_OPTIONS: ReadonlyArray<{ id: SakuraOutlineTypeId; key: string; label: string }> = [
   { id: SAKURA_OUTLINE_TYPES.C, key: 'c', label: 'C' },
-  { id: SAKURA_OUTLINE_TYPES.CPP, key: 'cpp', label: 'C++' },
+  { id: SAKURA_OUTLINE_TYPES.C_CPP, key: 'c_cpp', label: 'C/C++' },
   { id: SAKURA_OUTLINE_TYPES.PLSQL, key: 'plsql', label: 'PL/SQL' },
   { id: SAKURA_OUTLINE_TYPES.TEXT, key: 'text', label: 'テキスト' },
   { id: SAKURA_OUTLINE_TYPES.JAVA, key: 'java', label: 'Java' },
@@ -48,7 +48,7 @@ export const SAKURA_STANDARD_OUTLINE_OPTIONS: ReadonlyArray<{ id: SakuraOutlineT
   { id: SAKURA_OUTLINE_TYPES.PYTHON, key: 'python', label: 'Python' },
   { id: SAKURA_OUTLINE_TYPES.ERLANG, key: 'erlang', label: 'Erlang' },
   { id: SAKURA_OUTLINE_TYPES.XML, key: 'xml', label: 'XML' },
-  { id: SAKURA_OUTLINE_TYPES.C_CPP, key: 'c_cpp', label: 'C/C++' },
+  { id: SAKURA_OUTLINE_TYPES.CPP, key: 'cpp', label: 'C++' },
   { id: SAKURA_OUTLINE_TYPES.FILETREE, key: 'filetree', label: 'ファイルツリー' },
 ];
 
@@ -671,7 +671,7 @@ export function analyzeOutline(
     return ruleFileContent ? analyzeOutlineWithRuleFile(buffer, ruleFileContent) : [];
   }
 
-  // ファイルツリー (OUTLINE_FILETREE = 17): テキスト見出し解析へフォールバックしない
+  // ファイルツリー (OUTLINE_FILETREE = 20): テキスト見出し解析へフォールバックしない
   if (outlineTypeId === SAKURA_OUTLINE_TYPES.FILETREE) {
     return [];
   }

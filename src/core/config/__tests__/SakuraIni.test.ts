@@ -337,16 +337,104 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     const custStr = SakuraIni.exportCustMenuToMnu(custItems, 1);
     expect(custStr.startsWith('; カスタムメニュー設定 Ver1\r\n\r\n[CustMenu]\r\n')).toBe(true);
     expect(custStr).toContain('szCMName[01]=カスタムメニュー1');
-    expect(custStr).toContain('nCMIF[01][00]=30201');
+    expect(custStr).toContain('nCMIF[01][00]=30210');
     expect(custStr).toContain('cCMIK[01][00]=U');
     expect(custStr).toContain('nCMIF[01][01]=0');
-    expect(custStr).toContain('nCMIF[01][02]=30212');
+    expect(custStr).toContain('nCMIF[01][02]=30602');
     const parsedCust = SakuraIni.parseCustMenuFromMnu(custStr);
     expect(parsedCust).not.toBeNull();
     expect(parsedCust!.length).toBe(3);
     expect(parsedCust![0].id).toBe('undo');
     expect(parsedCust![1].isSeparator).toBe(true);
     expect(parsedCust![2]).toEqual({ id: 'copy', name: 'コピー(C)' });
+
+    // 本家 Ver. 2.4.3 Funccode_x.hsrc 実値による .mnu / .key 往復テスト
+    const officialMnuInput = [
+      '; メインメニュー設定 Ver1',
+      '',
+      '[MainMenu]',
+      'MM[000]=0,0,0,F,ファイル(F)',
+      'MM[001]=1,1,30150,P,印刷(P)...',
+      'MM[002]=1,1,30119,W,開き直す(W)',
+      'MM[003]=1,1,30185,R,ビューモード(R)',
+      'MM[004]=0,0,0,E,編集(E)',
+      'MM[005]=1,1,30210,U,元に戻す(U)',
+      'MM[006]=1,1,30602,C,コピー(C)',
+      'MM[007]=1,1,30814,H,半角カタカナ→全角ひらがな(H)',
+      'MM[008]=1,1,31141,,折り返さない',
+      'MM[009]=1,1,30901,F,検索(F)...',
+      '',
+    ].join('\r\n');
+    const parsedOfficialMnu = SakuraIni.parseMainMenuFromMnu(officialMnuInput);
+    expect(parsedOfficialMnu).not.toBeNull();
+    const reExportedOfficialMnu = SakuraIni.exportMainMenuToMnu(parsedOfficialMnu!);
+    expect(reExportedOfficialMnu).toContain('MM[001]=1,1,30150,P,印刷(P)...');
+    expect(reExportedOfficialMnu).toContain('MM[002]=1,1,30119,W,開き直す(W)');
+    expect(reExportedOfficialMnu).toContain('MM[003]=1,1,30185,R,ビューモード(R)');
+    expect(reExportedOfficialMnu).toContain('MM[005]=1,1,30210,U,元に戻す(U)');
+    expect(reExportedOfficialMnu).toContain('MM[006]=1,1,30602,C,コピー(C)');
+    expect(reExportedOfficialMnu).toContain('MM[007]=1,1,30814,H,半角カタカナ→全角ひらがな(H)');
+    expect(reExportedOfficialMnu).toContain('MM[008]=1,1,31141,,折り返さない');
+    expect(reExportedOfficialMnu).toContain('MM[009]=1,1,30901,F,検索(F)...');
+
+    // 本家 Ver. 2.4.3 .key 往復テスト（フェーズ1で修正・本家寄せした識別子を含む）
+    const officialKeyInput = [
+      '// テキストエディタキー設定 Ver2 Count=4',
+      '',
+      '[KeyBind]',
+      'KeyBind[000]=0043,0,0,Copy,0,0,0,0,0,C',
+      'KeyBind[001]=0050,0,0,Print,0,0,0,0,0,P',
+      'KeyBind[002]=0052,0,0,FileReopen,0,ViewMode,0,0,0,R',
+      'KeyBind[003]=005A,0,0,Undo,0,HanKataToZenHira,0,0,0,Z',
+      '',
+      '[Info]',
+      'szVersion=2.4.3.7173',
+      'vStructureVersion=182',
+      '',
+    ].join('\r\n');
+    const parsedOfficialKey = SakuraIni.parseKeyBindingsFromKey(officialKeyInput);
+    expect(parsedOfficialKey).not.toBeNull();
+    expect(parsedOfficialKey).toEqual({
+      copy: 'Ctrl+C',
+      print: 'Ctrl+P',
+      'ro-revert': 'Ctrl+R',
+      'toggle-viewmode': 'Alt+R',
+      undo: 'Ctrl+Z',
+      'to-hira': 'Alt+Z',
+    });
+    const reExportedOfficialKey = SakuraIni.exportKeyBindingsToKey(parsedOfficialKey!);
+    expect(reExportedOfficialKey).toContain('KeyBind[000]=0043,0,0,Copy,0,0,0,0,0,C');
+    expect(reExportedOfficialKey).toContain('KeyBind[001]=0050,0,0,Print,0,0,0,0,0,P');
+    expect(reExportedOfficialKey).toContain('KeyBind[002]=0052,0,0,FileReopen,0,ViewMode,0,0,0,R');
+    expect(reExportedOfficialKey).toContain('KeyBind[003]=005A,0,0,Undo,0,HanKataToZenHira,0,0,0,Z');
+  });
+
+  it('round-trips official EOutlineType values for C/C++ (1), C++ (16), and FILETREE (20) without treating CODEMAX (17) as FILETREE', () => {
+    const cppBase = DEFAULT_TYPE_SETTINGS.find((t) => t.id === 'type-cpp')!;
+    const cCppIni = SakuraIni.exportTypeSettingToIni(cppBase);
+    expect(cCppIni).toContain('nDefaultOutline=1\r\n');
+    const cCppParsed = SakuraIni.parseTypeSettingFromIni(cCppIni, cppBase);
+    expect(cCppParsed?.defaultOutline).toBe(1);
+    expect(cCppParsed?.outlineRule).toBe('c_cpp');
+
+    const cppOnly = { ...cppBase, outlineRule: 'cpp', defaultOutline: 16 };
+    const cppOnlyIni = SakuraIni.exportTypeSettingToIni(cppOnly);
+    expect(cppOnlyIni).toContain('nDefaultOutline=16\r\n');
+    const cppOnlyParsed = SakuraIni.parseTypeSettingFromIni(cppOnlyIni, cppBase);
+    expect(cppOnlyParsed?.defaultOutline).toBe(16);
+    expect(cppOnlyParsed?.outlineRule).toBe('cpp');
+
+    const fileTree = { ...cppBase, outlineRule: 'filetree', defaultOutline: 20 };
+    const fileTreeIni = SakuraIni.exportTypeSettingToIni(fileTree);
+    expect(fileTreeIni).toContain('nDefaultOutline=20\r\n');
+    const fileTreeParsed = SakuraIni.parseTypeSettingFromIni(fileTreeIni, cppBase);
+    expect(fileTreeParsed?.defaultOutline).toBe(20);
+    expect(fileTreeParsed?.outlineRule).toBe('filetree');
+
+    // 17 は本家 OUTLINE_CODEMAX（種別ではない）ため filetree 扱いにならないこと
+    const codeMaxIni = cCppIni.replace('nDefaultOutline=1\r\n', 'nDefaultOutline=17\r\n');
+    const codeMaxParsed = SakuraIni.parseTypeSettingFromIni(codeMaxIni, cppBase);
+    expect(codeMaxParsed?.outlineRule).toBe('text');
   });
 
   it('parses real Sakura Editor 2.4.3.7173 exported C/C++.ini with nInts, [TypeEx], and [Info] vStructureVersion=182', () => {
