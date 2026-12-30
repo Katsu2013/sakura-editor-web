@@ -120,11 +120,12 @@ interface EditorViewProps {
   customUnboundKeys?: string[];
   /** マクロ用: アクティブペインのビューポート行数・列数・先頭表示行番号通知 */
   onViewMetricsChange?: (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => void;
-  /** マクロ用: スクロール要求（CurLineTop/Center/Bottom, SetViewTop, Wheel/WndScroll） */
+  /** マクロ用: スクロール要求（CurLineTop/Center/Bottom, SetViewTop, SetViewLeft, Wheel/WndScroll） */
   macroScrollRequest?: {
     seq: number;
-    mode: 'top' | 'center' | 'bottom' | 'setTop' | 'delta';
+    mode: 'top' | 'center' | 'bottom' | 'setTop' | 'setLeft' | 'delta';
     line?: number;
+    col?: number;
     deltaLines?: number;
     deltaCols?: number;
   } | null;
@@ -749,6 +750,10 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       const targetLine = Math.max(0, macroScrollRequest.line ?? 0);
       const clampedTop = Math.max(0, Math.min(maxScrollY, targetLine * effectiveLineHeight));
       setViewport((prev) => (Math.abs(prev.scrollTop - clampedTop) < 0.5 ? prev : { ...prev, scrollTop: clampedTop }));
+    } else if (macroScrollRequest.mode === 'setLeft') {
+      const targetCol = Math.max(0, macroScrollRequest.col ?? 0);
+      const nextLeft = targetCol * metrics.charWidth;
+      setViewport((prev) => (Math.abs(prev.scrollLeft - nextLeft) < 0.5 ? prev : { ...prev, scrollLeft: nextLeft }));
     } else if (macroScrollRequest.mode === 'delta') {
       const dy = (macroScrollRequest.deltaLines ?? 0) * effectiveLineHeight;
       const dx = (macroScrollRequest.deltaCols ?? 0) * metrics.charWidth;

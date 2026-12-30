@@ -2886,4 +2886,50 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       })
     ).not.toThrow();
   });
+
+  it('dispatches CustMenu21..24, PropertyFile, SetViewLeft, and CommitUndoBuffer', async () => {
+    const custIndices: number[] = [];
+    const viewLefts: number[] = [];
+    const onProp = vi.fn();
+    const onCommit = vi.fn();
+
+    await MacroEngine.executeMacro(
+      [
+        'S_CustMenu21(0);',
+        'S_CustMenu22(0);',
+        'S_CustMenu23(0);',
+        'S_CustMenu24(0);',
+        'S_PropertyFile(0);',
+        'S_CommitUndoBuffer(0);',
+      ].join('\n'),
+      {
+        buffer: new TextBuffer('hello', 'LF'),
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+        onOpenCustMenu: (idx) => custIndices.push(idx),
+        onPropertyFile: onProp,
+        onCommitUndoBuffer: onCommit,
+        onSetViewLeft: (col) => viewLefts.push(col),
+      }
+    );
+    expect(custIndices).toEqual([21, 22, 23, 24]);
+    expect(onProp).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+
+    replayMacroOps([{ type: 'SetViewLeft', col: 15 }], {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onSetViewLeft: (col) => viewLefts.push(col),
+    });
+    expect(viewLefts).toEqual([15]);
+  });
 });

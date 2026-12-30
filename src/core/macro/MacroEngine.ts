@@ -306,6 +306,9 @@ export interface MacroContext {
   onScrollCursorLine?: (mode: 'top' | 'center' | 'bottom') => void;
   onScrollDelta?: (deltaLines: number, deltaCols: number) => void;
   onSetViewTop?: (topLine1Based: number) => void;
+  onSetViewLeft?: (leftCol1Based: number) => void;
+  onPropertyFile?: () => void;
+  onCommitUndoBuffer?: () => void;
   onMoveHistAction?: (action: 'prev' | 'next' | 'set') => void;
   onOpenCustMenu?: (menuIndex: number) => void;
   onStatusMessage?: (msg: string, flag?: number) => void;
@@ -560,6 +563,13 @@ export type MacroOp =
   | { type: 'CustMenu18' }
   | { type: 'CustMenu19' }
   | { type: 'CustMenu20' }
+  | { type: 'CustMenu21' }
+  | { type: 'CustMenu22' }
+  | { type: 'CustMenu23' }
+  | { type: 'CustMenu24' }
+  | { type: 'PropertyFile' }
+  | { type: 'SetViewLeft'; col: number }
+  | { type: 'CommitUndoBuffer' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -804,6 +814,12 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'CustMenu18',
   'CustMenu19',
   'CustMenu20',
+  'CustMenu21',
+  'CustMenu22',
+  'CustMenu23',
+  'CustMenu24',
+  'PropertyFile',
+  'CommitUndoBuffer',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -1277,6 +1293,9 @@ export function validateMacroOps(
     } else if (type === 'SetViewTop') {
       const line = typeof op.line === 'number' && Number.isFinite(op.line) ? Math.floor(op.line) : 1;
       validated.push({ type: 'SetViewTop', line });
+    } else if (type === 'SetViewLeft') {
+      const col = typeof op.col === 'number' && Number.isFinite(op.col) ? Math.floor(op.col) : 1;
+      validated.push({ type: 'SetViewLeft', col });
     } else if (
       type === 'WheelUp' ||
       type === 'WheelDown' ||
@@ -2638,7 +2657,11 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'CustMenu17':
       case 'CustMenu18':
       case 'CustMenu19':
-      case 'CustMenu20': {
+      case 'CustMenu20':
+      case 'CustMenu21':
+      case 'CustMenu22':
+      case 'CustMenu23':
+      case 'CustMenu24': {
         const idx = parseInt(op.type.slice('CustMenu'.length), 10);
         context.onOpenCustMenu?.(idx);
         break;
@@ -2727,6 +2750,15 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         break;
       case 'SetViewTop':
         context.onSetViewTop?.(Math.max(1, op.line));
+        break;
+      case 'SetViewLeft':
+        context.onSetViewLeft?.(Math.max(1, op.col));
+        break;
+      case 'PropertyFile':
+        context.onPropertyFile?.();
+        break;
+      case 'CommitUndoBuffer':
+        context.onCommitUndoBuffer?.();
         break;
       case 'MoveCursorLayout': {
         const lineIdx = Math.max(0, Math.min(buffer.getLineCount() - 1, op.row - 1));
@@ -4960,6 +4992,13 @@ export function buildMacroWorkerSource(): string {
       CustMenu18: function () { pushOp({ type: 'CustMenu18' }); },
       CustMenu19: function () { pushOp({ type: 'CustMenu19' }); },
       CustMenu20: function () { pushOp({ type: 'CustMenu20' }); },
+      CustMenu21: function () { pushOp({ type: 'CustMenu21' }); },
+      CustMenu22: function () { pushOp({ type: 'CustMenu22' }); },
+      CustMenu23: function () { pushOp({ type: 'CustMenu23' }); },
+      CustMenu24: function () { pushOp({ type: 'CustMenu24' }); },
+      PropertyFile: function () { pushOp({ type: 'PropertyFile' }); },
+      SetViewLeft: function (col) { pushOp({ type: 'SetViewLeft', col: Math.floor(Number(col) || 1) }); },
+      CommitUndoBuffer: function () { pushOp({ type: 'CommitUndoBuffer' }); },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -5402,6 +5441,8 @@ export function buildMacroWorkerSource(): string {
     'CustMenu6', 'CustMenu7', 'CustMenu8', 'CustMenu9', 'CustMenu10',
     'CustMenu11', 'CustMenu12', 'CustMenu13', 'CustMenu14', 'CustMenu15',
     'CustMenu16', 'CustMenu17', 'CustMenu18', 'CustMenu19', 'CustMenu20',
+    'CustMenu21', 'CustMenu22', 'CustMenu23', 'CustMenu24',
+    'PropertyFile', 'SetViewLeft', 'CommitUndoBuffer',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',

@@ -4262,8 +4262,9 @@ export const App: React.FC = () => {
   const moveHistoryRef = useRef<{ items: Position[]; index: number }>({ items: [], index: -1 });
   const [macroScrollRequest, setMacroScrollRequest] = useState<{
     seq: number;
-    mode: 'top' | 'center' | 'bottom' | 'setTop' | 'delta';
+    mode: 'top' | 'center' | 'bottom' | 'setTop' | 'setLeft' | 'delta';
     line?: number;
+    col?: number;
     deltaLines?: number;
     deltaCols?: number;
   } | null>(null);
@@ -4878,6 +4879,16 @@ export const App: React.FC = () => {
         onSetViewTop: (topLine1Based) => {
           macroScrollSeqRef.current += 1;
           setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'setTop', line: Math.max(0, topLine1Based - 1) });
+        },
+        onSetViewLeft: (leftCol1Based) => {
+          macroScrollSeqRef.current += 1;
+          setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'setLeft', col: Math.max(0, leftCol1Based - 1) });
+        },
+        onPropertyFile: () => {
+          setIsPropertyOpen(true);
+        },
+        onCommitUndoBuffer: () => {
+          pushUndoState();
         },
         onMoveHistAction: (action) => {
           const hist = moveHistoryRef.current;
