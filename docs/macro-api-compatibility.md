@@ -2,9 +2,9 @@
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
 - 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **289** 名 / **76.3%**、未実装: **90** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **289/385 = 75.1%**）。
-- 残件内訳: A/B 候補 **59** 名（従来 A/B **28** + C2 移行 **31**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **309** 名 / **81.5%**、未実装: **70** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **309/385 = 80.3%**）。
+- 残件内訳: A/B 候補 **39** 名（従来 A/B **28** + C2 移行 **11**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
 - 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
@@ -23,6 +23,7 @@
   - **モード切替・設定・UI 系（16 API 実装 / 4 API 見送り）**: `ChgmodINS` / `ChgCharSet`（本文無変換で文字コード・BOM 更新） / `ChgmodEOL`（本家 `EEolType`: `1=CRLF, 2=CR, 3=LF`） / `TypeList` / `ChangeType`（本家 `CSMacroMgr.cpp` L316 `VT_I4` どおり 1 始まりインデックス指定、範囲外は無操作通知） / `OptionType` / `OptionCommon` / `OptionFavorite`（履歴管理ダイアログ） / `SelectFont` / `SetFontSize`（本家どおり `int1` は `1/10pt` 単位で `80..720`［`8..72`pt］へクランプ・直接指定時は段階ステップへ丸めない、`int1=0` 時は `int2` で段階ステップ `[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72]` を相対移動） / `WrapWindowWidth` / `TextWrapMethod`（`0=none, 1=column, 2=window`） / `SetMsgQuoteStr`（`commonSettings.format.quoteString` 更新） / `ToggleKeyHelpSearch` / `CommandList` / `About` を配線。`SelectCountMode`（切替機能未実装）・`RMenu` / `Complete`（状態が `EditorView` 内部閉じ込め）・`CascadeWin`（単一ブラウザウィンドウで再現不可）は見送り。
   - **文字コード変換・デコード・クリップボード形式・矩形貼り付け系（18 API 実装 / 2 API 見送り）**: `*toSJIS` / `SJISto*` 9 API は既存 `CharEncoding` を再利用して**選択範囲のみ**を Latin1 バイト列経由で再解釈（**未選択時は誤変換防止のため無操作＋ステータス通知**、`SJIStoUTF8` ↔ `UTF8toSJIS` 等で往復復元可能）。`Base64Decode` / `Uudecode` は本家のファイル保存ではなく選択範囲のインプレース置換（未選択時・不正入力時は本文不変更＋通知・累積増加上限対象）。`CtrlCode`（`1..31`, `127` 挿入）、`CopyColorHtml` / `CopyColorHtmlWithLineNumber`（HTML エスケープ必須）、`CopyKeyBindList`、`PasteBox`（クリップボード読込確認ガード対象・累積上限対象）、`InsBoxText`（累積上限対象）、`InsertFileUsedRecently`（Web 版では `recentFiles` ファイル名履歴の挿入として代替。本家 C++ 実装本文は未照合のため留意）を実装。`CopyTag`（OS フルパス非公開のため見送り）・`CtrlCodeDialog`（専用ダイアログ未実装のため見送り）。
   - **移動履歴・変更行移動・ホイールスクロール・表示位置系（20 API 実装）**: `MoveHistSet` / `MoveHistPrev` / `MoveHistNext`（マクロ実行をまたいで最大 100 件保持）、`GoModifyLineNext` / `GoModifyLinePrev` / `*_Sel`（`buffer.isLineModified` 準拠・循環探索）、`F_WndScrollDown` / `F_WndScrollUp`（1 行スクロール）、`WheelUp/Down/Left/Right`（`count * 3` 行/桁）、`WheelPageUp/Down/Left/Right`（`count * viewLines / viewColumns`）、`SetViewTop`（1 始まり表示先頭行）、`MoveCursorLayout`（1 始まり座標移動・`sel=1/2` 選択対応）、`GoLogicalLineTop_BoxSel`（矩形選択で論理行頭/インデント先頭へ移動）。スクロール要求は既存 `macroScrollRequest` 経由で全 6 ペインに配線済み。
+  - **カスタムメニュー系（`CustMenu1`〜`CustMenu20` 実装）**: 既存 `commonSettings.custMenu.menus[N]`（1 始まり）をそのまま `<ContextMenu />` 経由で表示し、選択項目は `handleExecuteCommand`（全安全装置経由）で実行。未定義・空のメニューはポップアップを出さずステータス通知。マクロからカスタムメニュー経由の再帰実行は最大 5 階層に制限。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
@@ -277,26 +278,26 @@
 | `ExecCommand` | `F_EXECMD` | C3(方針判断が必要): 外部コマンド実行（OSシェル非対応・内蔵コマンド限定方針要検討） |
 | `ExecCommandDialog` | `F_EXECMD_DIALOG` | C3(方針判断が必要): 外部コマンドダイアログ起動（セキュリティ方針要検討） |
 | `RMenu` | `F_MENU_RBUTTON` | 未実装 |
-| `CustMenu1` | `F_CUSTMENU_1` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu2` | `F_CUSTMENU_2` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu3` | `F_CUSTMENU_3` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu4` | `F_CUSTMENU_4` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu5` | `F_CUSTMENU_5` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu6` | `F_CUSTMENU_6` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu7` | `F_CUSTMENU_7` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu8` | `F_CUSTMENU_8` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu9` | `F_CUSTMENU_9` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu10` | `F_CUSTMENU_10` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu11` | `F_CUSTMENU_11` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu12` | `F_CUSTMENU_12` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu13` | `F_CUSTMENU_13` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu14` | `F_CUSTMENU_14` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu15` | `F_CUSTMENU_15` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu16` | `F_CUSTMENU_16` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu17` | `F_CUSTMENU_17` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu18` | `F_CUSTMENU_18` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu19` | `F_CUSTMENU_19` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `CustMenu20` | `F_CUSTMENU_20` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu1` | `F_CUSTMENU_1` | 実装済み |
+| `CustMenu2` | `F_CUSTMENU_2` | 実装済み |
+| `CustMenu3` | `F_CUSTMENU_3` | 実装済み |
+| `CustMenu4` | `F_CUSTMENU_4` | 実装済み |
+| `CustMenu5` | `F_CUSTMENU_5` | 実装済み |
+| `CustMenu6` | `F_CUSTMENU_6` | 実装済み |
+| `CustMenu7` | `F_CUSTMENU_7` | 実装済み |
+| `CustMenu8` | `F_CUSTMENU_8` | 実装済み |
+| `CustMenu9` | `F_CUSTMENU_9` | 実装済み |
+| `CustMenu10` | `F_CUSTMENU_10` | 実装済み |
+| `CustMenu11` | `F_CUSTMENU_11` | 実装済み |
+| `CustMenu12` | `F_CUSTMENU_12` | 実装済み |
+| `CustMenu13` | `F_CUSTMENU_13` | 実装済み |
+| `CustMenu14` | `F_CUSTMENU_14` | 実装済み |
+| `CustMenu15` | `F_CUSTMENU_15` | 実装済み |
+| `CustMenu16` | `F_CUSTMENU_16` | 実装済み |
+| `CustMenu17` | `F_CUSTMENU_17` | 実装済み |
+| `CustMenu18` | `F_CUSTMENU_18` | 実装済み |
+| `CustMenu19` | `F_CUSTMENU_19` | 実装済み |
+| `CustMenu20` | `F_CUSTMENU_20` | 実装済み |
 | `CustMenu21` | `F_CUSTMENU_21` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `CustMenu22` | `F_CUSTMENU_22` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `CustMenu23` | `F_CUSTMENU_23` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |

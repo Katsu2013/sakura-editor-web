@@ -33,6 +33,7 @@ import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
 import { StatusBar } from './ui/components/StatusBar';
 import { EditorView } from './ui/components/EditorView';
+import { ContextMenu, type ContextMenuItem } from './ui/components/ContextMenu';
 import type { TypeSettingTabKey } from './ui/components/Dialogs/TypeSettingDialog';
 import { DEFAULT_TYPE_SETTINGS, type TypeSettingItem } from './core/config/TypeSettingsModel';
 import type { CommonTabKey } from './ui/components/Dialogs/CommonSettingDialog';
@@ -4266,6 +4267,13 @@ export const App: React.FC = () => {
     deltaLines?: number;
     deltaCols?: number;
   } | null>(null);
+  const [macroCustMenu, setMacroCustMenu] = useState<{
+    isOpen: boolean;
+    items: ContextMenuItem[];
+    x: number;
+    y: number;
+  }>({ isOpen: false, items: [], x: 0, y: 0 });
+  const macroRecursionDepthRef = useRef(0);
   const handleActiveViewMetricsChange = useCallback(
     (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => {
       activeViewMetricsRef.current = metrics;
@@ -4615,6 +4623,32 @@ export const App: React.FC = () => {
     (cur) => cur
   );
   const macroModeActionHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroModeAction) => void>(() => {});
+  const macroCustMenuHandlerRef = useRef<(menuIndex: number) => void>(() => {});
+  useEffect(() => {
+    macroCustMenuHandlerRef.current = (menuIndex) => {
+      const raw = commonSettings.custMenu.menus[menuIndex];
+      const hasActionable = Array.isArray(raw) && raw.some((item) => !item.isSeparator && item.id);
+      if (!hasActionable) {
+        showStatusNotification(`カスタムメニュー${menuIndex} は未定義または空です。`);
+        return;
+      }
+      const items: ContextMenuItem[] = raw.map((item) =>
+        item.isSeparator
+          ? { id: item.id, label: '', separator: true }
+          : {
+              id: item.id,
+              label: item.name,
+              action: () => handleExecuteCommand(item.id),
+            }
+      );
+      setMacroCustMenu({
+        isOpen: true,
+        items,
+        x: Math.max(24, Math.floor(window.innerWidth / 2 - 110)),
+        y: Math.max(60, Math.floor(window.innerHeight / 3)),
+      });
+    };
+  });
   useEffect(() => {
     macroModeActionHandlerRef.current = (action) => {
       switch (action.type) {
@@ -4754,6 +4788,11 @@ export const App: React.FC = () => {
         // クリップボード読み取り未許可環境でも実行継続
       }
     }
+    if (macroRecursionDepthRef.current >= 5) {
+      showStatusNotification('マクロの再帰呼び出し上限（5階層）に達したため中断しました。');
+      return;
+    }
+    macroRecursionDepthRef.current += 1;
     try {
       pushUndoState();
       await MacroEngine.executeMacro(script, {
@@ -4859,6 +4898,9 @@ export const App: React.FC = () => {
             }
           }
         },
+        onOpenCustMenu: (menuIndex) => {
+          macroCustMenuHandlerRef.current(menuIndex);
+        },
         onStatusMessage: (msg) => {
           showStatusNotification(msg);
         },
@@ -4904,6 +4946,8 @@ export const App: React.FC = () => {
       setBookmarkVersion((v) => v + 1);
     } catch (err: any) {
       alert(`マクロ実行エラー: ${err.message}`);
+    } finally {
+      macroRecursionDepthRef.current = Math.max(0, macroRecursionDepthRef.current - 1);
     }
   }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, commonSettings.statusbar.showStatusbar, commonSettings.keyBindings, recentFiles, showStatusNotification]);
 
@@ -8009,6 +8053,16 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <ContextMenu
+        isOpen={macroCustMenu.isOpen}
+        x={macroCustMenu.x}
+        y={macroCustMenu.y}
+        items={macroCustMenu.items}
+        onClose={() => {
+          setMacroCustMenu((prev) => ({ ...prev, isOpen: false }));
+          restoreEditorFocus();
+        }}
+      />
     </div>
   );
 };

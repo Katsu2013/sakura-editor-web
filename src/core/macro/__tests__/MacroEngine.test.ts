@@ -2826,4 +2826,64 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     expect(ctx.cursor).toEqual({ line: 0, column: 2 });
     expect((ctx.selection as MacroContext['selection'])?.isBoxSelect).toBe(true);
   });
+
+  it('dispatches CustMenu1..CustMenu20 with exact 1-based menu index and safely no-ops when unwired', async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `CustMenu${i + 1}` as const);
+    const expectedIndices = Array.from({ length: 20 }, (_, i) => i + 1);
+
+    // 1. Worker sandbox emits all 20 CustMenu ops
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: names.map((n) => `Editor.${n}();`).join('\n'),
+        snapshot: {
+          lines: ['hello'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual(names.map((type) => ({ type })));
+
+    // 2. Pure .mac execution dispatches exact 1-based menu indices 1..20
+    const received: number[] = [];
+    await MacroEngine.executeMacro(names.map((n) => `S_${n}(0);`).join('\n'), {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onOpenCustMenu: (idx) => received.push(idx),
+    });
+    expect(received).toEqual(expectedIndices);
+
+    // 3. Unwired context safely no-ops
+    expect(() =>
+      replayMacroOps(names.map((type) => ({ type })) as MacroOp[], {
+        buffer: new TextBuffer('hello', 'LF'),
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+      })
+    ).not.toThrow();
+  });
 });

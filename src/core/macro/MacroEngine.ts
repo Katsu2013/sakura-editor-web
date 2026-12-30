@@ -307,6 +307,7 @@ export interface MacroContext {
   onScrollDelta?: (deltaLines: number, deltaCols: number) => void;
   onSetViewTop?: (topLine1Based: number) => void;
   onMoveHistAction?: (action: 'prev' | 'next' | 'set') => void;
+  onOpenCustMenu?: (menuIndex: number) => void;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
@@ -539,6 +540,26 @@ export type MacroOp =
   | { type: 'WheelPageLeft'; count?: number }
   | { type: 'WheelPageRight'; count?: number }
   | { type: 'GoLogicalLineTop_BoxSel'; opt1?: number; opt2?: number }
+  | { type: 'CustMenu1' }
+  | { type: 'CustMenu2' }
+  | { type: 'CustMenu3' }
+  | { type: 'CustMenu4' }
+  | { type: 'CustMenu5' }
+  | { type: 'CustMenu6' }
+  | { type: 'CustMenu7' }
+  | { type: 'CustMenu8' }
+  | { type: 'CustMenu9' }
+  | { type: 'CustMenu10' }
+  | { type: 'CustMenu11' }
+  | { type: 'CustMenu12' }
+  | { type: 'CustMenu13' }
+  | { type: 'CustMenu14' }
+  | { type: 'CustMenu15' }
+  | { type: 'CustMenu16' }
+  | { type: 'CustMenu17' }
+  | { type: 'CustMenu18' }
+  | { type: 'CustMenu19' }
+  | { type: 'CustMenu20' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -585,6 +606,7 @@ export type MacroOp =
   | { type: 'MessageBox'; text: string };
 
 export const DEFAULT_MACRO_TIMEOUT_MS = 5000;
+export const MAX_MACRO_RECURSION_DEPTH = 5;
 export const DEFAULT_MAX_MACRO_OPS = 10000;
 export const MAX_MACRO_SCRIPT_LENGTH = 200_000;
 export const MAX_MACRO_TEXT_PER_OP = 100_000;
@@ -762,6 +784,26 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'GoModifyLinePrev_Sel',
   'F_WndScrollDown',
   'F_WndScrollUp',
+  'CustMenu1',
+  'CustMenu2',
+  'CustMenu3',
+  'CustMenu4',
+  'CustMenu5',
+  'CustMenu6',
+  'CustMenu7',
+  'CustMenu8',
+  'CustMenu9',
+  'CustMenu10',
+  'CustMenu11',
+  'CustMenu12',
+  'CustMenu13',
+  'CustMenu14',
+  'CustMenu15',
+  'CustMenu16',
+  'CustMenu17',
+  'CustMenu18',
+  'CustMenu19',
+  'CustMenu20',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -2575,6 +2617,30 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       }
       case 'InsertFileUsedRecently': {
         context.onInsertRecentFiles?.();
+        break;
+      }
+      case 'CustMenu1':
+      case 'CustMenu2':
+      case 'CustMenu3':
+      case 'CustMenu4':
+      case 'CustMenu5':
+      case 'CustMenu6':
+      case 'CustMenu7':
+      case 'CustMenu8':
+      case 'CustMenu9':
+      case 'CustMenu10':
+      case 'CustMenu11':
+      case 'CustMenu12':
+      case 'CustMenu13':
+      case 'CustMenu14':
+      case 'CustMenu15':
+      case 'CustMenu16':
+      case 'CustMenu17':
+      case 'CustMenu18':
+      case 'CustMenu19':
+      case 'CustMenu20': {
+        const idx = parseInt(op.type.slice('CustMenu'.length), 10);
+        context.onOpenCustMenu?.(idx);
         break;
       }
       case 'MoveHistPrev':
@@ -4874,6 +4940,26 @@ export function buildMacroWorkerSource(): string {
           opt2: opt2 === undefined ? undefined : Math.floor(Number(opt2) || 0)
         });
       },
+      CustMenu1: function () { pushOp({ type: 'CustMenu1' }); },
+      CustMenu2: function () { pushOp({ type: 'CustMenu2' }); },
+      CustMenu3: function () { pushOp({ type: 'CustMenu3' }); },
+      CustMenu4: function () { pushOp({ type: 'CustMenu4' }); },
+      CustMenu5: function () { pushOp({ type: 'CustMenu5' }); },
+      CustMenu6: function () { pushOp({ type: 'CustMenu6' }); },
+      CustMenu7: function () { pushOp({ type: 'CustMenu7' }); },
+      CustMenu8: function () { pushOp({ type: 'CustMenu8' }); },
+      CustMenu9: function () { pushOp({ type: 'CustMenu9' }); },
+      CustMenu10: function () { pushOp({ type: 'CustMenu10' }); },
+      CustMenu11: function () { pushOp({ type: 'CustMenu11' }); },
+      CustMenu12: function () { pushOp({ type: 'CustMenu12' }); },
+      CustMenu13: function () { pushOp({ type: 'CustMenu13' }); },
+      CustMenu14: function () { pushOp({ type: 'CustMenu14' }); },
+      CustMenu15: function () { pushOp({ type: 'CustMenu15' }); },
+      CustMenu16: function () { pushOp({ type: 'CustMenu16' }); },
+      CustMenu17: function () { pushOp({ type: 'CustMenu17' }); },
+      CustMenu18: function () { pushOp({ type: 'CustMenu18' }); },
+      CustMenu19: function () { pushOp({ type: 'CustMenu19' }); },
+      CustMenu20: function () { pushOp({ type: 'CustMenu20' }); },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -5312,6 +5398,10 @@ export function buildMacroWorkerSource(): string {
     'WheelUp', 'WheelDown', 'WheelLeft', 'WheelRight',
     'WheelPageUp', 'WheelPageDown', 'WheelPageLeft', 'WheelPageRight',
     'GoLogicalLineTop_BoxSel',
+    'CustMenu1', 'CustMenu2', 'CustMenu3', 'CustMenu4', 'CustMenu5',
+    'CustMenu6', 'CustMenu7', 'CustMenu8', 'CustMenu9', 'CustMenu10',
+    'CustMenu11', 'CustMenu12', 'CustMenu13', 'CustMenu14', 'CustMenu15',
+    'CustMenu16', 'CustMenu17', 'CustMenu18', 'CustMenu19', 'CustMenu20',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',
