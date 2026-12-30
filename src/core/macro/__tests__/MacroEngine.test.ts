@@ -8,6 +8,7 @@ import {
   parseSafeCommandMacro,
   replayMacroOps,
   validateMacroOps,
+  type MacroOp,
   type MacroContext,
 } from '../MacroEngine';
 import { TextBuffer } from '../../buffer/TextBuffer';
@@ -2162,5 +2163,130 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       triggerChange: vi.fn(),
     };
     expect(() => replayMacroOps(actions.map((type) => ({ type })), unwiredCtx)).not.toThrow();
+  });
+
+  it('dispatches all 20 search/Grep/TagJump/Diff/Bookmark/FuncList macro APIs via onSearchAction and safely no-ops when unwired', async () => {
+    const script = [
+      'Editor.SearchDialog();',
+      'Editor.ReplaceDialog();',
+      'Editor.SearchStartPos();',
+      'Editor.Grep("foo", "*.ts", ".", 2);',
+      'Editor.GrepReplace("foo", "bar", "*.ts", ".");',
+      'Editor.Outline(0);',
+      'Editor.TagJump();',
+      'Editor.TagJumpBack();',
+      'Editor.DirectTagJump();',
+      'Editor.KeywordTagJump("myFunc");',
+      'Editor.Compare();',
+      'Editor.DiffDialog();',
+      'Editor.Diff("other.txt", 0);',
+      'Editor.DiffNext();',
+      'Editor.DiffPrev();',
+      'Editor.DiffReset();',
+      'Editor.BookmarkView();',
+      'Editor.BookmarkPattern("TODO", 4);',
+      'Editor.FuncListNext();',
+      'Editor.FuncListPrev();',
+    ].join('\n');
+
+    const expectedOps = [
+      { type: 'SearchDialog' },
+      { type: 'ReplaceDialog' },
+      { type: 'SearchStartPos' },
+      { type: 'Grep', pattern: 'foo', file: '*.ts', folder: '.', option: 2 },
+      { type: 'GrepReplace', pattern: 'foo', replace: 'bar', file: '*.ts', folder: '.' },
+      { type: 'Outline', mode: 0 },
+      { type: 'TagJump' },
+      { type: 'TagJumpBack' },
+      { type: 'DirectTagJump' },
+      { type: 'KeywordTagJump', keyword: 'myFunc' },
+      { type: 'Compare' },
+      { type: 'DiffDialog' },
+      { type: 'Diff', path: 'other.txt', option: 0 },
+      { type: 'DiffNext' },
+      { type: 'DiffPrev' },
+      { type: 'DiffReset' },
+      { type: 'BookmarkView' },
+      { type: 'BookmarkPattern', pattern: 'TODO', option: 4 },
+      { type: 'FuncListNext' },
+      { type: 'FuncListPrev' },
+    ];
+
+    // 1. Worker sandbox emits all 20 ops with arguments intact
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script,
+        snapshot: {
+          lines: ['hello'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual(expectedOps);
+
+    // 2. replayMacroOps dispatches all 20 actions in order
+    const received: unknown[] = [];
+    const ctx: MacroContext = {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onSearchAction: (action) => received.push(action),
+    };
+    replayMacroOps(expectedOps as MacroOp[], ctx);
+    expect(received).toEqual(expectedOps);
+
+    // 3. Pure .mac execution works for zero-arg commands
+    const zeroArgNames = [
+      'SearchDialog', 'ReplaceDialog', 'SearchStartPos',
+      'TagJump', 'TagJumpBack', 'DirectTagJump',
+      'Compare', 'DiffDialog', 'DiffNext', 'DiffPrev', 'DiffReset',
+      'BookmarkView', 'FuncListNext', 'FuncListPrev',
+    ] as const;
+    const receivedMac: string[] = [];
+    const macCtx: MacroContext = {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onSearchAction: (action) => receivedMac.push(action.type),
+    };
+    await MacroEngine.executeMacro(zeroArgNames.map((n) => `S_${n}(0);`).join('\n'), macCtx);
+    expect(receivedMac).toEqual([...zeroArgNames]);
+
+    // 4. Unwired context safely no-ops without throwing
+    const unwiredCtx: MacroContext = {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+    };
+    expect(() => replayMacroOps(expectedOps as MacroOp[], unwiredCtx)).not.toThrow();
   });
 });

@@ -81,6 +81,28 @@ export type MacroFileAction =
   | 'ViewMode'
   | 'ReadOnly';
 
+export type MacroSearchAction =
+  | { type: 'SearchDialog' }
+  | { type: 'ReplaceDialog' }
+  | { type: 'SearchStartPos' }
+  | { type: 'Grep'; pattern?: string; file?: string; folder?: string; option?: number }
+  | { type: 'GrepReplace'; pattern?: string; replace?: string; file?: string; folder?: string }
+  | { type: 'Outline'; mode?: number }
+  | { type: 'TagJump' }
+  | { type: 'TagJumpBack' }
+  | { type: 'DirectTagJump' }
+  | { type: 'KeywordTagJump'; keyword?: string }
+  | { type: 'Compare' }
+  | { type: 'DiffDialog' }
+  | { type: 'Diff'; path?: string; option?: number }
+  | { type: 'DiffNext' }
+  | { type: 'DiffPrev' }
+  | { type: 'DiffReset' }
+  | { type: 'BookmarkView' }
+  | { type: 'BookmarkPattern'; pattern?: string; option?: number }
+  | { type: 'FuncListNext' }
+  | { type: 'FuncListPrev' };
+
 export interface MacroContext {
   buffer: TextBuffer;
   cursor: Position;
@@ -110,6 +132,7 @@ export interface MacroContext {
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
   onFileAction?: (action: MacroFileAction) => void;
+  onSearchAction?: (action: MacroSearchAction) => void;
 }
 
 export interface MacroExecutionOptions {
@@ -248,6 +271,26 @@ export type MacroOp =
   | { type: 'Browse' }
   | { type: 'ViewMode' }
   | { type: 'ReadOnly' }
+  | { type: 'SearchDialog' }
+  | { type: 'ReplaceDialog' }
+  | { type: 'SearchStartPos' }
+  | { type: 'Grep'; pattern?: string; file?: string; folder?: string; option?: number }
+  | { type: 'GrepReplace'; pattern?: string; replace?: string; file?: string; folder?: string }
+  | { type: 'Outline'; mode?: number }
+  | { type: 'TagJump' }
+  | { type: 'TagJumpBack' }
+  | { type: 'DirectTagJump' }
+  | { type: 'KeywordTagJump'; keyword?: string }
+  | { type: 'Compare' }
+  | { type: 'DiffDialog' }
+  | { type: 'Diff'; path?: string; option?: number }
+  | { type: 'DiffNext' }
+  | { type: 'DiffPrev' }
+  | { type: 'DiffReset' }
+  | { type: 'BookmarkView' }
+  | { type: 'BookmarkPattern'; pattern?: string; option?: number }
+  | { type: 'FuncListNext' }
+  | { type: 'FuncListPrev' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -423,6 +466,20 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'Browse',
   'ViewMode',
   'ReadOnly',
+  'SearchDialog',
+  'ReplaceDialog',
+  'SearchStartPos',
+  'TagJump',
+  'TagJumpBack',
+  'DirectTagJump',
+  'Compare',
+  'DiffDialog',
+  'DiffNext',
+  'DiffPrev',
+  'DiffReset',
+  'BookmarkView',
+  'FuncListNext',
+  'FuncListPrev',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -804,6 +861,32 @@ export function validateMacroOps(
 
     if (ZERO_OR_OPT_ARG_COMMANDS.has(type)) {
       validated.push({ type } as MacroOp);
+    } else if (type === 'Grep') {
+      const pattern = typeof op.pattern === 'string' ? op.pattern.slice(0, 1000) : undefined;
+      const file = typeof op.file === 'string' ? op.file.slice(0, 1000) : undefined;
+      const folder = typeof op.folder === 'string' ? op.folder.slice(0, 1000) : undefined;
+      const option = typeof op.option === 'number' && Number.isFinite(op.option) ? Math.floor(op.option) : undefined;
+      validated.push({ type: 'Grep', pattern, file, folder, option });
+    } else if (type === 'GrepReplace') {
+      const pattern = typeof op.pattern === 'string' ? op.pattern.slice(0, 1000) : undefined;
+      const replace = typeof op.replace === 'string' ? op.replace.slice(0, 1000) : undefined;
+      const file = typeof op.file === 'string' ? op.file.slice(0, 1000) : undefined;
+      const folder = typeof op.folder === 'string' ? op.folder.slice(0, 1000) : undefined;
+      validated.push({ type: 'GrepReplace', pattern, replace, file, folder });
+    } else if (type === 'Outline') {
+      const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : undefined;
+      validated.push({ type: 'Outline', mode });
+    } else if (type === 'KeywordTagJump') {
+      const keyword = typeof op.keyword === 'string' ? op.keyword.slice(0, 1000) : undefined;
+      validated.push({ type: 'KeywordTagJump', keyword });
+    } else if (type === 'Diff') {
+      const path = typeof op.path === 'string' ? op.path.slice(0, 1000) : undefined;
+      const option = typeof op.option === 'number' && Number.isFinite(op.option) ? Math.floor(op.option) : undefined;
+      validated.push({ type: 'Diff', path, option });
+    } else if (type === 'BookmarkPattern') {
+      const pattern = typeof op.pattern === 'string' ? op.pattern.slice(0, 1000) : undefined;
+      const option = typeof op.option === 'number' && Number.isFinite(op.option) ? Math.floor(op.option) : undefined;
+      validated.push({ type: 'BookmarkPattern', pattern, option });
     } else if (type === 'GoLineTop' || type === 'GoLineTop_Sel') {
       const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : undefined;
       validated.push({ type, opt });
@@ -1957,6 +2040,29 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'ViewMode':
       case 'ReadOnly': {
         context.onFileAction?.(op.type);
+        break;
+      }
+      case 'SearchDialog':
+      case 'ReplaceDialog':
+      case 'SearchStartPos':
+      case 'Grep':
+      case 'GrepReplace':
+      case 'Outline':
+      case 'TagJump':
+      case 'TagJumpBack':
+      case 'DirectTagJump':
+      case 'KeywordTagJump':
+      case 'Compare':
+      case 'DiffDialog':
+      case 'Diff':
+      case 'DiffNext':
+      case 'DiffPrev':
+      case 'DiffReset':
+      case 'BookmarkView':
+      case 'BookmarkPattern':
+      case 'FuncListNext':
+      case 'FuncListPrev': {
+        context.onSearchAction?.(op);
         break;
       }
       case 'CancelMode': {
@@ -3712,6 +3818,92 @@ export function buildMacroWorkerSource(): string {
       ReadOnly: function () {
         pushOp({ type: 'ReadOnly' });
       },
+      SearchDialog: function () {
+        pushOp({ type: 'SearchDialog' });
+      },
+      ReplaceDialog: function () {
+        pushOp({ type: 'ReplaceDialog' });
+      },
+      SearchStartPos: function () {
+        pushOp({ type: 'SearchStartPos' });
+      },
+      Grep: function (pattern, file, folder, option) {
+        pushOp({
+          type: 'Grep',
+          pattern: pattern === undefined ? undefined : String(pattern),
+          file: file === undefined ? undefined : String(file),
+          folder: folder === undefined ? undefined : String(folder),
+          option: typeof option === 'number' && Number.isFinite(option) ? Math.floor(option) : undefined
+        });
+      },
+      GrepReplace: function (pattern, replace, file, folder) {
+        pushOp({
+          type: 'GrepReplace',
+          pattern: pattern === undefined ? undefined : String(pattern),
+          replace: replace === undefined ? undefined : String(replace),
+          file: file === undefined ? undefined : String(file),
+          folder: folder === undefined ? undefined : String(folder)
+        });
+      },
+      Outline: function (mode) {
+        pushOp({
+          type: 'Outline',
+          mode: typeof mode === 'number' && Number.isFinite(mode) ? Math.floor(mode) : undefined
+        });
+      },
+      TagJump: function () {
+        pushOp({ type: 'TagJump' });
+      },
+      TagJumpBack: function () {
+        pushOp({ type: 'TagJumpBack' });
+      },
+      DirectTagJump: function () {
+        pushOp({ type: 'DirectTagJump' });
+      },
+      KeywordTagJump: function (keyword) {
+        pushOp({
+          type: 'KeywordTagJump',
+          keyword: keyword === undefined ? undefined : String(keyword)
+        });
+      },
+      Compare: function () {
+        pushOp({ type: 'Compare' });
+      },
+      DiffDialog: function () {
+        pushOp({ type: 'DiffDialog' });
+      },
+      Diff: function (path, option) {
+        pushOp({
+          type: 'Diff',
+          path: path === undefined ? undefined : String(path),
+          option: typeof option === 'number' && Number.isFinite(option) ? Math.floor(option) : undefined
+        });
+      },
+      DiffNext: function () {
+        pushOp({ type: 'DiffNext' });
+      },
+      DiffPrev: function () {
+        pushOp({ type: 'DiffPrev' });
+      },
+      DiffReset: function () {
+        pushOp({ type: 'DiffReset' });
+      },
+      BookmarkView: function () {
+        pushOp({ type: 'BookmarkView' });
+      },
+      BookmarkPattern: function (pattern, option) {
+        pushOp({
+          type: 'BookmarkPattern',
+          pattern: pattern === undefined ? undefined : String(pattern),
+          option: typeof option === 'number' && Number.isFinite(option) ? Math.floor(option) : undefined
+        });
+      },
+      FuncListNext: function () {
+        pushOp({ type: 'FuncListNext' });
+      },
+      FuncListPrev: function () {
+        pushOp({ type: 'FuncListPrev' });
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -4128,6 +4320,10 @@ export function buildMacroWorkerSource(): string {
     'FileReopen', 'FileReopenSJIS', 'FileReopenJIS', 'FileReopenEUC', 'FileReopenLatin1',
     'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenCESU8',
     'Print', 'PrintDialog', 'PrintPreview', 'PrintPageSetup', 'Browse', 'ViewMode', 'ReadOnly',
+    'SearchDialog', 'ReplaceDialog', 'SearchStartPos', 'Grep', 'GrepReplace', 'Outline',
+    'TagJump', 'TagJumpBack', 'DirectTagJump', 'KeywordTagJump',
+    'Compare', 'DiffDialog', 'Diff', 'DiffNext', 'DiffPrev', 'DiffReset',
+    'BookmarkView', 'BookmarkPattern', 'FuncListNext', 'FuncListPrev',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',

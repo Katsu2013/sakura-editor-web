@@ -1,0 +1,179 @@
+/**
+ * 本家サクラエディタ v2.4.3 の CSMacroMgr.cpp と src/core/macro/MacroEngine.ts を突合し、
+ * docs/macro-api-compatibility.md を機械生成・再集計するスクリプト。
+ *
+ * 使い方:
+ *   node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>
+ * または環境変数:
+ *   SAKURA_MACRO_MGR_CPP=<path/to/CSMacroMgr.cpp> node scripts/gen_macro_doc.js
+ *
+ * 仕様:
+ *   - // でコメントアウトされた無効行（PrintDialog L70 / OpenHHpp L74 / OpenCCpp L75 / WordReference L109）は除外する。
+ *   - 英字・_ 始まりを有効定義数として集計し、数字始まり旧名称 6 名を含めた件数も併記する。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const cppPath = process.argv[2] || process.env.SAKURA_MACRO_MGR_CPP;
+if (!cppPath || !fs.existsSync(cppPath)) {
+  console.error('Usage: node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>');
+  console.error('Or set SAKURA_MACRO_MGR_CPP environment variable.');
+  process.exit(1);
+}
+
+const repoRoot = process.cwd();
+const cppRaw = fs.readFileSync(cppPath, 'utf8');
+// 本家 v2.4.3 CSMacroMgr.cpp でコメントアウトされた無効行 (// ...) を除外する
+const cpp = cppRaw
+  .split(/\r?\n/)
+  .filter((line) => !/^\s*\/\//.test(line))
+  .join('\n');
+const me = fs.readFileSync(path.join(repoRoot, 'src/core/macro/MacroEngine.ts'), 'utf8');
+
+const entryRe = /\{\s*(F_\w+)\s*,\s*L"([A-Za-z_][A-Za-z0-9_]*)"/g;
+const anyRe = /\{\s*(F_\w+)\s*,\s*L"([A-Za-z0-9_]+)"/g;
+const official = [];
+const seen = new Set();
+let m;
+while ((m = entryRe.exec(cpp)) !== null) {
+  if (!seen.has(m[2])) {
+    seen.add(m[2]);
+    official.push({ enumName: m[1], name: m[2] });
+  }
+}
+const allWithDigits = new Set();
+while ((m = anyRe.exec(cpp)) !== null) allWithDigits.add(m[2]);
+const digitStartCount = allWithDigits.size - official.length;
+
+const c1Reasons = {
+  ActivateSQLPLUS: 'C1(本当に不可能): 外部プロセス(SQL*Plus)起動・制御はブラウザ仕様上不可',
+  ExecSQLPLUS: 'C1(本当に不可能): 外部プロセス(SQL*Plus)実行はブラウザ仕様上不可',
+  ExitAllEditors: 'C1(本当に不可能): 他タブ・ブラウザプロセスの強制終了は不可',
+  ExitAll: 'C1(本当に不可能): アプリプロセス終了はブラウザ仕様上不可',
+  WinMaximize: 'C1(本当に不可能): OSウィンドウ最大化制御はブラウザ仕様上不可',
+  WinMinimize: 'C1(本当に不可能): OSウィンドウ最小化制御はブラウザ仕様上不可',
+  WinRestore: 'C1(本当に不可能): OSウィンドウ復元制御はブラウザ仕様上不可',
+  MaximizeV: 'C1(本当に不可能): OSウィンドウ縦最大化はブラウザ仕様上不可',
+  MaximizeH: 'C1(本当に不可能): OSウィンドウ横最大化はブラウザ仕様上不可',
+  MinimizeAll: 'C1(本当に不可能): 全OSウィンドウ最小化はブラウザ仕様上不可',
+  WindowTopMost: 'C1(本当に不可能): 最前面固定はブラウザ仕様上不可',
+  TabSeparate: 'C1(本当に不可能): タブの別OSプロセス分離は不可',
+  TabJointNext: 'C1(本当に不可能): 別OSウィンドウとのタブ結合は不可',
+  TabJointPrev: 'C1(本当に不可能): 別OSウィンドウとのタブ結合は不可',
+  ActivateWinOutput: 'C1(本当に不可能): 外部アウトプットウィンドウ切替は不可',
+  HelpContents: 'C1(本当に不可能): Win32 .chm ヘルプ表示はブラウザ仕様上不可',
+  HelpSearch: 'C1(本当に不可能): Win32 .chm ヘルプ検索はブラウザ仕様上不可',
+  ExtHelp1: 'C1(本当に不可能): 外部ヘルプ実行ファイル起動は不可',
+  ExtHtmlHelp: 'C1(本当に不可能): Win32 HTML Help API (.chm) は不可',
+  CopyPath: 'C1(本当に不可能): ブラウザ/File System Access APIではOSフルパス非公開',
+  CopyDirPath: 'C1(本当に不可能): ブラウザ/File System Access APIではOS親ディレクトリパス非公開',
+  FileReopenUTF7: 'C1(本当に不可能): UTF-7は標準API/ライブラリ非対応かつセキュリティ制約',
+  MsgBeep: 'C1(本当に不可能): 自動再生ポリシー・隔離iframe制約でWin32ビープ再現保証不可',
+  ClipboardEmpty: 'C1(本当に不可能): 権限のない環境からOSクリップボード消去を確実に保証不可',
+  Sleep: 'C1(本当に不可能): Worker同期待機はCPU消費・5秒タイムアウトと競合',
+};
+
+const c3Reasons = {
+  FileOpen: 'C3(方針判断が必要): 任意パスのファイル読込（File System Access/UX・セキュリティ方針要検討）',
+  FileSaveAs: 'C3(方針判断が必要): 任意パスへのファイル書込（セキュリティ方針要検討）',
+  OpenHfromtoC: 'C3(方針判断が必要): 兄弟ファイルの自動探索・オープン（ブラウザ権限・UX方針要検討）',
+  ExecExternalMacro: 'C3(方針判断が必要): 外部マクロの読込・実行（隔離/確認UI方針要検討）',
+  ExecCommand: 'C3(方針判断が必要): 外部コマンド実行（OSシェル非対応・内蔵コマンド限定方針要検討）',
+  ExecCommandDialog: 'C3(方針判断が必要): 外部コマンドダイアログ起動（セキュリティ方針要検討）',
+};
+
+const c2Names = new Set([
+  'FileNew','FileClose','WinClose','WinCloseAll','GroupClose',
+  'TabMoveRight','TabMoveLeft','TabCloseOther','TabCloseLeft','TabCloseRight','WindowList',
+  'Print','PrintPreview','PrintPageSetup','Browse','Grep','GrepReplace',
+  'Compare','DiffDialog','Diff','DiffNext','DiffPrev','DiffReset',
+  'TypeList','OptionType','OptionCommon','SelectFont','OptionFavorite','CommandList',
+  'Complete','CommitUndoBuffer','SetMsgQuoteStr',
+  'FileReopen','FileReopenSJIS','FileReopenJIS','FileReopenEUC','FileReopenLatin1',
+  'FileReopenUNICODE','FileReopenUNICODEBE','FileReopenUTF8','FileReopenCESU8',
+  ...Array.from({ length: 24 }, (_, i) => `CustMenu${i + 1}`),
+  'CreateMenu',
+  'GetCookie','GetCookieDefault','DeleteCookie','GetCookieNames',
+  'FileSave','FileSaveAll','FileSaveAsDialog','FileCloseOpen','FileOpenDialog','FileSaveDialog','InputBox',
+]);
+
+let implemented = 0;
+let abCount = 0;
+let c1Count = 0;
+let c2CandidateCount = 0;
+let c3Count = 0;
+const rows = [];
+
+for (const entry of official) {
+  const re = new RegExp(`['"]${entry.name}['"]|\\bcase\\s+'${entry.name}'|\\b${entry.name}\\s*[:(]`);
+  let status;
+  if (re.test(me)) {
+    status = '実装済み';
+    implemented++;
+  } else if (c1Reasons[entry.name]) {
+    status = c1Reasons[entry.name];
+    c1Count++;
+  } else if (c3Reasons[entry.name]) {
+    status = c3Reasons[entry.name];
+    c3Count++;
+  } else if (c2Names.has(entry.name)) {
+    status = '未実装(C2移行: ホスト配線/アプリ内代替可能)';
+    c2CandidateCount++;
+  } else {
+    status = '未実装';
+    abCount++;
+  }
+  rows.push(`| \`${entry.name}\` | \`${entry.enumName}\` | ${status} |`);
+}
+
+const pctMain = ((implemented / official.length) * 100).toFixed(1);
+const pctWithDigits = ((implemented / allWithDigits.size) * 100).toFixed(1);
+const reachableMax = official.length - c1Count;
+
+const lines = [
+  '# マクロ API 対応一覧（本家 Ver. 2.4.3 比較）',
+  '',
+  '- 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）',
+  '- 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）',
+  `- 抽出定義数（英字・\`_\` 始まり）: **${official.length}** 名（同名実装: **${implemented}** 名 / **${pctMain}%**、未実装: **${abCount + c2CandidateCount + c1Count + c3Count}** 名）`,
+  `- 分母注記: 数字始まりの旧名称 **${digitStartCount}** 名（\`1PageUp\`, \`1PageDown\`, \`1PageUp_Sel\`, \`1PageDown_Sel\`, \`1PageUp_BoxSel\`, \`1PageDown_BoxSel\`）を含めた場合は **${allWithDigits.size}** 名（同名実装 **${implemented}/${allWithDigits.size} = ${pctWithDigits}%**）。`,
+  `- 残件内訳: A/B 候補 **${abCount + c2CandidateCount}** 名（従来 A/B **${abCount}** + C2 移行 **${c2CandidateCount}**）、C1 本当に不可能 **${c1Count}** 名、C3 方針判断必要 **${c3Count}** 名`,
+  `- 到達可能上限（C1 を除いた最大同名数）: **${reachableMax} / ${official.length} 名（${((reachableMax / official.length) * 100).toFixed(1)}%）**（C3 も見送り維持時は **${reachableMax - c3Count} / ${official.length}**）`,
+  '- セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。',
+  '- タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。',
+  '  - **閉じる系 7 API / `FileCloseOpen`**: 未保存内容を無確認で破棄しない。キャンセル時は処理を中断して元文書を保持する。',
+  '  - **`FileSave` / `FileSaveAll` / `FileSaveAsDialog`**: `fileHandle` がない文書では既存の保存ダイアログ／ダウンロード保存にフォールバックし、`FileSaveAll` は途中キャンセル・未完了で即中断してステータス通知する。`FileSaveAsDialog` はダイアログ表示までが対象（任意パス指定の `FileSaveAs` は C3 未実装維持）。',
+  '  - **`FileReopen*`（9 API）**: `readSourceBytesForDoc` で元ファイルまたは保存済み原バイト列（`rawBytes`）のみを再デコードし、現在テキストの再エンコードによる見せかけ開き直しは行わない。元データが無い場合は本文を保持しステータス通知する。',
+  '  - **`Print` / `PrintDialog`**: `PrintDialog` は本家 `v2.4.3` `CSMacroMgr.cpp` L70 コメントアウトのため**集計外の互換別名**として保持。ブラウザ制約によりサイレント直接印刷は不可のため、いずれも `window.print()`（ブラウザ印刷ダイアログ）を起動する。',
+  '  - **`Browse`**: ブラウザの関連付けアプリ起動や `file://` 相対パス参照は不可のため、アプリ内隔離 `<iframe sandbox>` プレビュー（`HtmlPreviewDialog`）による代替。非 HTML（`.txt` 等）は完全エスケープ＋スクリプト禁止 CSP でプレーンテキスト表示する。',
+  '  - **`ViewMode` / `ReadOnly`**: 本家 `CSMacroMgr.cpp` L79–80 のとおり双方とも `F_VIEWMODE` のトグル動作。ビューモード中は編集コマンド・マクロ編集を停止する。',
+  '  - **`Grep` / `GrepReplace` / `Diff`**: ブラウザ制約によりユーザー選択なしの任意パス直接走査／直接比較は不可のため、いずれも既存ダイアログを開く（`Grep` / `GrepReplace` は `pattern` 引数があれば検索欄に初期入力。`GrepReplace` は既存の確認ガードを通過）。',
+  '  - **`TagJump` / `DirectTagJump` / `KeywordTagJump` / `TagJumpBack`**: 既存の `tags` タブ横断ジャンプ・履歴スタックを使用。履歴空・未ヒット時は本文やカーソルを変えず通知する。',
+  '  - **`SearchStartPos` / `BookmarkView` / `BookmarkPattern` / `FuncListNext` / `FuncListPrev`**: 直前の検索開始位置 (`searchOriginPos`)、ブックマーク行抽出・パターン登録（`SearchEngine.findAll` 経由・ReDoS 対策適用）、アウトライン前後ジャンプ（末尾/先頭で循環）に配線。',
+  '',
+  '## 凡例',
+  '- `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在',
+  '- `未実装`: 優先度 A/B 候補',
+  '- `未実装(C2移行: ...)`: ホスト側配線・アプリ内 UI・隔離ストア等で本家と同等動作に代替可能な候補',
+  '- `C1(本当に不可能)`: ブラウザ仕様・OS 制約により再現不可能なもの',
+  '- `C3(方針判断が必要)`: セキュリティ方針・UX 判断を要するもの（未実装維持）',
+  '',
+  '| 本家 API 名 | 機能コード (`F_*`) | 状態 |',
+  '| :--- | :--- | :--- |',
+  ...rows,
+];
+
+fs.writeFileSync(path.join(repoRoot, 'docs/macro-api-compatibility.md'), lines.join('\n') + '\n', 'utf8');
+console.log({
+  totalActive: official.length,
+  totalWithDigits: allWithDigits.size,
+  implemented,
+  pctMain,
+  pctWithDigits,
+  abTraditional: abCount,
+  c2Migrated: c2CandidateCount,
+  abTotal: abCount + c2CandidateCount,
+  c1: c1Count,
+  c3: c3Count,
+  reachableMax,
+});

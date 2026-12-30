@@ -1,18 +1,22 @@
 # マクロ API 対応一覧（本家 Ver. 2.4.3 比較）
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **203** 名 / **53.6%**、未実装: **176** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **203/385 = 52.7%**）。
-- 残件内訳: A/B 候補 **145** 名（従来 A/B **95** + C2 移行 **50**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **223** 名 / **58.8%**、未実装: **156** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **223/385 = 57.9%**）。
+- 残件内訳: A/B 候補 **125** 名（従来 A/B **83** + C2 移行 **42**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
 - 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
-- タブ・ウィンドウ／ファイル操作系の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル保存・開き直しを伴う操作はホスト側で非同期に起動されるため、マクロ内の後続操作を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog`）を必ず経由する。
+- タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
   - **閉じる系 7 API / `FileCloseOpen`**: 未保存内容を無確認で破棄しない。キャンセル時は処理を中断して元文書を保持する。
   - **`FileSave` / `FileSaveAll` / `FileSaveAsDialog`**: `fileHandle` がない文書では既存の保存ダイアログ／ダウンロード保存にフォールバックし、`FileSaveAll` は途中キャンセル・未完了で即中断してステータス通知する。`FileSaveAsDialog` はダイアログ表示までが対象（任意パス指定の `FileSaveAs` は C3 未実装維持）。
   - **`FileReopen*`（9 API）**: `readSourceBytesForDoc` で元ファイルまたは保存済み原バイト列（`rawBytes`）のみを再デコードし、現在テキストの再エンコードによる見せかけ開き直しは行わない。元データが無い場合は本文を保持しステータス通知する。
   - **`Print` / `PrintDialog`**: `PrintDialog` は本家 `v2.4.3` `CSMacroMgr.cpp` L70 コメントアウトのため**集計外の互換別名**として保持。ブラウザ制約によりサイレント直接印刷は不可のため、いずれも `window.print()`（ブラウザ印刷ダイアログ）を起動する。
   - **`Browse`**: ブラウザの関連付けアプリ起動や `file://` 相対パス参照は不可のため、アプリ内隔離 `<iframe sandbox>` プレビュー（`HtmlPreviewDialog`）による代替。非 HTML（`.txt` 等）は完全エスケープ＋スクリプト禁止 CSP でプレーンテキスト表示する。
   - **`ViewMode` / `ReadOnly`**: 本家 `CSMacroMgr.cpp` L79–80 のとおり双方とも `F_VIEWMODE` のトグル動作。ビューモード中は編集コマンド・マクロ編集を停止する。
+  - **`Grep` / `GrepReplace` / `Diff`**: ブラウザ制約によりユーザー選択なしの任意パス直接走査／直接比較は不可のため、いずれも既存ダイアログを開く（`Grep` / `GrepReplace` は `pattern` 引数があれば検索欄に初期入力。`GrepReplace` は既存の確認ガードを通過）。
+  - **`TagJump` / `DirectTagJump` / `KeywordTagJump` / `TagJumpBack`**: 既存の `tags` タブ横断ジャンプ・履歴スタックを使用。履歴空・未ヒット時は本文やカーソルを変えず通知する。
+  - **`SearchStartPos` / `BookmarkView` / `BookmarkPattern` / `FuncListNext` / `FuncListPrev`**: 直前の検索開始位置 (`searchOriginPos`)、ブックマーク行抽出・パターン登録（`SearchEngine.findAll` 経由・ReDoS 対策適用）、アウトライン前後ジャンプ（末尾/先頭で循環）に配線。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
@@ -211,38 +215,38 @@
 | `SJIStoUTF7` | `F_CODECNV_SJIS2UTF7` | 未実装 |
 | `Base64Decode` | `F_BASE64DECODE` | 未実装 |
 | `Uudecode` | `F_UUDECODE` | 未実装 |
-| `SearchDialog` | `F_SEARCH_DIALOG` | 未実装 |
+| `SearchDialog` | `F_SEARCH_DIALOG` | 実装済み |
 | `SearchNext` | `F_SEARCH_NEXT` | 実装済み |
 | `SearchPrev` | `F_SEARCH_PREV` | 実装済み |
-| `ReplaceDialog` | `F_REPLACE_DIALOG` | 未実装 |
+| `ReplaceDialog` | `F_REPLACE_DIALOG` | 実装済み |
 | `Replace` | `F_REPLACE` | 実装済み |
 | `ReplaceAll` | `F_REPLACE_ALL` | 実装済み |
 | `SearchClearMark` | `F_SEARCH_CLEARMARK` | 実装済み |
-| `SearchStartPos` | `F_JUMP_SRCHSTARTPOS` | 未実装 |
-| `Grep` | `F_GREP` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `GrepReplace` | `F_GREP_REPLACE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `SearchStartPos` | `F_JUMP_SRCHSTARTPOS` | 実装済み |
+| `Grep` | `F_GREP` | 実装済み |
+| `GrepReplace` | `F_GREP_REPLACE` | 実装済み |
 | `Jump` | `F_JUMP` | 実装済み |
-| `Outline` | `F_OUTLINE` | 未実装 |
-| `TagJump` | `F_TAGJUMP` | 未実装 |
-| `TagJumpBack` | `F_TAGJUMPBACK` | 未実装 |
+| `Outline` | `F_OUTLINE` | 実装済み |
+| `TagJump` | `F_TAGJUMP` | 実装済み |
+| `TagJumpBack` | `F_TAGJUMPBACK` | 実装済み |
 | `TagMake` | `F_TAGS_MAKE` | 未実装 |
-| `DirectTagJump` | `F_DIRECT_TAGJUMP` | 未実装 |
-| `KeywordTagJump` | `F_TAGJUMP_KEYWORD` | 未実装 |
-| `Compare` | `F_COMPARE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `DiffDialog` | `F_DIFF_DIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `Diff` | `F_DIFF` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `DiffNext` | `F_DIFF_NEXT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `DiffPrev` | `F_DIFF_PREV` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `DiffReset` | `F_DIFF_RESET` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `DirectTagJump` | `F_DIRECT_TAGJUMP` | 実装済み |
+| `KeywordTagJump` | `F_TAGJUMP_KEYWORD` | 実装済み |
+| `Compare` | `F_COMPARE` | 実装済み |
+| `DiffDialog` | `F_DIFF_DIALOG` | 実装済み |
+| `Diff` | `F_DIFF` | 実装済み |
+| `DiffNext` | `F_DIFF_NEXT` | 実装済み |
+| `DiffPrev` | `F_DIFF_PREV` | 実装済み |
+| `DiffReset` | `F_DIFF_RESET` | 実装済み |
 | `BracketPair` | `F_BRACKETPAIR` | 実装済み |
 | `BookmarkSet` | `F_BOOKMARK_SET` | 実装済み |
 | `BookmarkNext` | `F_BOOKMARK_NEXT` | 実装済み |
 | `BookmarkPrev` | `F_BOOKMARK_PREV` | 実装済み |
 | `BookmarkReset` | `F_BOOKMARK_RESET` | 実装済み |
-| `BookmarkView` | `F_BOOKMARK_VIEW` | 未実装 |
-| `BookmarkPattern` | `F_BOOKMARK_PATTERN` | 未実装 |
-| `FuncListNext` | `F_FUNCLIST_NEXT` | 未実装 |
-| `FuncListPrev` | `F_FUNCLIST_PREV` | 未実装 |
+| `BookmarkView` | `F_BOOKMARK_VIEW` | 実装済み |
+| `BookmarkPattern` | `F_BOOKMARK_PATTERN` | 実装済み |
+| `FuncListNext` | `F_FUNCLIST_NEXT` | 実装済み |
+| `FuncListPrev` | `F_FUNCLIST_PREV` | 実装済み |
 | `ChgmodINS` | `F_CHGMOD_INS` | 未実装 |
 | `ChgCharSet` | `F_CHG_CHARSET` | 未実装 |
 | `ChgmodEOL` | `F_CHGMOD_EOL` | 未実装 |

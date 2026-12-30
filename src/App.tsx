@@ -1838,8 +1838,8 @@ export const App: React.FC = () => {
   }, [tabs]);
 
   // キーワードを指定してタグジャンプ (C06: 全タブ・tags タブ横断対応)
-  const handleKeywordTagJump = useCallback(() => {
-    const word = prompt('ジャンプするキーワード（シンボル名）を入力してください:');
+  const handleKeywordTagJump = useCallback((initialWord?: string) => {
+    const word = initialWord !== undefined ? initialWord : prompt('ジャンプするキーワード（シンボル名）を入力してください:');
     if (!word) return;
     if (jumpToSymbolDefinition(word)) return;
     const totalLines = currentDoc.buffer.getLineCount();
@@ -4495,6 +4495,117 @@ export const App: React.FC = () => {
     };
   });
 
+  // マクロの検索・Grep・タグジャンプ・Diff・ブックマーク・関数一覧操作を最新クロージャで実行する ref（useEffect 内で更新）
+  const macroSearchActionHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroSearchAction) => void>(() => {});
+  useEffect(() => {
+    macroSearchActionHandlerRef.current = (action) => {
+      switch (action.type) {
+        case 'SearchDialog':
+          openSearchDialog(false);
+          break;
+        case 'ReplaceDialog':
+          openSearchDialog(true);
+          break;
+        case 'SearchStartPos': {
+          if (searchOriginPos) {
+            setActivePaneState({ cursor: searchOriginPos, selection: null });
+          } else {
+            showStatusNotification('直前の検索開始位置が記録されていません。');
+          }
+          break;
+        }
+        case 'Grep':
+          setGrepInitialQuery(action.pattern ?? extractInitialSearchQuery());
+          setIsGrepReplaceMode(false);
+          setIsGrepOpen(true);
+          break;
+        case 'GrepReplace':
+          setGrepInitialQuery(action.pattern ?? extractInitialSearchQuery());
+          setIsGrepReplaceMode(true);
+          setIsGrepOpen(true);
+          break;
+        case 'Outline':
+          setIsOutlineOpen((prev) => !prev);
+          break;
+        case 'TagJump':
+        case 'DirectTagJump':
+          handleTagJump();
+          break;
+        case 'TagJumpBack':
+          handleTagJumpBack();
+          break;
+        case 'KeywordTagJump':
+          handleKeywordTagJump(action.keyword);
+          break;
+        case 'Compare':
+        case 'DiffDialog':
+        case 'Diff':
+          // ブラウザ制約により任意パスの直接比較は不可のため Diff ダイアログを開く
+          setIsDiffOpen(true);
+          break;
+        case 'DiffNext':
+          handleDiffNext();
+          break;
+        case 'DiffPrev':
+          handleDiffPrev();
+          break;
+        case 'DiffReset':
+          handleDiffClear();
+          break;
+        case 'BookmarkView':
+          extractBookmarksToNewTab();
+          break;
+        case 'BookmarkPattern': {
+          const pattern = action.pattern !== undefined ? action.pattern : prompt('ブックマークする検索パターンを入力してください:');
+          if (!pattern) return;
+          const opt = action.option ?? 0;
+          const isRegex = (opt & 0x04) !== 0;
+          const matchCase = (opt & 0x02) !== 0;
+          const matchWholeWord = (opt & 0x01) !== 0;
+          const totalLines = currentDoc.buffer.getLineCount();
+          let added = 0;
+          for (let line = 0; line < totalLines; line++) {
+            const lineMatches = SearchEngine.findAllInLine(currentDoc.buffer.getLine(line), {
+              query: pattern,
+              isRegex,
+              matchCase,
+              matchWholeWord,
+            });
+            if (lineMatches.length > 0 && !currentDoc.bookmarkManager.isBookmarked(line)) {
+              currentDoc.bookmarkManager.toggle(line);
+              added++;
+            }
+          }
+          if (added > 0) {
+            setBookmarkVersion((v) => v + 1);
+            showStatusNotification(`${added} 行にブックマークを設定しました。`);
+          } else {
+            showStatusNotification('パターンに一致する未マーク行はありませんでした。');
+          }
+          break;
+        }
+        case 'FuncListNext':
+        case 'FuncListPrev': {
+          const isNext = action.type === 'FuncListNext';
+          void import('./core/outline/OutlineAnalyzer').then(({ analyzeOutline, outlineKeyToId }) => {
+            const typeId = outlineKeyToId(activeTypeSetting.outlineRule);
+            const items = analyzeOutline(currentDoc.buffer, typeId, activeTypeSetting.outlineRuleContent);
+            if (items.length === 0) {
+              showStatusNotification('アウトライン（関数一覧）項目が見つかりません。');
+              return;
+            }
+            const curLine = activeCursor.line;
+            const target = isNext
+              ? items.find((it) => it.line > curLine) || items[0]
+              : [...items].reverse().find((it) => it.line < curLine) || items[items.length - 1];
+            setActivePaneState({ cursor: { line: target.line, column: 0 }, selection: null });
+          });
+          break;
+        }
+      }
+    };
+  });
+
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
     if (currentDoc.isReadOnly) {
@@ -4561,6 +4672,9 @@ export const App: React.FC = () => {
         },
         onFileAction: (action) => {
           macroFileActionHandlerRef.current(action);
+        },
+        onSearchAction: (action) => {
+          macroSearchActionHandlerRef.current(action);
         },
         clipboardText,
         setClipboardText: (txt) => {
