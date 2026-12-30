@@ -1,4 +1,6 @@
 import { TextBuffer } from './TextBuffer';
+import { LayoutEngine, type WrapConfig } from '../layout/LayoutEngine';
+import { LineMap } from '../layout/LineMap';
 import type { Position, SelectionRange } from './types';
 
 const WORD_CHAR_RE = /[a-zA-Z0-9_\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/;
@@ -250,4 +252,58 @@ export function computeExtendSelection(
     return null;
   }
   return { start: { ...anchor }, end: { ...nextCursor }, isBoxSelect: false };
+}
+
+export function computeVisualColumn(buffer: TextBuffer, pos: Position, tabSize: number): number {
+  const lineText = buffer.getLine(pos.line) ?? '';
+  const safeCol = Math.max(0, Math.min(pos.column, lineText.length));
+  return TextBuffer.visualColsToCharRange(
+    lineText.slice(0, safeCol),
+    0,
+    Number.MAX_SAFE_INTEGER,
+    tabSize
+  ).endVCol;
+}
+
+export function computeExtendBoxSelection(
+  buffer: TextBuffer,
+  currentCursor: Position,
+  currentSelection: SelectionRange | null,
+  nextCursor: Position,
+  tabSize: number
+): SelectionRange {
+  const anchor = currentSelection ? currentSelection.start : currentCursor;
+  const boxStartCol =
+    currentSelection?.isBoxSelect && currentSelection.boxStartCol !== undefined
+      ? currentSelection.boxStartCol
+      : computeVisualColumn(buffer, anchor, tabSize);
+  const boxEndCol = computeVisualColumn(buffer, nextCursor, tabSize);
+  return {
+    start: { ...anchor },
+    end: { ...nextCursor },
+    isBoxSelect: true,
+    boxStartCol,
+    boxEndCol,
+  };
+}
+
+export function computeWrappedLineEdgeCursor(
+  buffer: TextBuffer,
+  cursor: Position,
+  wrapConfig: WrapConfig,
+  edge: 'top' | 'end'
+): Position {
+  const lm = new LineMap(buffer, new LayoutEngine(wrapConfig));
+  const vis = lm.logicalToVisual(cursor);
+  const span = lm.getSpan(vis.visualLine);
+  if (!span) {
+    return {
+      line: cursor.line,
+      column: edge === 'top' ? 0 : (buffer.getLine(cursor.line)?.length ?? 0),
+    };
+  }
+  return {
+    line: span.logicalLine,
+    column: edge === 'top' ? span.startCharIndex : span.endCharIndex,
+  };
 }

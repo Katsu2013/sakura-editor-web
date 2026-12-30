@@ -6,6 +6,7 @@ import {
   applyMoveHistoryAction,
   applyUnindentSpace,
   computeCutLineRange,
+  computeExtendBoxSelection,
   computeExtendSelection,
   computeMoveDownCursor,
   computeMoveLeftCursor,
@@ -18,6 +19,7 @@ import {
   computeUnindentSpaceRemovals,
   computeWordLeftCursor,
   computeWordRightCursor,
+  computeWrappedLineEdgeCursor,
   findModifiedLine,
   getLineCutStartRange,
   getWordRangeAtCursor,
@@ -5853,6 +5855,171 @@ export const App: React.FC = () => {
         const nextPos = computeWordRightCursor(currentDoc.buffer, activeCursor);
         if (isRecordingMacro) macroRecorderRef.current.record('S_WordRight_Sel(0);');
         setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-line-top-sel': {
+        const nextPos = computeWrappedLineEdgeCursor(currentDoc.buffer, activeCursor, activeTypeSetting.wrapConfig, 'top');
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLineTop_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-line-end-sel': {
+        const nextPos = computeWrappedLineEdgeCursor(currentDoc.buffer, activeCursor, activeTypeSetting.wrapConfig, 'end');
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLineEnd_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-half-page-up-sel': {
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, true);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, -step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_HalfPageUp_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-half-page-down-sel': {
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, true);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_HalfPageDown_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-page-up-sel': {
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, false);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, -step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_1PageUp_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-page-down-sel': {
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, false);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_1PageDown_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-file-top-sel': {
+        const nextPos: Position = { line: 0, column: 0 };
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoFileTop_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-file-end-sel': {
+        const lastLine = Math.max(0, currentDoc.buffer.getLineCount() - 1);
+        const nextPos: Position = { line: lastLine, column: currentDoc.buffer.getLine(lastLine).length };
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoFileEnd_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-next-para-sel': {
+        const nextPos = computeNextParagraphCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoNextParagraph_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-prev-para-sel': {
+        const nextPos = computePrevParagraphCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoPrevParagraph_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'modify-line-next-sel': {
+        const target = findModifiedLine(currentDoc.buffer, activeCursor.line, 'next');
+        if (target >= 0) {
+          const nextPos: Position = { line: target, column: 0 };
+          if (isRecordingMacro) macroRecorderRef.current.record('S_GoModifyLineNext_Sel(0);');
+          setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        } else {
+          showStatusNotification('変更行がありません');
+        }
+        break;
+      }
+      case 'modify-line-prev-sel': {
+        const target = findModifiedLine(currentDoc.buffer, activeCursor.line, 'prev');
+        if (target >= 0) {
+          const nextPos: Position = { line: target, column: 0 };
+          if (isRecordingMacro) macroRecorderRef.current.record('S_GoModifyLinePrev_Sel(0);');
+          setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        } else {
+          showStatusNotification('変更行がありません');
+        }
+        break;
+      }
+      case 'begin-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        if (isRecordingMacro) macroRecorderRef.current.record('S_BeginBoxSelect(0);');
+        setActivePaneState({
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, null, activeCursor, tabSize),
+        });
+        break;
+      }
+      case 'mv-up-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeMoveUpCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Up_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-down-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, 1);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Down_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-left-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeMoveLeftCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Left_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-right-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeMoveRightCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Right_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-up2-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, -2);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Up2_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-down2-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, 2);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Down2_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-word-left-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeWordLeftCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WordLeft_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
         break;
       }
       case 'grep':

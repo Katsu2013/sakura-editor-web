@@ -19,6 +19,9 @@ import {
   computePrevParagraphCursor,
   findModifiedLine,
   computeExtendSelection,
+  computeExtendBoxSelection,
+  computeVisualColumn,
+  computeWrappedLineEdgeCursor,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -117,7 +120,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(180);
+    expect(officialCodes.length).toBe(200);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -243,6 +246,69 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['mv-down2-sel', 30416, 'F_DOWN2_SEL'],
       ['mv-word-left-sel', 30420, 'F_WORDLEFT_SEL'],
       ['mv-word-right-sel', 30421, 'F_WORDRIGHT_SEL'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+  });
+
+  it('handles A-batch 4 wrapped line edges and visual-column box selection', () => {
+    const buf = new TextBuffer('0123456789abcdefghij\nあいう\tえお', 'LF');
+    const wrapCfg = { wrapMode: 'column' as const, wrapColumn: 10, tabSize: 4 };
+
+    // Wrapped line edges (F_GOLINETOP_SEL / F_GOLINEEND_SEL)
+    expect(computeWrappedLineEdgeCursor(buf, { line: 0, column: 12 }, wrapCfg, 'top')).toEqual({ line: 0, column: 10 });
+    expect(computeWrappedLineEdgeCursor(buf, { line: 0, column: 12 }, wrapCfg, 'end')).toEqual({ line: 0, column: 20 });
+    expect(computeWrappedLineEdgeCursor(buf, { line: 0, column: 2 }, wrapCfg, 'top')).toEqual({ line: 0, column: 0 });
+    expect(computeWrappedLineEdgeCursor(buf, { line: 0, column: 2 }, wrapCfg, 'end')).toEqual({ line: 0, column: 10 });
+
+    // Visual column with full-width Japanese + tab
+    expect(computeVisualColumn(buf, { line: 1, column: 3 }, 4)).toBe(6); // あいう = 6 cols
+    const boxStart = computeExtendBoxSelection(buf, { line: 0, column: 2 }, null, { line: 0, column: 2 }, 4);
+    expect(boxStart).toEqual({
+      start: { line: 0, column: 2 },
+      end: { line: 0, column: 2 },
+      isBoxSelect: true,
+      boxStartCol: 2,
+      boxEndCol: 2,
+    });
+    const boxExt = computeExtendBoxSelection(buf, { line: 0, column: 2 }, boxStart, { line: 1, column: 3 }, 4);
+    expect(boxExt).toEqual({
+      start: { line: 0, column: 2 },
+      end: { line: 1, column: 3 },
+      isBoxSelect: true,
+      boxStartCol: 2,
+      boxEndCol: 6,
+    });
+  });
+
+  it('registers all 20 A-batch 4 official function codes with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['mv-line-top-sel', 30432, 'F_GOLINETOP_SEL'],
+      ['mv-line-end-sel', 30433, 'F_GOLINEEND_SEL'],
+      ['mv-half-page-up-sel', 30440, 'F_HalfPageUp_Sel'],
+      ['mv-half-page-down-sel', 30441, 'F_HalfPageDown_Sel'],
+      ['mv-page-up-sel', 30442, 'F_1PageUp_Sel'],
+      ['mv-page-down-sel', 30443, 'F_1PageDown_Sel'],
+      ['mv-file-top-sel', 30450, 'F_GOFILETOP_SEL'],
+      ['mv-file-end-sel', 30451, 'F_GOFILEEND_SEL'],
+      ['mv-next-para-sel', 30482, 'F_GONEXTPARAGRAPH_SEL'],
+      ['mv-prev-para-sel', 30483, 'F_GOPREVPARAGRAPH_SEL'],
+      ['modify-line-next-sel', 30484, 'F_MODIFYLINE_NEXT_SEL'],
+      ['modify-line-prev-sel', 30485, 'F_MODIFYLINE_PREV_SEL'],
+      ['begin-box', 30510, 'F_BEGIN_BOX'],
+      ['mv-up-box', 30511, 'F_UP_BOX'],
+      ['mv-down-box', 30512, 'F_DOWN_BOX'],
+      ['mv-left-box', 30513, 'F_LEFT_BOX'],
+      ['mv-right-box', 30514, 'F_RIGHT_BOX'],
+      ['mv-up2-box', 30515, 'F_UP2_BOX'],
+      ['mv-down2-box', 30516, 'F_DOWN2_BOX'],
+      ['mv-word-left-box', 30520, 'F_WORDLEFT_BOX'],
     ];
 
     for (const [webId, code, enumName] of expected) {
