@@ -86,3 +86,18 @@ export function checkConfigFileSize(file: { name: string; size: number }): boole
   }
   return true;
 }
+
+export const SAVE_AS_BACKUP_LIMITATION_MESSAGE =
+  '別名保存で既存ファイルを選んで上書きする場合、ブラウザの仕様により上書き先の原本はバックアップできません（保存元文書の原本のみ退避します）。続けますか？';
+
+/**
+ * showSaveFilePicker() を呼ぶ前に、バックアップ有効時のみ事前確認を行う。
+ * キャンセル時は false を返し、ピッカーを開かずに保存を中止する。
+ */
+export function confirmSaveAsBackupBeforePicker(
+  backupEnabled: boolean,
+  confirmFn: (message: string) => boolean = (msg) => window.confirm(msg)
+): boolean {
+  if (!backupEnabled) return true;
+  return confirmFn(SAVE_AS_BACKUP_LIMITATION_MESSAGE);
+}

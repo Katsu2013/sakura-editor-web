@@ -46,6 +46,7 @@ import {
 import {
   checkConfigFileSize,
   confirmEditorFileSize,
+  confirmSaveAsBackupBeforePicker,
 } from './core/platform/FileLimits';
 import type { CharacterEncoding, LineEnding, Position, SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
@@ -2694,6 +2695,11 @@ export const App: React.FC = () => {
       let pickedViaSavePicker = false;
       if (saveAs || !handle) {
         if ('showSaveFilePicker' in window) {
+          // File System Access 仕様上、showSaveFilePicker() で既存ファイルを選ぶと戻る前に 0 バイト化されるため、
+          // バックアップ有効時はピッカーを開く前にユーザーへ事前確認する（キャンセル時はピッカーを開かず中止）。
+          if (!confirmSaveAsBackupBeforePicker(commonSettings.backup.createBackup)) {
+            return false;
+          }
           try {
             handle = await (window as any).showSaveFilePicker({
               suggestedName: targetTitle,
@@ -2783,9 +2789,6 @@ export const App: React.FC = () => {
                 maxGenerations: commonSettings.backup.maxGenerations,
               });
             }
-            showStatusNotification(
-              '別名保存ではブラウザ仕様上、上書き先の原本バックアップは取得できません（保存元文書の原本のみ退避対象です）。'
-            );
           }
         } else if (commonSettings.backup.createBackup) {
           // 通常の上書き保存: 既存の fileHandle から原バイトを読み取って退避し、退避失敗時は上書きを中止確認

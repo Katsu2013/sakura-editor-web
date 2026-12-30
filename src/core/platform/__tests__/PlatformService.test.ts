@@ -1,5 +1,6 @@
 import { beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
 import { CharEncoding } from '../../encoding/CharEncoding';
+import appSrc from '../../../App.tsx?raw';
 import {
   AUTOSAVE_PREFIX,
   AUTOSAVE_V2_PREFIX,
@@ -13,6 +14,8 @@ import {
   MAX_CONFIG_FILE_SIZE_BYTES,
   MAX_EDITOR_FILE_SIZE_BYTES,
   WARN_EDITOR_FILE_SIZE_BYTES,
+  SAVE_AS_BACKUP_LIMITATION_MESSAGE,
+  confirmSaveAsBackupBeforePicker,
   evaluateConfigFileSize,
   evaluateEditorFileSize,
 } from '../FileLimits';
@@ -375,5 +378,33 @@ describe('FileLimits', () => {
     expect(
       evaluateConfigFileSize({ name: 'bad.json', size: MAX_CONFIG_FILE_SIZE_BYTES + 1 }).allowed
     ).toBe(false);
+  });
+
+  it('confirms save-as backup limitation BEFORE showSaveFilePicker only when backup is enabled', () => {
+    const confirmMock = vi.fn(() => true);
+
+    // Backup disabled -> no confirmation dialog
+    expect(confirmSaveAsBackupBeforePicker(false, confirmMock)).toBe(true);
+    expect(confirmMock).not.toHaveBeenCalled();
+
+    // Backup enabled + OK -> proceeds to picker
+    expect(confirmSaveAsBackupBeforePicker(true, confirmMock)).toBe(true);
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(confirmMock).toHaveBeenCalledWith(SAVE_AS_BACKUP_LIMITATION_MESSAGE);
+
+    // Backup enabled + Cancel -> aborts before opening picker
+    const cancelMock = vi.fn(() => false);
+    expect(confirmSaveAsBackupBeforePicker(true, cancelMock)).toBe(false);
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+
+    // Static ordering check in App.tsx saveDocument
+    const saveStart = appSrc.indexOf('const saveDocument = async (');
+    expect(saveStart).toBeGreaterThan(-1);
+    const saveBody = appSrc.slice(saveStart, saveStart + 4000);
+    const confirmIdx = saveBody.indexOf('confirmSaveAsBackupBeforePicker(');
+    const pickerIdx = saveBody.indexOf('.showSaveFilePicker(');
+    expect(confirmIdx).toBeGreaterThan(-1);
+    expect(pickerIdx).toBeGreaterThan(-1);
+    expect(confirmIdx).toBeLessThan(pickerIdx);
   });
 });
