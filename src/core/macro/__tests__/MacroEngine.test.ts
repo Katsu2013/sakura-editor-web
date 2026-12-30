@@ -2932,4 +2932,87 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     });
     expect(viewLefts).toEqual([15]);
   });
+
+  it('YesNoBox spike: branches synchronously on IDYES(6)/IDNO(7) via SharedArrayBuffer and fails explicitly when unavailable', () => {
+    const workerSrc = buildMacroWorkerSource();
+
+    // 1. Without SharedArrayBuffer (non-crossOriginIsolated env), YesNoBox MUST throw explicitly (no fake value)
+    const postedNoSab: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelfNoSab = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => postedNoSab.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    new Function('self', workerSrc)(fakeSelfNoSab);
+    fakeSelfNoSab.onmessage!({
+      data: {
+        script: 'var r = Editor.YesNoBox("continue?"); Editor.InsText(String(r));',
+        snapshot: { lines: [''], cursor: { line: 0, column: 0 }, selection: null },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+        dialogSab: null,
+      },
+    });
+    expect(postedNoSab[0].ok).toBe(false);
+    expect(postedNoSab[0].error).toContain('SharedArrayBuffer');
+
+    // 2. With SharedArrayBuffer + Atomics.wait stubbed deterministically, YesNoBox returns 6 (Yes) and 7 (No)
+    //    and subsequent InsText reflects the chosen branch (ordering guaranteed)
+    if (typeof SharedArrayBuffer !== 'undefined') {
+      const runWithAnswer = (answerCode: 6 | 7) => {
+        const sab = new SharedArrayBuffer(8);
+        const view = new Int32Array(sab);
+        const posted: Array<{ ok?: boolean; kind?: string; error?: string; ops?: unknown[] }> = [];
+        const events: string[] = [];
+        const origWait = Atomics.wait;
+        Atomics.wait = ((arr: Int32Array, idx: number) => {
+          events.push('wait');
+          Atomics.store(arr, 1, answerCode);
+          Atomics.store(arr, idx, 1);
+          return 'ok';
+        }) as unknown as typeof Atomics.wait;
+        try {
+          const fakeSelf = {
+            postMessage: (msg: { ok?: boolean; kind?: string; error?: string; ops?: unknown[] }) => {
+              if (msg.kind === 'dialog_yesno') {
+                events.push('dialog');
+                return;
+              }
+              events.push('done');
+              posted.push(msg);
+            },
+            onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+          };
+          new Function('self', workerSrc)(fakeSelf);
+          fakeSelf.onmessage!({
+            data: {
+              script: `
+                var rc = Editor.YesNoBox("続行しますか？");
+                if (rc === 6) {
+                  Editor.InsText("YES_BRANCH");
+                } else {
+                  Editor.InsText("NO_BRANCH");
+                }
+              `,
+              snapshot: { lines: [''], cursor: { line: 0, column: 0 }, selection: null },
+              limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+              dialogSab: sab,
+            },
+          });
+          expect(view[1]).toBe(answerCode);
+          return { posted, events };
+        } finally {
+          Atomics.wait = origWait;
+        }
+      };
+
+      const yesRes = runWithAnswer(6);
+      expect(yesRes.events).toEqual(['dialog', 'wait', 'done']);
+      expect(yesRes.posted[0].ok).toBe(true);
+      expect(yesRes.posted[0].ops).toEqual([{ type: 'InsText', text: 'YES_BRANCH' }]);
+
+      const noRes = runWithAnswer(7);
+      expect(noRes.events).toEqual(['dialog', 'wait', 'done']);
+      expect(noRes.posted[0].ok).toBe(true);
+      expect(noRes.posted[0].ops).toEqual([{ type: 'InsText', text: 'NO_BRANCH' }]);
+    }
+  });
 });

@@ -311,6 +311,7 @@ export interface MacroContext {
   onCommitUndoBuffer?: () => void;
   onMoveHistAction?: (action: 'prev' | 'next' | 'set') => void;
   onOpenCustMenu?: (menuIndex: number) => void;
+  onYesNoBox?: (message: string) => Promise<boolean> | boolean;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
@@ -616,6 +617,10 @@ export type MacroOp =
   | { type: 'MessageBox'; text: string };
 
 export const DEFAULT_MACRO_TIMEOUT_MS = 5000;
+export const DEFAULT_MACRO_DIALOG_WAIT_MS = 120_000;
+export const MAX_MACRO_DIALOGS_PER_RUN = 20;
+export const MACRO_DIALOG_YES = 6; // Win32 IDYES
+export const MACRO_DIALOG_NO = 7;  // Win32 IDNO
 export const MAX_MACRO_RECURSION_DEPTH = 5;
 export const DEFAULT_MAX_MACRO_OPS = 10000;
 export const MAX_MACRO_SCRIPT_LENGTH = 200_000;
@@ -3196,7 +3201,10 @@ export function buildMacroWorkerSource(): string {
     }
   }
 
-  function createVirtualEditor(snapshot, maxOps, maxTextPerOp, maxTotalInsertedChars) {
+  function createVirtualEditor(snapshot, maxOps, maxTextPerOp, maxTotalInsertedChars, dialogSab, dialogWaitMs) {
+    var dialogView = (dialogSab && typeof Int32Array !== 'undefined' && typeof Atomics !== 'undefined')
+      ? new Int32Array(dialogSab)
+      : null;
     var lines = Array.isArray(snapshot.lines) && snapshot.lines.length > 0 ? snapshot.lines.slice() : [''];
     var cursor = { line: snapshot.cursor.line || 0, column: snapshot.cursor.column || 0 };
     var selection = snapshot.selection ? {
@@ -5378,6 +5386,19 @@ export function buildMacroWorkerSource(): string {
       ReDraw: function () { pushOp({ type: 'ReDraw' }); },
       MessageBox: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); },
       InfoMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); },
+      YesNoBox: function (msg) {
+        if (!dialogView) {
+          throw new Error('YesNoBox はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        Atomics.store(dialogView, 1, 7); // 既定/タイムアウト時は IDNO (7)
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({ kind: 'dialog_yesno', message: String(msg === undefined ? '' : msg) });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out') {
+          return 7; // IDNO
+        }
+        return Atomics.load(dialogView, 1) === 6 ? 6 : 7;
+      },
       ErrorMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       WarnMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       TraceOut: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); }
@@ -5451,7 +5472,7 @@ export function buildMacroWorkerSource(): string {
     'BookmarkSet', 'BookmarkNext', 'BookmarkPrev', 'BookmarkReset',
     'GetSelectedString', 'IsTextSelected', 'GetSelectLineFrom', 'GetSelectColmFrom', 'GetSelectColumnFrom', 'GetSelectLineTo', 'GetSelectColmTo', 'GetSelectColumnTo', 'IsInsMode', 'IsPossibleUndo', 'IsPossibleRedo', 'GetLineStr', 'GetLineData', 'GetLineCount',
     'GetFilename', 'GetLineCode', 'GetCharCode', 'ExpandParameter',
-    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'ErrorMsg', 'WarnMsg', 'TraceOut'
+    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'YesNoBox', 'ErrorMsg', 'WarnMsg', 'TraceOut'
   ];
 
   self.onmessage = function (ev) {
@@ -5461,7 +5482,9 @@ export function buildMacroWorkerSource(): string {
         payload.snapshot,
         payload.maxOps || 10000,
         payload.maxTextPerOp || 100000,
-        payload.maxTotalInsertedChars || 1000000
+        payload.maxTotalInsertedChars || 1000000,
+        payload.dialogSab || null,
+        payload.dialogWaitMs || 120000
       );
       var Editor = env.Editor;
       var argNames = ['Editor'];
@@ -5534,6 +5557,10 @@ export function buildMacroSandboxIframeHtml(token: string): string {
       activeUrl = url;
 
       worker.onmessage = function (wEv) {
+        if (wEv.data && wEv.data.kind === 'dialog_yesno') {
+          parent.postMessage({ token: TOKEN, kind: 'dialog_yesno', message: String(wEv.data.message || '') }, '*');
+          return;
+        }
         terminateActiveWorker();
         parent.postMessage({ token: TOKEN, ok: Boolean(wEv.data && wEv.data.ok), ops: wEv.data && wEv.data.ops, error: wEv.data && wEv.data.error }, '*');
       };
@@ -5547,7 +5574,9 @@ export function buildMacroSandboxIframeHtml(token: string): string {
         snapshot: data.snapshot,
         maxOps: data.maxOps,
         maxTextPerOp: data.maxTextPerOp,
-        maxTotalInsertedChars: data.maxTotalInsertedChars
+        maxTotalInsertedChars: data.maxTotalInsertedChars,
+        dialogSab: data.dialogSab || null,
+        dialogWaitMs: data.dialogWaitMs || 120000
       });
     } catch (err) {
       terminateActiveWorker();
@@ -5741,6 +5770,15 @@ export class MacroEngine {
         : `macro-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
     return new Promise((resolve, reject) => {
+      const sabSupported =
+        typeof SharedArrayBuffer !== 'undefined' &&
+        (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
+      const dialogSab = sabSupported ? new SharedArrayBuffer(8) : null;
+      const dialogView = dialogSab ? new Int32Array(dialogSab) : null;
+      let dialogCount = 0;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let dialogTimer: ReturnType<typeof setTimeout> | null = null;
+
       const iframe = document.createElement('iframe');
       // allow-same-origin を意図的に付与せず opaque (null) origin に隔離する
       iframe.setAttribute('sandbox', 'allow-scripts');
@@ -5750,7 +5788,14 @@ export class MacroEngine {
       let settled = false;
       const cleanup = () => {
         window.removeEventListener('message', onMessage);
-        clearTimeout(timer);
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (dialogTimer !== null) {
+          clearTimeout(dialogTimer);
+          dialogTimer = null;
+        }
         if (iframe.parentNode) {
           iframe.parentNode.removeChild(iframe);
         }
@@ -5770,16 +5815,20 @@ export class MacroEngine {
         reject(err);
       };
 
-      const timer = setTimeout(() => {
-        try {
-          iframe.contentWindow?.postMessage({ token, kind: 'abort' }, '*');
-        } catch {
-          // ignore
-        }
-        finishReject(
-          new Error(`マクロの実行がタイムアウトしました（${Math.round(timeoutMs / 1000)}秒）。無限ループ等の可能性があります。`)
-        );
-      }, timeoutMs);
+      const armExecTimeout = () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(() => {
+          try {
+            iframe.contentWindow?.postMessage({ token, kind: 'abort' }, '*');
+          } catch {
+            // ignore
+          }
+          finishReject(
+            new Error(`マクロの実行がタイムアウトしました（${Math.round(timeoutMs / 1000)}秒）。無限ループ等の可能性があります。`)
+          );
+        }, timeoutMs);
+      };
+      armExecTimeout();
 
       const onMessage = (ev: MessageEvent) => {
         if (ev.source !== iframe.contentWindow) return;
@@ -5796,8 +5845,52 @@ export class MacroEngine {
               maxOps,
               maxTextPerOp,
               maxTotalInsertedChars,
+              dialogSab,
+              dialogWaitMs: DEFAULT_MACRO_DIALOG_WAIT_MS,
             },
             '*'
+          );
+          return;
+        }
+
+        if (data.kind === 'dialog_yesno' && dialogView) {
+          dialogCount += 1;
+          if (dialogCount > MAX_MACRO_DIALOGS_PER_RUN) {
+            try {
+              iframe.contentWindow?.postMessage({ token, kind: 'abort' }, '*');
+            } catch {
+              // ignore
+            }
+            finishReject(new Error(`マクロ内のダイアログ表示回数が上限（${MAX_MACRO_DIALOGS_PER_RUN}回）を超えました。`));
+            return;
+          }
+          // ダイアログ待ちの間は 5 秒の実行タイムアウトを一時停止し、別途 2 分の待ち上限を設ける
+          if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          let dialogDone = false;
+          const wakeWorker = (code: number) => {
+            if (dialogDone || settled) return;
+            dialogDone = true;
+            if (dialogTimer !== null) {
+              clearTimeout(dialogTimer);
+              dialogTimer = null;
+            }
+            Atomics.store(dialogView, 1, code);
+            Atomics.store(dialogView, 0, 1);
+            Atomics.notify(dialogView, 0, 1);
+            armExecTimeout();
+          };
+          dialogTimer = setTimeout(() => wakeWorker(MACRO_DIALOG_NO), DEFAULT_MACRO_DIALOG_WAIT_MS);
+          const askFn = context.onYesNoBox;
+          Promise.resolve(
+            askFn
+              ? askFn(String(data.message ?? ''))
+              : (typeof window.confirm === 'function' ? window.confirm(String(data.message ?? '')) : false)
+          ).then(
+            (yes) => wakeWorker(yes ? MACRO_DIALOG_YES : MACRO_DIALOG_NO),
+            () => wakeWorker(MACRO_DIALOG_NO)
           );
           return;
         }
