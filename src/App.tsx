@@ -4258,9 +4258,13 @@ export const App: React.FC = () => {
     viewTop: 0,
   });
   const macroScrollSeqRef = useRef(0);
+  const moveHistoryRef = useRef<{ items: Position[]; index: number }>({ items: [], index: -1 });
   const [macroScrollRequest, setMacroScrollRequest] = useState<{
     seq: number;
-    mode: 'top' | 'center' | 'bottom';
+    mode: 'top' | 'center' | 'bottom' | 'setTop' | 'delta';
+    line?: number;
+    deltaLines?: number;
+    deltaCols?: number;
   } | null>(null);
   const handleActiveViewMetricsChange = useCallback(
     (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => {
@@ -4827,6 +4831,33 @@ export const App: React.FC = () => {
         onScrollCursorLine: (mode) => {
           macroScrollSeqRef.current += 1;
           setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode });
+        },
+        onScrollDelta: (deltaLines, deltaCols) => {
+          macroScrollSeqRef.current += 1;
+          setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines, deltaCols });
+        },
+        onSetViewTop: (topLine1Based) => {
+          macroScrollSeqRef.current += 1;
+          setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'setTop', line: Math.max(0, topLine1Based - 1) });
+        },
+        onMoveHistAction: (action) => {
+          const hist = moveHistoryRef.current;
+          if (action === 'set') {
+            hist.items = hist.items.slice(0, hist.index + 1);
+            hist.items.push({ ...activeCursor });
+            if (hist.items.length > 100) hist.items.shift();
+            hist.index = hist.items.length - 1;
+          } else if (action === 'prev') {
+            if (hist.index > 0) {
+              hist.index -= 1;
+              setActivePaneState({ cursor: { ...hist.items[hist.index] }, selection: null });
+            }
+          } else if (action === 'next') {
+            if (hist.index >= 0 && hist.index < hist.items.length - 1) {
+              hist.index += 1;
+              setActivePaneState({ cursor: { ...hist.items[hist.index] }, selection: null });
+            }
+          }
         },
         onStatusMessage: (msg) => {
           showStatusNotification(msg);

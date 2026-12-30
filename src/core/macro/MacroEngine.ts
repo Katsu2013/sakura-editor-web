@@ -304,6 +304,9 @@ export interface MacroContext {
   wrapColumn?: number;
   typeExtensions?: string;
   onScrollCursorLine?: (mode: 'top' | 'center' | 'bottom') => void;
+  onScrollDelta?: (deltaLines: number, deltaCols: number) => void;
+  onSetViewTop?: (topLine1Based: number) => void;
+  onMoveHistAction?: (action: 'prev' | 'next' | 'set') => void;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
@@ -516,6 +519,26 @@ export type MacroOp =
   | { type: 'PasteBox'; opt?: number }
   | { type: 'InsBoxText'; text: string }
   | { type: 'InsertFileUsedRecently' }
+  | { type: 'MoveHistPrev' }
+  | { type: 'MoveHistNext' }
+  | { type: 'MoveHistSet' }
+  | { type: 'GoModifyLineNext' }
+  | { type: 'GoModifyLinePrev' }
+  | { type: 'GoModifyLineNext_Sel' }
+  | { type: 'GoModifyLinePrev_Sel' }
+  | { type: 'F_WndScrollDown' }
+  | { type: 'F_WndScrollUp' }
+  | { type: 'MoveCursorLayout'; row: number; col: number; sel?: number }
+  | { type: 'SetViewTop'; line: number }
+  | { type: 'WheelUp'; count?: number }
+  | { type: 'WheelDown'; count?: number }
+  | { type: 'WheelLeft'; count?: number }
+  | { type: 'WheelRight'; count?: number }
+  | { type: 'WheelPageUp'; count?: number }
+  | { type: 'WheelPageDown'; count?: number }
+  | { type: 'WheelPageLeft'; count?: number }
+  | { type: 'WheelPageRight'; count?: number }
+  | { type: 'GoLogicalLineTop_BoxSel'; opt1?: number; opt2?: number }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -730,6 +753,15 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'CopyKeyBindList',
   'PasteBox',
   'InsertFileUsedRecently',
+  'MoveHistPrev',
+  'MoveHistNext',
+  'MoveHistSet',
+  'GoModifyLineNext',
+  'GoModifyLinePrev',
+  'GoModifyLineNext_Sel',
+  'GoModifyLinePrev_Sel',
+  'F_WndScrollDown',
+  'F_WndScrollUp',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -1195,6 +1227,31 @@ export function validateMacroOps(
         throw new Error(`マクロの累積挿入文字数が上限（${maxTotalInsertedChars.toLocaleString()}文字）を超えました。`);
       }
       validated.push({ type: 'InsBoxText', text: op.text });
+    } else if (type === 'MoveCursorLayout') {
+      const row = typeof op.row === 'number' && Number.isFinite(op.row) ? Math.floor(op.row) : 1;
+      const col = typeof op.col === 'number' && Number.isFinite(op.col) ? Math.floor(op.col) : 1;
+      const sel = typeof op.sel === 'number' && Number.isFinite(op.sel) ? Math.floor(op.sel) : 0;
+      validated.push({ type: 'MoveCursorLayout', row, col, sel });
+    } else if (type === 'SetViewTop') {
+      const line = typeof op.line === 'number' && Number.isFinite(op.line) ? Math.floor(op.line) : 1;
+      validated.push({ type: 'SetViewTop', line });
+    } else if (
+      type === 'WheelUp' ||
+      type === 'WheelDown' ||
+      type === 'WheelLeft' ||
+      type === 'WheelRight' ||
+      type === 'WheelPageUp' ||
+      type === 'WheelPageDown' ||
+      type === 'WheelPageLeft' ||
+      type === 'WheelPageRight'
+    ) {
+      const raw = typeof op.count === 'number' && Number.isFinite(op.count) ? Math.floor(op.count) : 1;
+      const count = Math.max(1, Math.min(1000, raw));
+      validated.push({ type, count });
+    } else if (type === 'GoLogicalLineTop_BoxSel') {
+      const opt1 = typeof op.opt1 === 'number' && Number.isFinite(op.opt1) ? Math.floor(op.opt1) : undefined;
+      const opt2 = typeof op.opt2 === 'number' && Number.isFinite(op.opt2) ? Math.floor(op.opt2) : undefined;
+      validated.push({ type: 'GoLogicalLineTop_BoxSel', opt1, opt2 });
     } else if (type === 'GoLineTop' || type === 'GoLineTop_Sel') {
       const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : undefined;
       validated.push({ type, opt });
@@ -2518,6 +2575,134 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       }
       case 'InsertFileUsedRecently': {
         context.onInsertRecentFiles?.();
+        break;
+      }
+      case 'MoveHistPrev':
+        context.onMoveHistAction?.('prev');
+        break;
+      case 'MoveHistNext':
+        context.onMoveHistAction?.('next');
+        break;
+      case 'MoveHistSet':
+        context.onMoveHistAction?.('set');
+        break;
+      case 'GoModifyLineNext':
+      case 'GoModifyLinePrev':
+      case 'GoModifyLineNext_Sel':
+      case 'GoModifyLinePrev_Sel': {
+        const isNext = op.type === 'GoModifyLineNext' || op.type === 'GoModifyLineNext_Sel';
+        const isSel = op.type.endsWith('_Sel');
+        const total = buffer.getLineCount();
+        let target = -1;
+        if (isNext) {
+          for (let i = context.cursor.line + 1; i < total; i++) {
+            if (buffer.isLineModified(i)) { target = i; break; }
+          }
+          if (target < 0) {
+            for (let i = 0; i <= context.cursor.line; i++) {
+              if (buffer.isLineModified(i)) { target = i; break; }
+            }
+          }
+        } else {
+          for (let i = context.cursor.line - 1; i >= 0; i--) {
+            if (buffer.isLineModified(i)) { target = i; break; }
+          }
+          if (target < 0) {
+            for (let i = total - 1; i >= context.cursor.line; i--) {
+              if (buffer.isLineModified(i)) { target = i; break; }
+            }
+          }
+        }
+        if (target < 0) {
+          context.onStatusMessage?.('変更行が見つかりませんでした。');
+          break;
+        }
+        const anchor = isSel ? (context.selection ? context.selection.start : { ...context.cursor }) : null;
+        context.cursor = { line: target, column: 0 };
+        cursorDirty = true;
+        if (anchor) {
+          context.selection = { start: anchor, end: { ...context.cursor }, isBoxSelect: false };
+          selectionDirty = true;
+        } else if (context.selection) {
+          context.selection = null;
+          selectionDirty = true;
+        }
+        break;
+      }
+      case 'F_WndScrollDown':
+        context.onScrollDelta?.(1, 0);
+        break;
+      case 'F_WndScrollUp':
+        context.onScrollDelta?.(-1, 0);
+        break;
+      case 'WheelUp':
+        context.onScrollDelta?.(-3 * (op.count ?? 1), 0);
+        break;
+      case 'WheelDown':
+        context.onScrollDelta?.(3 * (op.count ?? 1), 0);
+        break;
+      case 'WheelLeft':
+        context.onScrollDelta?.(0, -3 * (op.count ?? 1));
+        break;
+      case 'WheelRight':
+        context.onScrollDelta?.(0, 3 * (op.count ?? 1));
+        break;
+      case 'WheelPageUp':
+        context.onScrollDelta?.(-(Math.max(1, context.viewLines ?? 20) * (op.count ?? 1)), 0);
+        break;
+      case 'WheelPageDown':
+        context.onScrollDelta?.(Math.max(1, context.viewLines ?? 20) * (op.count ?? 1), 0);
+        break;
+      case 'WheelPageLeft':
+        context.onScrollDelta?.(0, -(Math.max(1, context.viewColumns ?? 40) * (op.count ?? 1)));
+        break;
+      case 'WheelPageRight':
+        context.onScrollDelta?.(0, Math.max(1, context.viewColumns ?? 40) * (op.count ?? 1));
+        break;
+      case 'SetViewTop':
+        context.onSetViewTop?.(Math.max(1, op.line));
+        break;
+      case 'MoveCursorLayout': {
+        const lineIdx = Math.max(0, Math.min(buffer.getLineCount() - 1, op.row - 1));
+        const lineText = buffer.getLine(lineIdx);
+        const colIdx = Math.max(0, Math.min(lineText.length, op.col - 1));
+        const anchor = op.sel ? (context.selection ? context.selection.start : { ...context.cursor }) : null;
+        context.cursor = { line: lineIdx, column: colIdx };
+        cursorDirty = true;
+        if (op.sel && anchor) {
+          context.selection = {
+            start: anchor,
+            end: { ...context.cursor },
+            isBoxSelect: op.sel === 2,
+          };
+          selectionDirty = true;
+        } else if (context.selection) {
+          context.selection = null;
+          selectionDirty = true;
+        }
+        break;
+      }
+      case 'GoLogicalLineTop_BoxSel': {
+        const anchor = context.selection ? context.selection.start : { ...context.cursor };
+        const lineText = buffer.getLine(context.cursor.line);
+        let targetCol = 0;
+        if (op.opt1 && (op.opt1 & 1)) {
+          const m = lineText.match(/^[ \t]*/);
+          const ws = m ? m[0].length : 0;
+          if (ws < lineText.length && context.cursor.column !== ws) {
+            targetCol = ws;
+          }
+        }
+        context.cursor = { line: context.cursor.line, column: targetCol };
+        context.selection = {
+          start: anchor,
+          end: { ...context.cursor },
+          isBoxSelect: true,
+          boxStartCol: Math.min(anchor.column, targetCol),
+          boxEndCol: Math.max(anchor.column, targetCol),
+        };
+        cursorDirty = true;
+        selectionDirty = true;
         break;
       }
       case 'CancelMode': {
@@ -4620,6 +4805,75 @@ export function buildMacroWorkerSource(): string {
       InsertFileUsedRecently: function () {
         pushOp({ type: 'InsertFileUsedRecently' });
       },
+      MoveHistPrev: function () {
+        pushOp({ type: 'MoveHistPrev' });
+      },
+      MoveHistNext: function () {
+        pushOp({ type: 'MoveHistNext' });
+      },
+      MoveHistSet: function () {
+        pushOp({ type: 'MoveHistSet' });
+      },
+      GoModifyLineNext: function () {
+        pushOp({ type: 'GoModifyLineNext' });
+      },
+      GoModifyLinePrev: function () {
+        pushOp({ type: 'GoModifyLinePrev' });
+      },
+      GoModifyLineNext_Sel: function () {
+        pushOp({ type: 'GoModifyLineNext_Sel' });
+      },
+      GoModifyLinePrev_Sel: function () {
+        pushOp({ type: 'GoModifyLinePrev_Sel' });
+      },
+      F_WndScrollDown: function () {
+        pushOp({ type: 'F_WndScrollDown' });
+      },
+      F_WndScrollUp: function () {
+        pushOp({ type: 'F_WndScrollUp' });
+      },
+      MoveCursorLayout: function (row, col, sel) {
+        pushOp({
+          type: 'MoveCursorLayout',
+          row: Math.floor(Number(row) || 1),
+          col: Math.floor(Number(col) || 1),
+          sel: sel === undefined ? 0 : Math.floor(Number(sel) || 0)
+        });
+      },
+      SetViewTop: function (line) {
+        pushOp({ type: 'SetViewTop', line: Math.floor(Number(line) || 1) });
+      },
+      WheelUp: function (count) {
+        pushOp({ type: 'WheelUp', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelDown: function (count) {
+        pushOp({ type: 'WheelDown', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelLeft: function (count) {
+        pushOp({ type: 'WheelLeft', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelRight: function (count) {
+        pushOp({ type: 'WheelRight', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelPageUp: function (count) {
+        pushOp({ type: 'WheelPageUp', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelPageDown: function (count) {
+        pushOp({ type: 'WheelPageDown', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelPageLeft: function (count) {
+        pushOp({ type: 'WheelPageLeft', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      WheelPageRight: function (count) {
+        pushOp({ type: 'WheelPageRight', count: count === undefined ? 1 : Math.floor(Number(count) || 1) });
+      },
+      GoLogicalLineTop_BoxSel: function (opt1, opt2) {
+        pushOp({
+          type: 'GoLogicalLineTop_BoxSel',
+          opt1: opt1 === undefined ? undefined : Math.floor(Number(opt1) || 0),
+          opt2: opt2 === undefined ? undefined : Math.floor(Number(opt2) || 0)
+        });
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -5052,6 +5306,12 @@ export function buildMacroWorkerSource(): string {
     'Base64Decode', 'Uudecode', 'CtrlCode',
     'CopyColorHtml', 'CopyColorHtmlWithLineNumber', 'CopyKeyBindList',
     'PasteBox', 'InsBoxText', 'InsertFileUsedRecently',
+    'MoveHistPrev', 'MoveHistNext', 'MoveHistSet',
+    'GoModifyLineNext', 'GoModifyLinePrev', 'GoModifyLineNext_Sel', 'GoModifyLinePrev_Sel',
+    'F_WndScrollDown', 'F_WndScrollUp', 'MoveCursorLayout', 'SetViewTop',
+    'WheelUp', 'WheelDown', 'WheelLeft', 'WheelRight',
+    'WheelPageUp', 'WheelPageDown', 'WheelPageLeft', 'WheelPageRight',
+    'GoLogicalLineTop_BoxSel',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',

@@ -120,8 +120,14 @@ interface EditorViewProps {
   customUnboundKeys?: string[];
   /** マクロ用: アクティブペインのビューポート行数・列数・先頭表示行番号通知 */
   onViewMetricsChange?: (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => void;
-  /** マクロ用: CurLineTop / CurLineCenter / CurLineBottom スクロール要求 */
-  macroScrollRequest?: { seq: number; mode: 'top' | 'center' | 'bottom' } | null;
+  /** マクロ用: スクロール要求（CurLineTop/Center/Bottom, SetViewTop, Wheel/WndScroll） */
+  macroScrollRequest?: {
+    seq: number;
+    mode: 'top' | 'center' | 'bottom' | 'setTop' | 'delta';
+    line?: number;
+    deltaLines?: number;
+    deltaCols?: number;
+  } | null;
 }
 
 const SYNTAX_KEYWORDS: Record<string, string[]> = {
@@ -739,16 +745,30 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     macroScrollRequest.seq !== prevMacroScrollSeq
   ) {
     setPrevMacroScrollSeq(macroScrollRequest.seq);
-    const vPos = lineMap.logicalToVisual(cursor);
-    const targetY = vPos.visualLine * effectiveLineHeight;
-    let nextTop = targetY;
-    if (macroScrollRequest.mode === 'center') {
-      nextTop = targetY - Math.max(0, viewport.height - effectiveLineHeight) / 2;
-    } else if (macroScrollRequest.mode === 'bottom') {
-      nextTop = targetY - Math.max(0, viewport.height - effectiveLineHeight);
+    if (macroScrollRequest.mode === 'setTop') {
+      const targetLine = Math.max(0, macroScrollRequest.line ?? 0);
+      const clampedTop = Math.max(0, Math.min(maxScrollY, targetLine * effectiveLineHeight));
+      setViewport((prev) => (Math.abs(prev.scrollTop - clampedTop) < 0.5 ? prev : { ...prev, scrollTop: clampedTop }));
+    } else if (macroScrollRequest.mode === 'delta') {
+      const dy = (macroScrollRequest.deltaLines ?? 0) * effectiveLineHeight;
+      const dx = (macroScrollRequest.deltaCols ?? 0) * metrics.charWidth;
+      setViewport((prev) => ({
+        ...prev,
+        scrollTop: Math.max(0, Math.min(maxScrollY, prev.scrollTop + dy)),
+        scrollLeft: Math.max(0, prev.scrollLeft + dx),
+      }));
+    } else {
+      const vPos = lineMap.logicalToVisual(cursor);
+      const targetY = vPos.visualLine * effectiveLineHeight;
+      let nextTop = targetY;
+      if (macroScrollRequest.mode === 'center') {
+        nextTop = targetY - Math.max(0, viewport.height - effectiveLineHeight) / 2;
+      } else if (macroScrollRequest.mode === 'bottom') {
+        nextTop = targetY - Math.max(0, viewport.height - effectiveLineHeight);
+      }
+      const clampedTop = Math.max(0, Math.min(maxScrollY, nextTop));
+      setViewport((prev) => (Math.abs(prev.scrollTop - clampedTop) < 0.5 ? prev : { ...prev, scrollTop: clampedTop }));
     }
-    const clampedTop = Math.max(0, Math.min(maxScrollY, nextTop));
-    setViewport((prev) => (Math.abs(prev.scrollTop - clampedTop) < 0.5 ? prev : { ...prev, scrollTop: clampedTop }));
   }
 
   // 単語補完用のバッファ単語キャッシュ（buffer.getVersion() が変わらない限り全文再走査しない）

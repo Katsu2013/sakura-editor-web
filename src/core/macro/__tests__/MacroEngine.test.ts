@@ -2708,4 +2708,122 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     expect(copyKeys).toHaveBeenCalledTimes(1);
     expect(insertRecent).toHaveBeenCalledTimes(1);
   });
+
+  it('supports move history, modified-line jump, scroll/wheel, SetViewTop, MoveCursorLayout, and GoLogicalLineTop_BoxSel', async () => {
+    // 1. Worker sandbox emits all 20 ops cleanly
+    const script = [
+      'Editor.MoveHistSet();',
+      'Editor.MoveHistPrev();',
+      'Editor.MoveHistNext();',
+      'Editor.GoModifyLineNext();',
+      'Editor.GoModifyLinePrev();',
+      'Editor.GoModifyLineNext_Sel();',
+      'Editor.GoModifyLinePrev_Sel();',
+      'Editor.F_WndScrollDown();',
+      'Editor.F_WndScrollUp();',
+      'Editor.MoveCursorLayout(2, 3, 1);',
+      'Editor.SetViewTop(10);',
+      'Editor.WheelUp(2);',
+      'Editor.WheelDown(2);',
+      'Editor.WheelLeft(2);',
+      'Editor.WheelRight(2);',
+      'Editor.WheelPageUp(1);',
+      'Editor.WheelPageDown(1);',
+      'Editor.WheelPageLeft(1);',
+      'Editor.WheelPageRight(1);',
+      'Editor.GoLogicalLineTop_BoxSel(1, 0);',
+    ].join('\n');
+
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script,
+        snapshot: {
+          lines: ['aaa', '  bbb', 'ccc'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toHaveLength(20);
+
+    // 2. Host replay verifies scroll deltas, SetViewTop, MoveHist, MoveCursorLayout, GoLogicalLineTop_BoxSel
+    const histCalls: string[] = [];
+    const scrollDeltas: Array<[number, number]> = [];
+    const viewTops: number[] = [];
+    const buf = new TextBuffer('  hello\nworld\nend', 'LF');
+    buf.insert({ line: 1, column: 0 }, '!'); // mark line 1 modified
+    const ctx: MacroContext = {
+      buffer: buf,
+      cursor: { line: 0, column: 5 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; },
+      triggerChange: vi.fn(),
+      viewLines: 20,
+      viewColumns: 40,
+      onMoveHistAction: (a) => histCalls.push(a),
+      onScrollDelta: (dl, dc) => scrollDeltas.push([dl, dc]),
+      onSetViewTop: (ln) => viewTops.push(ln),
+    };
+
+    replayMacroOps(
+      [
+        { type: 'MoveHistSet' },
+        { type: 'MoveHistPrev' },
+        { type: 'MoveHistNext' },
+        { type: 'F_WndScrollDown' },
+        { type: 'F_WndScrollUp' },
+        { type: 'WheelDown', count: 2 },
+        { type: 'WheelUp', count: 1 },
+        { type: 'WheelRight', count: 2 },
+        { type: 'WheelLeft', count: 1 },
+        { type: 'WheelPageDown', count: 1 },
+        { type: 'WheelPageUp', count: 1 },
+        { type: 'WheelPageRight', count: 1 },
+        { type: 'WheelPageLeft', count: 1 },
+        { type: 'SetViewTop', line: 10 },
+      ],
+      ctx
+    );
+    expect(histCalls).toEqual(['set', 'prev', 'next']);
+    expect(scrollDeltas).toEqual([
+      [1, 0], [-1, 0],
+      [6, 0], [-3, 0],
+      [0, 6], [0, -3],
+      [20, 0], [-20, 0],
+      [0, 40], [0, -40],
+    ]);
+    expect(viewTops).toEqual([10]);
+
+    // GoModifyLineNext jumps to modified line 1
+    replayMacroOps([{ type: 'GoModifyLineNext' }], ctx);
+    expect(ctx.cursor.line).toBe(1);
+
+    // MoveCursorLayout moves to 1-based (2, 3) -> (line 1, col 2)
+    replayMacroOps([{ type: 'MoveCursorLayout', row: 2, col: 3, sel: 0 }], ctx);
+    expect(ctx.cursor).toEqual({ line: 1, column: 2 });
+
+    // GoLogicalLineTop_BoxSel extends box selection to first non-space col on line 0
+    ctx.cursor = { line: 0, column: 5 };
+    ctx.selection = null;
+    replayMacroOps([{ type: 'GoLogicalLineTop_BoxSel', opt1: 1, opt2: 0 }], ctx);
+    expect(ctx.cursor).toEqual({ line: 0, column: 2 });
+    expect((ctx.selection as MacroContext['selection'])?.isBoxSelect).toBe(true);
+  });
 });
