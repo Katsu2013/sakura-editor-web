@@ -3121,4 +3121,96 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       expect(menuCancel.posted[0].ops).toEqual([{ type: 'InsText', text: 'SEL:0' }]);
     }
   });
+
+  it('supports GetSaveFilename, FileOpenDialog, FileSaveDialog, and FolderDialog (name-only Web alternative) via SharedArrayBuffer', () => {
+    const workerSrc = buildMacroWorkerSource();
+
+    // Non-SAB environment must fail explicitly for all 4 APIs
+    for (const expr of [
+      'Editor.GetSaveFilename()',
+      'Editor.FileOpenDialog("a.txt", "*.txt")',
+      'Editor.FileSaveDialog("b.txt", "*.txt")',
+      'Editor.FolderDialog("select", ".")',
+    ]) {
+      const posted: Array<{ ok: boolean; error?: string }> = [];
+      const fakeSelf = {
+        postMessage: (msg: { ok: boolean; error?: string }) => posted.push(msg),
+        onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+      };
+      new Function('self', workerSrc)(fakeSelf);
+      fakeSelf.onmessage!({
+        data: {
+          script: expr,
+          snapshot: { lines: [''], cursor: { line: 0, column: 0 }, selection: null },
+          dialogSab: null,
+        },
+      });
+      expect(posted[0].ok).toBe(false);
+      expect(posted[0].error).toContain('SharedArrayBuffer');
+    }
+
+    if (typeof SharedArrayBuffer !== 'undefined') {
+      const runPath = (script: string, returnName: string | null) => {
+        const sab = new SharedArrayBuffer(MACRO_DIALOG_SAB_BYTES);
+        const bytes = new Uint8Array(sab, 12);
+        const events: string[] = [];
+        const posted: Array<{ ok?: boolean; ops?: unknown[] }> = [];
+        const origWait = Atomics.wait;
+        Atomics.wait = ((arr: Int32Array) => {
+          events.push('wait');
+          if (returnName === null) {
+            Atomics.store(arr, 1, 0);
+            Atomics.store(arr, 2, 0);
+          } else {
+            const enc = new TextEncoder().encode(returnName);
+            bytes.set(enc);
+            Atomics.store(arr, 2, enc.length);
+            Atomics.store(arr, 1, 1);
+          }
+          Atomics.store(arr, 0, 1);
+          return 'ok';
+        }) as unknown as typeof Atomics.wait;
+        try {
+          const fakeSelf = {
+            postMessage: (msg: Record<string, unknown>) => {
+              if (msg.kind === 'dialog_path') {
+                events.push(`dialog_path:${msg.dialogKind}`);
+                return;
+              }
+              events.push('done');
+              posted.push(msg as { ok?: boolean; ops?: unknown[] });
+            },
+            onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+          };
+          new Function('self', workerSrc)(fakeSelf);
+          fakeSelf.onmessage!({
+            data: {
+              script,
+              snapshot: { lines: [''], cursor: { line: 0, column: 0 }, selection: null },
+              dialogSab: sab,
+            },
+          });
+          return { events, posted };
+        } finally {
+          Atomics.wait = origWait;
+        }
+      };
+
+      const s1 = runPath('Editor.InsText(Editor.GetSaveFilename());', '保存メモ.txt');
+      expect(s1.events).toEqual(['dialog_path:save', 'wait', 'done']);
+      expect(s1.posted[0].ops).toEqual([{ type: 'InsText', text: '保存メモ.txt' }]);
+
+      const o1 = runPath('Editor.InsText(Editor.FileOpenDialog("x.txt", "*.txt"));', '資料.md');
+      expect(o1.events).toEqual(['dialog_path:open', 'wait', 'done']);
+      expect(o1.posted[0].ops).toEqual([{ type: 'InsText', text: '資料.md' }]);
+
+      const s2 = runPath('Editor.InsText(Editor.FileSaveDialog("out.txt", "*.txt") || "CANCEL");', null);
+      expect(s2.events).toEqual(['dialog_path:save', 'wait', 'done']);
+      expect(s2.posted[0].ops).toEqual([{ type: 'InsText', text: 'CANCEL' }]);
+
+      const f1 = runPath('Editor.InsText(Editor.FolderDialog("select folder", "."));', 'ドキュメント');
+      expect(f1.events).toEqual(['dialog_path:folder', 'wait', 'done']);
+      expect(f1.posted[0].ops).toEqual([{ type: 'InsText', text: 'ドキュメント' }]);
+    }
+  });
 });

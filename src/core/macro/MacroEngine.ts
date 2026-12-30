@@ -315,6 +315,11 @@ export interface MacroContext {
   onOkCancelBox?: (message: string) => Promise<boolean> | boolean;
   onInputBox?: (message: string, defaultValue: string, maxLen: number) => Promise<string | null> | string | null;
   onCreateMenu?: (posFlag: number, items: Array<{ label: string; isSeparator: boolean; index1Based: number }>) => Promise<number> | number;
+  onPathDialog?: (
+    kind: 'save' | 'open' | 'folder',
+    defaultVal: string,
+    filter: string
+  ) => Promise<string | null> | string | null;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
@@ -5467,6 +5472,85 @@ export function buildMacroWorkerSource(): string {
         var idx = Atomics.load(dialogView, 1);
         return idx > 0 ? idx : 0;
       },
+      GetSaveFilename: function () {
+        if (!dialogView || !dialogBytes) {
+          throw new Error('GetSaveFilename はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        Atomics.store(dialogView, 1, 0);
+        Atomics.store(dialogView, 2, 0);
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({ kind: 'dialog_path', dialogKind: 'save', defaultValue: '', filter: '' });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out' || Atomics.load(dialogView, 1) !== 1) return '';
+        var byteLen = Math.max(0, Math.min(dialogBytes.length, Atomics.load(dialogView, 2)));
+        if (byteLen === 0) return '';
+        var copy = new Uint8Array(byteLen);
+        copy.set(dialogBytes.subarray(0, byteLen));
+        return new TextDecoder('utf-8', { fatal: false }).decode(copy);
+      },
+      FileOpenDialog: function (defaultVal, filter) {
+        if (!dialogView || !dialogBytes) {
+          throw new Error('FileOpenDialog はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        Atomics.store(dialogView, 1, 0);
+        Atomics.store(dialogView, 2, 0);
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({
+          kind: 'dialog_path',
+          dialogKind: 'open',
+          defaultValue: String(defaultVal === undefined ? '' : defaultVal),
+          filter: String(filter === undefined ? '' : filter)
+        });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out' || Atomics.load(dialogView, 1) !== 1) return '';
+        var byteLen = Math.max(0, Math.min(dialogBytes.length, Atomics.load(dialogView, 2)));
+        if (byteLen === 0) return '';
+        var copy = new Uint8Array(byteLen);
+        copy.set(dialogBytes.subarray(0, byteLen));
+        return new TextDecoder('utf-8', { fatal: false }).decode(copy);
+      },
+      FileSaveDialog: function (defaultVal, filter) {
+        if (!dialogView || !dialogBytes) {
+          throw new Error('FileSaveDialog はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        Atomics.store(dialogView, 1, 0);
+        Atomics.store(dialogView, 2, 0);
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({
+          kind: 'dialog_path',
+          dialogKind: 'save',
+          defaultValue: String(defaultVal === undefined ? '' : defaultVal),
+          filter: String(filter === undefined ? '' : filter)
+        });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out' || Atomics.load(dialogView, 1) !== 1) return '';
+        var byteLen = Math.max(0, Math.min(dialogBytes.length, Atomics.load(dialogView, 2)));
+        if (byteLen === 0) return '';
+        var copy = new Uint8Array(byteLen);
+        copy.set(dialogBytes.subarray(0, byteLen));
+        return new TextDecoder('utf-8', { fatal: false }).decode(copy);
+      },
+      FolderDialog: function (message, defaultVal) {
+        if (!dialogView || !dialogBytes) {
+          throw new Error('FolderDialog はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        Atomics.store(dialogView, 1, 0);
+        Atomics.store(dialogView, 2, 0);
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({
+          kind: 'dialog_path',
+          dialogKind: 'folder',
+          defaultValue: String(defaultVal === undefined ? '' : defaultVal),
+          filter: String(message === undefined ? '' : message)
+        });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out' || Atomics.load(dialogView, 1) !== 1) return '';
+        var byteLen = Math.max(0, Math.min(dialogBytes.length, Atomics.load(dialogView, 2)));
+        if (byteLen === 0) return '';
+        var copy = new Uint8Array(byteLen);
+        copy.set(dialogBytes.subarray(0, byteLen));
+        return new TextDecoder('utf-8', { fatal: false }).decode(copy);
+      },
       ErrorMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       WarnMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       TraceOut: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); }
@@ -5540,7 +5624,7 @@ export function buildMacroWorkerSource(): string {
     'BookmarkSet', 'BookmarkNext', 'BookmarkPrev', 'BookmarkReset',
     'GetSelectedString', 'IsTextSelected', 'GetSelectLineFrom', 'GetSelectColmFrom', 'GetSelectColumnFrom', 'GetSelectLineTo', 'GetSelectColmTo', 'GetSelectColumnTo', 'IsInsMode', 'IsPossibleUndo', 'IsPossibleRedo', 'GetLineStr', 'GetLineData', 'GetLineCount',
     'GetFilename', 'GetLineCode', 'GetCharCode', 'ExpandParameter',
-    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'YesNoBox', 'OkCancelBox', 'InputBox', 'CreateMenu', 'ErrorMsg', 'WarnMsg', 'TraceOut'
+    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'YesNoBox', 'OkCancelBox', 'InputBox', 'CreateMenu', 'GetSaveFilename', 'FileOpenDialog', 'FileSaveDialog', 'FolderDialog', 'ErrorMsg', 'WarnMsg', 'TraceOut'
   ];
 
   self.onmessage = function (ev) {
@@ -5646,6 +5730,16 @@ export function buildMacroSandboxIframeHtml(token: string): string {
             kind: 'dialog_menu',
             posFlag: Number(wEv.data.posFlag) || 0,
             itemsCsv: String(wEv.data.itemsCsv || '')
+          }, '*');
+          return;
+        }
+        if (k === 'dialog_path') {
+          parent.postMessage({
+            token: TOKEN,
+            kind: 'dialog_path',
+            dialogKind: String(wEv.data.dialogKind || 'open'),
+            defaultValue: String(wEv.data.defaultValue || ''),
+            filter: String(wEv.data.filter || '')
           }, '*');
           return;
         }
@@ -5946,7 +6040,8 @@ export class MacroEngine {
           (data.kind === 'dialog_yesno' ||
             data.kind === 'dialog_okcancel' ||
             data.kind === 'dialog_input' ||
-            data.kind === 'dialog_menu') &&
+            data.kind === 'dialog_menu' ||
+            data.kind === 'dialog_path') &&
           dialogView &&
           dialogBytes
         ) {
@@ -6068,6 +6163,45 @@ export class MacroEngine {
             Promise.resolve(context.onCreateMenu(Number(data.posFlag) || 0, parsedItems)).then(
               (selIdx) => wakeWorker(Number.isInteger(selIdx) && selIdx > 0 ? selIdx : 0),
               () => wakeWorker(0)
+            );
+            return;
+          }
+
+          if (data.kind === 'dialog_path') {
+            dialogTimer = setTimeout(() => wakeWorker(0, 0), DEFAULT_MACRO_DIALOG_WAIT_MS);
+            const kind = data.dialogKind === 'save' ? 'save' : data.dialogKind === 'folder' ? 'folder' : 'open';
+            const defVal = String(data.defaultValue ?? '');
+            const filter = String(data.filter ?? '');
+            if (!context.onPathDialog) {
+              wakeWorker(0, 0);
+              return;
+            }
+            Promise.resolve(context.onPathDialog(kind, defVal, filter)).then(
+              (name) => {
+                if (name === null || name === undefined || name === '') {
+                  wakeWorker(0, 0);
+                  return;
+                }
+                const encoder = new TextEncoder();
+                let encoded = encoder.encode(String(name));
+                if (encoded.length > dialogBytes.length) {
+                  const chars = Array.from(String(name));
+                  let lo = 0;
+                  let hi = chars.length;
+                  while (lo < hi) {
+                    const mid = Math.ceil((lo + hi) / 2);
+                    if (encoder.encode(chars.slice(0, mid).join('')).length <= dialogBytes.length) {
+                      lo = mid;
+                    } else {
+                      hi = mid - 1;
+                    }
+                  }
+                  encoded = encoder.encode(chars.slice(0, lo).join(''));
+                }
+                dialogBytes.set(encoded);
+                wakeWorker(1, encoded.length);
+              },
+              () => wakeWorker(0, 0)
             );
             return;
           }

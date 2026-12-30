@@ -4287,6 +4287,12 @@ export const App: React.FC = () => {
     resolve: (val: string | null) => void;
   } | null>(null);
   const macroMenuResolveRef = useRef<((index1Based: number) => void) | null>(null);
+  const [macroPathDialogState, setMacroPathDialogState] = useState<{
+    kind: 'save' | 'open' | 'folder';
+    defaultValue: string;
+    filter: string;
+    resolve: (name: string | null) => void;
+  } | null>(null);
   const handleActiveViewMetricsChange = useCallback(
     (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => {
       activeViewMetricsRef.current = metrics;
@@ -4958,6 +4964,10 @@ export const App: React.FC = () => {
               x: Math.max(24, Math.floor(window.innerWidth / 2 - 110)),
               y: Math.max(60, Math.floor(window.innerHeight / 3)),
             });
+          }),
+        onPathDialog: (kind, defaultValue, filter) =>
+          new Promise<string | null>((resolve) => {
+            setMacroPathDialogState({ kind, defaultValue, filter, resolve });
           }),
         onStatusMessage: (msg) => {
           showStatusNotification(msg);
@@ -8264,6 +8274,135 @@ export const App: React.FC = () => {
                 onClick={() => {
                   const res = macroInputState.resolve;
                   setMacroInputState(null);
+                  restoreEditorFocus();
+                  res(null);
+                }}
+              >
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {macroPathDialogState && (
+        <div
+          className="sakura-dialog-overlay"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              const res = macroPathDialogState.resolve;
+              setMacroPathDialogState(null);
+              restoreEditorFocus();
+              res(null);
+            }
+          }}
+        >
+          <div
+            className="sakura-dialog-window"
+            role="dialog"
+            aria-modal="true"
+            style={{ width: '420px', maxWidth: '92vw' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sakura-dialog-titlebar">
+              <span>
+                {macroPathDialogState.kind === 'save'
+                  ? '保存ファイル名の選択（ファイル名のみ返却）'
+                  : macroPathDialogState.kind === 'folder'
+                  ? 'フォルダの選択（フォルダ名のみ返却）'
+                  : '開くファイルの選択（ファイル名のみ返却）'}
+              </span>
+              <span
+                style={{ cursor: 'pointer', padding: '0 4px' }}
+                onClick={() => {
+                  const res = macroPathDialogState.resolve;
+                  setMacroPathDialogState(null);
+                  restoreEditorFocus();
+                  res(null);
+                }}
+              >
+                ✕
+              </span>
+            </div>
+            <div style={{ padding: '14px 16px', fontSize: '12px', color: '#333' }}>
+              {macroPathDialogState.kind === 'folder' && macroPathDialogState.filter
+                ? macroPathDialogState.filter
+                : '※ブラウザ制約によりOSフルパスは取得できず、選択した名前のみマクロへ返します（ファイルの内容は読み書きしません）。'}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '4px 16px 12px' }}>
+              <button
+                className="sakura-dialog-btn primary"
+                autoFocus
+                onClick={async () => {
+                  const { kind, defaultValue, resolve } = macroPathDialogState;
+                  try {
+                    if (kind === 'open') {
+                      if ('showOpenFilePicker' in window) {
+                        const [handle] = await (window as unknown as {
+                          showOpenFilePicker: () => Promise<Array<{ name: string }>>;
+                        }).showOpenFilePicker();
+                        setMacroPathDialogState(null);
+                        restoreEditorFocus();
+                        resolve(handle?.name ?? null);
+                        return;
+                      }
+                      const input = document.createElement('input');
+                      input.type = 'file';
+                      input.onchange = () => {
+                        const name = input.files?.[0]?.name ?? null;
+                        setMacroPathDialogState(null);
+                        restoreEditorFocus();
+                        resolve(name);
+                      };
+                      input.click();
+                      return;
+                    }
+                    if (kind === 'save') {
+                      if ('showSaveFilePicker' in window) {
+                        const handle = await (window as unknown as {
+                          showSaveFilePicker: (opts?: { suggestedName?: string }) => Promise<{ name: string }>;
+                        }).showSaveFilePicker(defaultValue ? { suggestedName: defaultValue } : undefined);
+                        setMacroPathDialogState(null);
+                        restoreEditorFocus();
+                        resolve(handle?.name ?? null);
+                        return;
+                      }
+                      setMacroPathDialogState(null);
+                      setMacroInputState({
+                        message: '保存ファイル名を入力してください（ファイル名のみ返却）:',
+                        value: defaultValue,
+                        maxLen: 255,
+                        resolve: (val) => resolve(val ? val : null),
+                      });
+                      return;
+                    }
+                    if ('showDirectoryPicker' in window) {
+                      const handle = await (window as unknown as {
+                        showDirectoryPicker: () => Promise<{ name: string }>;
+                      }).showDirectoryPicker();
+                      setMacroPathDialogState(null);
+                      restoreEditorFocus();
+                      resolve(handle?.name ?? null);
+                      return;
+                    }
+                    showStatusNotification('このブラウザはフォルダ選択ピッカー（showDirectoryPicker）に非対応です。');
+                    setMacroPathDialogState(null);
+                    restoreEditorFocus();
+                    resolve(null);
+                  } catch {
+                    setMacroPathDialogState(null);
+                    restoreEditorFocus();
+                    resolve(null);
+                  }
+                }}
+              >
+                {macroPathDialogState.kind === 'folder' ? 'フォルダを選択...' : 'ファイルを選択...'}
+              </button>
+              <button
+                className="sakura-dialog-btn"
+                onClick={() => {
+                  const res = macroPathDialogState.resolve;
+                  setMacroPathDialogState(null);
                   restoreEditorFocus();
                   res(null);
                 }}
