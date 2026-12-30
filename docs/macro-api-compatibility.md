@@ -2,9 +2,9 @@
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
 - 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **235** 名 / **62.0%**、未実装: **144** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **235/385 = 61.0%**）。
-- 残件内訳: A/B 候補 **113** 名（従来 A/B **75** + C2 移行 **38**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **251** 名 / **66.2%**、未実装: **128** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **251/385 = 65.2%**）。
+- 残件内訳: A/B 候補 **97** 名（従来 A/B **66** + C2 移行 **31**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
 - 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
@@ -20,6 +20,7 @@
   - **Cookie 系（5 API）**: `sakura_macro_cookies_v1` に名前空間分離して永続化（上限: スコープあたり 100 件・値 4,096 文字・合計 65,536 文字）。キーは `[0-9A-Za-z_]+`、`GetCookieNames` はカンマ区切り。同一マクロ内で `SetCookie` / `DeleteCookie` した結果は即座に `GetCookie` へ反映される。
   - **取得・状態系（7 API）**: `LayoutToLogicLineNum` / `LogicToLayoutLineNum`（折り返し桁ベース・1 始まり・範囲外 `0`）、`GetLineAttribute`（`attrType=0/1`: 変更行 `0/1`、`attrType=2`: ブックマーク `0/1`、未対応ビットは推測せず `0`）、`IsShownStatus`、`SetDrawSwitch` / `GetDrawSwitch`（終了・異常終了時に `finally` で描画復帰）、`ChangeInsertSpace`（`insertSpacesForTab` を実更新）。`IsTextSelectingLock` は選択ロック機能自体が未実装のため固定値 `0` を返さず見送り。
   - **ダイアログ入力系（7 API 見送り）**: `InputBox` / `OkCancelBox` / `YesNoBox` / `GetSaveFilename` / `FileOpenDialog` / `FileSaveDialog` / `FolderDialog` は、現行の同期 Worker（`sandbox="allow-scripts"` iframe + `new Function`）から UI ダイアログの戻り値をスクリプト途中へ同期返却できないため（`SharedArrayBuffer` は COOP/COEP ヘッダー必須）、見せかけの固定値を返さず見送り。さらにファイル/フォルダダイアログ系は OS フルパスも非公開。
+  - **モード切替・設定・UI 系（16 API 実装 / 4 API 見送り）**: `ChgmodINS` / `ChgCharSet`（本文無変換で文字コード・BOM 更新） / `ChgmodEOL`（本家 `EEolType`: `1=CRLF, 2=CR, 3=LF`） / `TypeList` / `ChangeType`（本家 `CSMacroMgr.cpp` L316 `VT_I4` どおり 1 始まりインデックス指定、範囲外は無操作通知） / `OptionType` / `OptionCommon` / `OptionFavorite`（履歴管理ダイアログ） / `SelectFont` / `SetFontSize`（本家どおり `int1` は `1/10pt` 単位で `80..720`［`8..72`pt］へクランプ・直接指定時は段階ステップへ丸めない、`int1=0` 時は `int2` で段階ステップ `[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72]` を相対移動） / `WrapWindowWidth` / `TextWrapMethod`（`0=none, 1=column, 2=window`） / `SetMsgQuoteStr`（`commonSettings.format.quoteString` 更新） / `ToggleKeyHelpSearch` / `CommandList` / `About` を配線。`SelectCountMode`（切替機能未実装）・`RMenu` / `Complete`（状態が `EditorView` 内部閉じ込め）・`CascadeWin`（単一ブラウザウィンドウで再現不可）は見送り。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
@@ -250,9 +251,9 @@
 | `BookmarkPattern` | `F_BOOKMARK_PATTERN` | 実装済み |
 | `FuncListNext` | `F_FUNCLIST_NEXT` | 実装済み |
 | `FuncListPrev` | `F_FUNCLIST_PREV` | 実装済み |
-| `ChgmodINS` | `F_CHGMOD_INS` | 未実装 |
-| `ChgCharSet` | `F_CHG_CHARSET` | 未実装 |
-| `ChgmodEOL` | `F_CHGMOD_EOL` | 未実装 |
+| `ChgmodINS` | `F_CHGMOD_INS` | 実装済み |
+| `ChgCharSet` | `F_CHG_CHARSET` | 実装済み |
+| `ChgmodEOL` | `F_CHGMOD_EOL` | 実装済み |
 | `CancelMode` | `F_CANCEL_MODE` | 実装済み |
 | `ExecExternalMacro` | `F_EXECEXTMACRO` | C3(方針判断が必要): 外部マクロの読込・実行（隔離/確認UI方針要検討） |
 | `ShowToolbar` | `F_SHOWTOOLBAR` | 実装済み |
@@ -260,16 +261,16 @@
 | `ShowTab` | `F_SHOWTAB` | 実装済み |
 | `ShowStatusbar` | `F_SHOWSTATUSBAR` | 実装済み |
 | `ShowMiniMap` | `F_SHOWMINIMAP` | 実装済み |
-| `TypeList` | `F_TYPE_LIST` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `ChangeType` | `F_CHANGETYPE` | 未実装 |
-| `OptionType` | `F_OPTION_TYPE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `OptionCommon` | `F_OPTION` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `SelectFont` | `F_FONT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `SetFontSize` | `F_SETFONTSIZE` | 未実装 |
-| `WrapWindowWidth` | `F_WRAPWINDOWWIDTH` | 未実装 |
-| `OptionFavorite` | `F_FAVORITE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `SetMsgQuoteStr` | `F_SET_QUOTESTRING` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `TextWrapMethod` | `F_TEXTWRAPMETHOD` | 未実装 |
+| `TypeList` | `F_TYPE_LIST` | 実装済み |
+| `ChangeType` | `F_CHANGETYPE` | 実装済み |
+| `OptionType` | `F_OPTION_TYPE` | 実装済み |
+| `OptionCommon` | `F_OPTION` | 実装済み |
+| `SelectFont` | `F_FONT` | 実装済み |
+| `SetFontSize` | `F_SETFONTSIZE` | 実装済み |
+| `WrapWindowWidth` | `F_WRAPWINDOWWIDTH` | 実装済み |
+| `OptionFavorite` | `F_FAVORITE` | 実装済み |
+| `SetMsgQuoteStr` | `F_SET_QUOTESTRING` | 実装済み |
+| `TextWrapMethod` | `F_TEXTWRAPMETHOD` | 実装済み |
 | `SelectCountMode` | `F_SELECT_COUNT_MODE` | 未実装 |
 | `ExecCommand` | `F_EXECMD` | C3(方針判断が必要): 外部コマンド実行（OSシェル非対応・内蔵コマンド限定方針要検討） |
 | `ExecCommandDialog` | `F_EXECMD_DIALOG` | C3(方針判断が必要): 外部コマンドダイアログ起動（セキュリティ方針要検討） |
@@ -331,13 +332,13 @@
 | `TabCloseLeft` | `F_TAB_CLOSELEFT` | 実装済み |
 | `TabCloseRight` | `F_TAB_CLOSERIGHT` | 実装済み |
 | `Complete` | `F_HOKAN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `ToggleKeyHelpSearch` | `F_TOGGLE_KEY_SEARCH` | 未実装 |
+| `ToggleKeyHelpSearch` | `F_TOGGLE_KEY_SEARCH` | 実装済み |
 | `HelpContents` | `F_HELP_CONTENTS` | C1(本当に不可能): Win32 .chm ヘルプ表示はブラウザ仕様上不可 |
 | `HelpSearch` | `F_HELP_SEARCH` | C1(本当に不可能): Win32 .chm ヘルプ検索はブラウザ仕様上不可 |
-| `CommandList` | `F_MENU_ALLFUNC` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CommandList` | `F_MENU_ALLFUNC` | 実装済み |
 | `ExtHelp1` | `F_EXTHELP1` | C1(本当に不可能): 外部ヘルプ実行ファイル起動は不可 |
 | `ExtHtmlHelp` | `F_EXTHTMLHELP` | C1(本当に不可能): Win32 HTML Help API (.chm) は不可 |
-| `About` | `F_ABOUT` | 未実装 |
+| `About` | `F_ABOUT` | 実装済み |
 | `StatusMsg` | `F_STATUSMSG` | 実装済み |
 | `MsgBeep` | `F_MSGBEEP` | C1(本当に不可能): 自動再生ポリシー・隔離iframe制約でWin32ビープ再現保証不可 |
 | `CommitUndoBuffer` | `F_COMMITUNDOBUFFER` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |

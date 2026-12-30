@@ -7,6 +7,7 @@ import {
   formatSakuraMacroString,
   parseSafeCommandMacro,
   replayMacroOps,
+  resolveMacroFontSizePt,
   validateMacroOps,
   type MacroOp,
   type MacroContext,
@@ -2449,5 +2450,132 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     expect(delCookie).toHaveBeenCalledWith('window', 'k');
     expect(setDraw).toHaveBeenCalledWith(false);
     expect(setInsSpace).toHaveBeenCalledWith(true);
+  });
+
+  it('dispatches all 16 mode/type/setting/UI macro APIs via onModeAction and safely no-ops when unwired', async () => {
+    const script = [
+      'Editor.ChgmodINS();',
+      'Editor.ChgCharSet(4, 1);',
+      'Editor.ChgmodEOL(3);',
+      'Editor.TypeList();',
+      'Editor.ChangeType(2);',
+      'Editor.OptionType();',
+      'Editor.OptionCommon();',
+      'Editor.OptionFavorite();',
+      'Editor.SelectFont();',
+      'Editor.SetFontSize(100, 0, 0);',
+      'Editor.WrapWindowWidth();',
+      'Editor.TextWrapMethod(2);',
+      'Editor.SetMsgQuoteStr("> ");',
+      'Editor.ToggleKeyHelpSearch(1);',
+      'Editor.CommandList();',
+      'Editor.About();',
+    ].join('\n');
+
+    const expectedOps = [
+      { type: 'ChgmodINS' },
+      { type: 'ChgCharSet', code: 4, bom: 1 },
+      { type: 'ChgmodEOL', eol: 3 },
+      { type: 'TypeList' },
+      { type: 'ChangeType', index: 2 },
+      { type: 'OptionType' },
+      { type: 'OptionCommon' },
+      { type: 'OptionFavorite' },
+      { type: 'SelectFont' },
+      { type: 'SetFontSize', size: 100, shift: 0, mode: 0 },
+      { type: 'WrapWindowWidth' },
+      { type: 'TextWrapMethod', method: 2 },
+      { type: 'SetMsgQuoteStr', quote: '> ' },
+      { type: 'ToggleKeyHelpSearch', mode: 1 },
+      { type: 'CommandList' },
+      { type: 'About' },
+    ];
+
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script,
+        snapshot: {
+          lines: ['hello'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual(expectedOps);
+
+    const received: unknown[] = [];
+    replayMacroOps(expectedOps as MacroOp[], {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onModeAction: (action) => received.push(action),
+    });
+    expect(received).toEqual(expectedOps);
+
+    // Pure .mac execution works for zero-arg commands
+    const zeroArgNames = [
+      'ChgmodINS', 'TypeList', 'OptionType', 'OptionCommon',
+      'OptionFavorite', 'SelectFont', 'WrapWindowWidth', 'CommandList', 'About',
+    ] as const;
+    const receivedMac: string[] = [];
+    await MacroEngine.executeMacro(zeroArgNames.map((n) => `S_${n}(0);`).join('\n'), {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onModeAction: (action) => receivedMac.push(action.type),
+    });
+    expect(receivedMac).toEqual([...zeroArgNames]);
+
+    // Unwired context safely no-ops
+    expect(() =>
+      replayMacroOps(expectedOps as MacroOp[], {
+        buffer: new TextBuffer('hello', 'LF'),
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+      })
+    ).not.toThrow();
+  });
+
+  it('resolves SetFontSize using official v2.4.3 1/10pt units, 8..72pt clamp, and step shifts', () => {
+    // 絶対指定（1/10pt 単位・段階ステップへ丸めない）
+    expect(resolveMacroFontSizePt(12, 100, 0)).toBe(10);
+    expect(resolveMacroFontSizePt(12, 105, 0)).toBe(10.5);
+    // 範囲外クランプ（80..720 -> 8..72pt）
+    expect(resolveMacroFontSizePt(12, 50, 0)).toBe(8);
+    expect(resolveMacroFontSizePt(12, 999, 0)).toBe(72);
+    // 相対指定（int1=0 のとき int2 で段階ステップ移動）
+    expect(resolveMacroFontSizePt(10, 0, 1)).toBe(11);
+    expect(resolveMacroFontSizePt(10, 0, -1)).toBe(9);
+    expect(resolveMacroFontSizePt(10, 0, -10)).toBe(8);
+    expect(resolveMacroFontSizePt(10, 0, 20)).toBe(72);
+    expect(resolveMacroFontSizePt(10.5, 0, 1)).toBe(11);
+    expect(resolveMacroFontSizePt(12, 0, 0)).toBe(12);
   });
 });

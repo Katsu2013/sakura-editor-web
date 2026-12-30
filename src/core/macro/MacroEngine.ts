@@ -103,6 +103,56 @@ export type MacroSearchAction =
   | { type: 'FuncListNext' }
   | { type: 'FuncListPrev' };
 
+export type MacroModeAction =
+  | { type: 'ChgmodINS' }
+  | { type: 'ChgCharSet'; code: number; bom?: number }
+  | { type: 'ChgmodEOL'; eol: number }
+  | { type: 'TypeList' }
+  | { type: 'ChangeType'; index: number }
+  | { type: 'OptionType' }
+  | { type: 'OptionCommon' }
+  | { type: 'OptionFavorite' }
+  | { type: 'SelectFont' }
+  | { type: 'SetFontSize'; size: number; shift?: number; mode?: number }
+  | { type: 'WrapWindowWidth' }
+  | { type: 'TextWrapMethod'; method: number }
+  | { type: 'SetMsgQuoteStr'; quote: string }
+  | { type: 'ToggleKeyHelpSearch'; mode?: number }
+  | { type: 'CommandList' }
+  | { type: 'About' };
+
+// 本家サクラエディタ v2.4.3 のフォントサイズ段階ステップ（pt）と範囲（1/10pt では 80..720）
+export const SAKURA_FONT_SIZE_STEPS_PT = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72] as const;
+
+/**
+ * 本家 v2.4.3 SetFontSize(int1, int2, int3) に従って適用フォントサイズ(pt)を算出する。
+ * - int1 > 0: 1/10pt 単位の絶対指定（80..720 へクランプ、段階ステップへは丸めない）。例: 100 -> 10, 105 -> 10.5
+ * - int1 === 0 かつ int2 !== 0: 段階ステップ上の相対増減（例: +1 で次のステップ、-1 で前のステップ）
+ * - いずれも 8..72pt の範囲外にならないようクランプする
+ */
+export function resolveMacroFontSizePt(currentPt: number, sizeTenthPt: number, shiftStep: number = 0): number {
+  const clampPt = (pt: number) => Math.max(8, Math.min(72, pt));
+  if (Number.isFinite(sizeTenthPt) && sizeTenthPt > 0) {
+    return clampPt(Math.round(sizeTenthPt) / 10);
+  }
+  const cur = clampPt(Number.isFinite(currentPt) && currentPt > 0 ? currentPt : 10);
+  if (!Number.isFinite(shiftStep) || shiftStep === 0) {
+    return cur;
+  }
+  const steps = SAKURA_FONT_SIZE_STEPS_PT;
+  let idx = 0;
+  for (let i = 0; i < steps.length; i++) {
+    if (steps[i] <= cur) idx = i;
+  }
+  if (steps[idx] < cur && shiftStep > 0 && idx < steps.length - 1) {
+    // ステップ間の値（例: 10.5pt）から拡大する際は次のステップ（11pt）を基準にする
+    const targetIdx = Math.min(steps.length - 1, idx + Math.trunc(shiftStep));
+    return steps[targetIdx];
+  }
+  const nextIdx = Math.max(0, Math.min(steps.length - 1, idx + Math.trunc(shiftStep)));
+  return steps[nextIdx];
+}
+
 export const MACRO_COOKIE_STORAGE_KEY = 'sakura_macro_cookies_v1';
 export const MAX_MACRO_COOKIES_PER_SCOPE = 100;
 export const MAX_MACRO_COOKIE_VALUE_LENGTH = 4096;
@@ -187,6 +237,7 @@ export interface MacroContext {
   isShownStatus?: boolean;
   insertSpacesForTab?: boolean;
   onChangeInsertSpace?: (insertSpace: boolean) => void;
+  onModeAction?: (action: MacroModeAction) => void;
   macroCookies?: MacroCookieStore;
   onSetCookie?: (scope: MacroCookieScope, key: string, value: string) => void;
   onDeleteCookie?: (scope: MacroCookieScope, key: string) => void;
@@ -353,6 +404,22 @@ export type MacroOp =
   | { type: 'DeleteCookie'; scope: MacroCookieScope; key: string }
   | { type: 'SetDrawSwitch'; flag: number }
   | { type: 'ChangeInsertSpace'; mode: number }
+  | { type: 'ChgmodINS' }
+  | { type: 'ChgCharSet'; code: number; bom?: number }
+  | { type: 'ChgmodEOL'; eol: number }
+  | { type: 'TypeList' }
+  | { type: 'ChangeType'; index: number }
+  | { type: 'OptionType' }
+  | { type: 'OptionCommon' }
+  | { type: 'OptionFavorite' }
+  | { type: 'SelectFont' }
+  | { type: 'SetFontSize'; size: number; shift?: number; mode?: number }
+  | { type: 'WrapWindowWidth' }
+  | { type: 'TextWrapMethod'; method: number }
+  | { type: 'SetMsgQuoteStr'; quote: string }
+  | { type: 'ToggleKeyHelpSearch'; mode?: number }
+  | { type: 'CommandList' }
+  | { type: 'About' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -542,6 +609,15 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'BookmarkView',
   'FuncListNext',
   'FuncListPrev',
+  'ChgmodINS',
+  'TypeList',
+  'OptionType',
+  'OptionCommon',
+  'OptionFavorite',
+  'SelectFont',
+  'WrapWindowWidth',
+  'CommandList',
+  'About',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -968,6 +1044,30 @@ export function validateMacroOps(
     } else if (type === 'ChangeInsertSpace') {
       const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : -1;
       validated.push({ type: 'ChangeInsertSpace', mode });
+    } else if (type === 'ChgCharSet') {
+      const code = typeof op.code === 'number' && Number.isFinite(op.code) ? Math.floor(op.code) : -1;
+      const bom = typeof op.bom === 'number' && Number.isFinite(op.bom) ? Math.floor(op.bom) : undefined;
+      validated.push({ type: 'ChgCharSet', code, bom });
+    } else if (type === 'ChgmodEOL') {
+      const eol = typeof op.eol === 'number' && Number.isFinite(op.eol) ? Math.floor(op.eol) : 0;
+      validated.push({ type: 'ChgmodEOL', eol });
+    } else if (type === 'ChangeType') {
+      const index = typeof op.index === 'number' && Number.isFinite(op.index) ? Math.floor(op.index) : 0;
+      validated.push({ type: 'ChangeType', index });
+    } else if (type === 'SetFontSize') {
+      const size = typeof op.size === 'number' && Number.isFinite(op.size) ? Math.floor(op.size) : 0;
+      const shift = typeof op.shift === 'number' && Number.isFinite(op.shift) ? Math.floor(op.shift) : undefined;
+      const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : undefined;
+      validated.push({ type: 'SetFontSize', size, shift, mode });
+    } else if (type === 'TextWrapMethod') {
+      const method = typeof op.method === 'number' && Number.isFinite(op.method) ? Math.floor(op.method) : -1;
+      validated.push({ type: 'TextWrapMethod', method });
+    } else if (type === 'SetMsgQuoteStr') {
+      const quote = typeof op.quote === 'string' ? op.quote.slice(0, 32) : '';
+      validated.push({ type: 'SetMsgQuoteStr', quote });
+    } else if (type === 'ToggleKeyHelpSearch') {
+      const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : undefined;
+      validated.push({ type: 'ToggleKeyHelpSearch', mode });
     } else if (type === 'GoLineTop' || type === 'GoLineTop_Sel') {
       const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : undefined;
       validated.push({ type, opt });
@@ -2162,6 +2262,25 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         if (op.mode === 0 || op.mode === 1) {
           context.onChangeInsertSpace?.(op.mode === 1);
         }
+        break;
+      }
+      case 'ChgmodINS':
+      case 'ChgCharSet':
+      case 'ChgmodEOL':
+      case 'TypeList':
+      case 'ChangeType':
+      case 'OptionType':
+      case 'OptionCommon':
+      case 'OptionFavorite':
+      case 'SelectFont':
+      case 'SetFontSize':
+      case 'WrapWindowWidth':
+      case 'TextWrapMethod':
+      case 'SetMsgQuoteStr':
+      case 'ToggleKeyHelpSearch':
+      case 'CommandList':
+      case 'About': {
+        context.onModeAction?.(op);
         break;
       }
       case 'CancelMode': {
@@ -4150,6 +4269,66 @@ export function buildMacroWorkerSource(): string {
         }
         return prev;
       },
+      ChgmodINS: function () {
+        pushOp({ type: 'ChgmodINS' });
+      },
+      ChgCharSet: function (code, bom) {
+        pushOp({
+          type: 'ChgCharSet',
+          code: Math.floor(Number(code)),
+          bom: bom === undefined ? undefined : Math.floor(Number(bom))
+        });
+      },
+      ChgmodEOL: function (eol) {
+        pushOp({ type: 'ChgmodEOL', eol: Math.floor(Number(eol)) });
+      },
+      TypeList: function () {
+        pushOp({ type: 'TypeList' });
+      },
+      ChangeType: function (index) {
+        pushOp({ type: 'ChangeType', index: Math.floor(Number(index)) });
+      },
+      OptionType: function () {
+        pushOp({ type: 'OptionType' });
+      },
+      OptionCommon: function () {
+        pushOp({ type: 'OptionCommon' });
+      },
+      OptionFavorite: function () {
+        pushOp({ type: 'OptionFavorite' });
+      },
+      SelectFont: function () {
+        pushOp({ type: 'SelectFont' });
+      },
+      SetFontSize: function (size, shift, mode) {
+        pushOp({
+          type: 'SetFontSize',
+          size: Math.floor(Number(size)),
+          shift: shift === undefined ? undefined : Math.floor(Number(shift)),
+          mode: mode === undefined ? undefined : Math.floor(Number(mode))
+        });
+      },
+      WrapWindowWidth: function () {
+        pushOp({ type: 'WrapWindowWidth' });
+      },
+      TextWrapMethod: function (method) {
+        pushOp({ type: 'TextWrapMethod', method: Math.floor(Number(method)) });
+      },
+      SetMsgQuoteStr: function (quote) {
+        pushOp({ type: 'SetMsgQuoteStr', quote: quote === undefined ? '' : String(quote) });
+      },
+      ToggleKeyHelpSearch: function (mode) {
+        pushOp({
+          type: 'ToggleKeyHelpSearch',
+          mode: mode === undefined ? undefined : Math.floor(Number(mode))
+        });
+      },
+      CommandList: function () {
+        pushOp({ type: 'CommandList' });
+      },
+      About: function () {
+        pushOp({ type: 'About' });
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -4573,6 +4752,10 @@ export function buildMacroWorkerSource(): string {
     'GetCookie', 'GetCookieDefault', 'SetCookie', 'DeleteCookie', 'GetCookieNames',
     'LayoutToLogicLineNum', 'LogicToLayoutLineNum', 'GetLineAttribute',
     'IsShownStatus', 'SetDrawSwitch', 'GetDrawSwitch', 'ChangeInsertSpace',
+    'ChgmodINS', 'ChgCharSet', 'ChgmodEOL', 'TypeList', 'ChangeType',
+    'OptionType', 'OptionCommon', 'OptionFavorite', 'SelectFont', 'SetFontSize',
+    'WrapWindowWidth', 'TextWrapMethod', 'SetMsgQuoteStr', 'ToggleKeyHelpSearch',
+    'CommandList', 'About',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',

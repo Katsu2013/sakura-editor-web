@@ -4606,6 +4606,128 @@ export const App: React.FC = () => {
     };
   });
 
+  // マクロのモード切替・タイプ別設定・設定ダイアログ・表示操作を最新クロージャで実行する ref（useEffect 内で更新）
+  const resolveMacroFontSizePtRef = useRef<(currentPt: number, sizeTenthPt: number, shiftStep?: number) => number>(
+    (cur) => cur
+  );
+  const macroModeActionHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroModeAction) => void>(() => {});
+  useEffect(() => {
+    macroModeActionHandlerRef.current = (action) => {
+      switch (action.type) {
+        case 'ChgmodINS':
+          setCommonSettings((prev) => ({
+            ...prev,
+            general: { ...prev.general, overstrike: !prev.general.overstrike },
+          }));
+          break;
+        case 'ChgCharSet': {
+          const codeMap: Record<number, CharacterEncoding> = {
+            0: 'Shift_JIS',
+            1: 'ISO-2022-JP',
+            2: 'EUC-JP',
+            3: 'UTF-16LE',
+            4: 'UTF-8',
+            6: 'UTF-16BE',
+            7: 'CESU-8',
+            8: 'Latin1',
+          };
+          const enc = codeMap[action.code];
+          if (!enc) {
+            showStatusNotification(`未対応または無効な文字コード指定 (${action.code}) のため変更しませんでした。`);
+            break;
+          }
+          const hasBom = action.bom !== undefined ? action.bom !== 0 : (enc === 'UTF-16LE' || enc === 'UTF-16BE');
+          updateCurrentDoc((d) => ({ ...d, encoding: enc, hasBom }));
+          break;
+        }
+        case 'ChgmodEOL': {
+          // 本家 EEolType: 1=CRLF, 2=CR, 3=LF
+          const eolMap: Record<number, LineEnding> = { 1: 'CRLF', 2: 'CR', 3: 'LF' };
+          const targetEol = eolMap[action.eol];
+          if (!targetEol) break;
+          currentDoc.buffer.setDefaultLineEnding(targetEol);
+          updateCurrentDoc((d) => ({ ...d, lineEnding: targetEol }));
+          break;
+        }
+        case 'TypeList':
+          setIsTypeListOpen(true);
+          break;
+        case 'ChangeType': {
+          const idx = action.index - 1;
+          if (idx < 0 || idx >= typeSettingsList.length) {
+            showStatusNotification(`タイプ番号 ${action.index} は範囲外のため変更しませんでした。`);
+            break;
+          }
+          const targetType = typeSettingsList[idx];
+          updateCurrentDoc((d) => ({ ...d, typeSettingId: targetType.id }));
+          setActiveTypeId(targetType.id);
+          break;
+        }
+        case 'OptionType':
+          setEditingTypeItem(baseActiveTypeSetting);
+          setTypeSettingInitialTab('screen');
+          setIsTypeSettingsOpen(true);
+          break;
+        case 'OptionCommon':
+          setCommonSettingInitialTab('general');
+          setIsCommonSettingsOpen(true);
+          break;
+        case 'OptionFavorite':
+          setIsHistoryOpen(true);
+          break;
+        case 'SelectFont':
+          setIsFontOpen(true);
+          break;
+        case 'SetFontSize': {
+          const curSize = activeTypeSetting.fontSize || 10;
+          const nextSize = resolveMacroFontSizePtRef.current(curSize, action.size, action.shift ?? 0);
+          const targetId = activeTypeSetting.id;
+          setTypeSettingsList((prev) =>
+            prev.map((item) => (item.id === targetId ? { ...item, fontSize: nextSize } : item))
+          );
+          break;
+        }
+        case 'WrapWindowWidth':
+          updateCurrentDoc((d) => ({
+            ...d,
+            wrapConfigOverride: { ...d.wrapConfigOverride, wrapMode: 'window' },
+          }));
+          break;
+        case 'TextWrapMethod': {
+          const methodMap: Record<number, 'none' | 'column' | 'window'> = {
+            0: 'none',
+            1: 'column',
+            2: 'window',
+          };
+          const nextMode = methodMap[action.method];
+          if (!nextMode) break;
+          updateCurrentDoc((d) => ({
+            ...d,
+            wrapConfigOverride: { ...d.wrapConfigOverride, wrapMode: nextMode },
+          }));
+          break;
+        }
+        case 'SetMsgQuoteStr':
+          setCommonSettings((prev) => ({
+            ...prev,
+            format: { ...prev.format, quoteString: action.quote },
+          }));
+          break;
+        case 'ToggleKeyHelpSearch':
+          if (action.mode === 1) setShowKeywordHelp(true);
+          else if (action.mode === 2) setShowKeywordHelp(false);
+          else setShowKeywordHelp((prev) => !prev);
+          break;
+        case 'CommandList':
+          setIsCommandListOpen(true);
+          break;
+        case 'About':
+          setIsAboutOpen(true);
+          break;
+      }
+    };
+  });
+
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
     if (currentDoc.isReadOnly) {
@@ -4613,7 +4735,8 @@ export const App: React.FC = () => {
       return;
     }
     // 遅延ロード: マクロ実行時にのみ MacroEngine 本体を読み込む
-    const { MacroEngine, loadMacroCookies, saveMacroCookies } = await import('./core/macro/MacroEngine');
+    const { MacroEngine, loadMacroCookies, saveMacroCookies, resolveMacroFontSizePt } = await import('./core/macro/MacroEngine');
+    resolveMacroFontSizePtRef.current = resolveMacroFontSizePt;
     const cookieStore = loadMacroCookies();
     // 低2: コメント・文字列を除外した上でクリップボード参照 API を含むマクロの場合のみ読み取る
     let clipboardText = '';
@@ -4656,6 +4779,9 @@ export const App: React.FC = () => {
                 : item
             )
           );
+        },
+        onModeAction: (action) => {
+          macroModeActionHandlerRef.current(action);
         },
         macroCookies: cookieStore,
         onSetCookie: (scope, key, value) => {
