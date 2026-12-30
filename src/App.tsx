@@ -4426,6 +4426,75 @@ export const App: React.FC = () => {
     };
   });
 
+  // マクロのファイル保存・開き直し・印刷・表示モード操作を最新クロージャで実行する ref（useEffect 内で更新）
+  const macroFileActionHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroFileAction) => void>(() => {});
+  useEffect(() => {
+    macroFileActionHandlerRef.current = (action) => {
+      switch (action) {
+        case 'FileSave':
+          void handleSave(false);
+          break;
+        case 'FileSaveAll':
+          void handleSaveAll();
+          break;
+        case 'FileSaveAsDialog':
+          void handleSave(true);
+          break;
+        case 'FileCloseOpen':
+          handleCloseTab(activeTabId, false, () => {
+            void handleOpen();
+          });
+          break;
+        case 'FileReopen':
+          void handleReopenWithEncoding(currentDoc.encoding);
+          break;
+        case 'FileReopenSJIS':
+          void handleReopenWithEncoding('Shift_JIS');
+          break;
+        case 'FileReopenJIS':
+          void handleReopenWithEncoding('ISO-2022-JP');
+          break;
+        case 'FileReopenEUC':
+          void handleReopenWithEncoding('EUC-JP');
+          break;
+        case 'FileReopenLatin1':
+          void handleReopenWithEncoding('Latin1');
+          break;
+        case 'FileReopenUNICODE':
+          void handleReopenWithEncoding('UTF-16LE');
+          break;
+        case 'FileReopenUNICODEBE':
+          void handleReopenWithEncoding('UTF-16BE');
+          break;
+        case 'FileReopenUTF8':
+          void handleReopenWithEncoding('UTF-8');
+          break;
+        case 'FileReopenCESU8':
+          void handleReopenWithEncoding('CESU-8');
+          break;
+        case 'Print':
+        case 'PrintDialog':
+          // ブラウザ制約によりサイレント直接印刷は不可。常にブラウザ印刷ダイアログを開く
+          triggerPrint();
+          break;
+        case 'PrintPreview':
+          setIsPrintPreviewOpen(true);
+          break;
+        case 'PrintPageSetup':
+          setIsPageSetupOpen(true);
+          break;
+        case 'Browse':
+          handleBrowse();
+          break;
+        case 'ViewMode':
+        case 'ReadOnly':
+          // 本家 CSMacroMgr.cpp で ViewMode / ReadOnly はともに F_VIEWMODE（トグル）
+          updateCurrentDoc((d) => ({ ...d, isReadOnly: !d.isReadOnly }));
+          break;
+      }
+    };
+  });
+
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
     if (currentDoc.isReadOnly) {
@@ -4489,6 +4558,9 @@ export const App: React.FC = () => {
         },
         onTabWindowAction: (action) => {
           macroTabWindowHandlerRef.current(action);
+        },
+        onFileAction: (action) => {
+          macroFileActionHandlerRef.current(action);
         },
         clipboardText,
         setClipboardText: (txt) => {

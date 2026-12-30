@@ -59,6 +59,28 @@ export type MacroTabWindowAction =
   | 'ShowStatusbar'
   | 'ShowMiniMap';
 
+export type MacroFileAction =
+  | 'FileSave'
+  | 'FileSaveAll'
+  | 'FileSaveAsDialog'
+  | 'FileCloseOpen'
+  | 'FileReopen'
+  | 'FileReopenSJIS'
+  | 'FileReopenJIS'
+  | 'FileReopenEUC'
+  | 'FileReopenLatin1'
+  | 'FileReopenUNICODE'
+  | 'FileReopenUNICODEBE'
+  | 'FileReopenUTF8'
+  | 'FileReopenCESU8'
+  | 'Print'
+  | 'PrintDialog'
+  | 'PrintPreview'
+  | 'PrintPageSetup'
+  | 'Browse'
+  | 'ViewMode'
+  | 'ReadOnly';
+
 export interface MacroContext {
   buffer: TextBuffer;
   cursor: Position;
@@ -87,6 +109,7 @@ export interface MacroContext {
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
+  onFileAction?: (action: MacroFileAction) => void;
 }
 
 export interface MacroExecutionOptions {
@@ -205,6 +228,26 @@ export type MacroOp =
   | { type: 'ShowTab' }
   | { type: 'ShowStatusbar' }
   | { type: 'ShowMiniMap' }
+  | { type: 'FileSave' }
+  | { type: 'FileSaveAll' }
+  | { type: 'FileSaveAsDialog' }
+  | { type: 'FileCloseOpen' }
+  | { type: 'FileReopen' }
+  | { type: 'FileReopenSJIS' }
+  | { type: 'FileReopenJIS' }
+  | { type: 'FileReopenEUC' }
+  | { type: 'FileReopenLatin1' }
+  | { type: 'FileReopenUNICODE' }
+  | { type: 'FileReopenUNICODEBE' }
+  | { type: 'FileReopenUTF8' }
+  | { type: 'FileReopenCESU8' }
+  | { type: 'Print' }
+  | { type: 'PrintDialog' }
+  | { type: 'PrintPreview' }
+  | { type: 'PrintPageSetup' }
+  | { type: 'Browse' }
+  | { type: 'ViewMode' }
+  | { type: 'ReadOnly' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -360,6 +403,26 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'ShowTab',
   'ShowStatusbar',
   'ShowMiniMap',
+  'FileSave',
+  'FileSaveAll',
+  'FileSaveAsDialog',
+  'FileCloseOpen',
+  'FileReopen',
+  'FileReopenSJIS',
+  'FileReopenJIS',
+  'FileReopenEUC',
+  'FileReopenLatin1',
+  'FileReopenUNICODE',
+  'FileReopenUNICODEBE',
+  'FileReopenUTF8',
+  'FileReopenCESU8',
+  'Print',
+  'PrintDialog',
+  'PrintPreview',
+  'PrintPageSetup',
+  'Browse',
+  'ViewMode',
+  'ReadOnly',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -1871,6 +1934,29 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'ShowStatusbar':
       case 'ShowMiniMap': {
         context.onTabWindowAction?.(op.type);
+        break;
+      }
+      case 'FileSave':
+      case 'FileSaveAll':
+      case 'FileSaveAsDialog':
+      case 'FileCloseOpen':
+      case 'FileReopen':
+      case 'FileReopenSJIS':
+      case 'FileReopenJIS':
+      case 'FileReopenEUC':
+      case 'FileReopenLatin1':
+      case 'FileReopenUNICODE':
+      case 'FileReopenUNICODEBE':
+      case 'FileReopenUTF8':
+      case 'FileReopenCESU8':
+      case 'Print':
+      case 'PrintDialog':
+      case 'PrintPreview':
+      case 'PrintPageSetup':
+      case 'Browse':
+      case 'ViewMode':
+      case 'ReadOnly': {
+        context.onFileAction?.(op.type);
         break;
       }
       case 'CancelMode': {
@@ -3566,6 +3652,66 @@ export function buildMacroWorkerSource(): string {
       ShowMiniMap: function () {
         pushOp({ type: 'ShowMiniMap' });
       },
+      FileSave: function () {
+        pushOp({ type: 'FileSave' });
+      },
+      FileSaveAll: function () {
+        pushOp({ type: 'FileSaveAll' });
+      },
+      FileSaveAsDialog: function () {
+        pushOp({ type: 'FileSaveAsDialog' });
+      },
+      FileCloseOpen: function () {
+        pushOp({ type: 'FileCloseOpen' });
+      },
+      FileReopen: function () {
+        pushOp({ type: 'FileReopen' });
+      },
+      FileReopenSJIS: function () {
+        pushOp({ type: 'FileReopenSJIS' });
+      },
+      FileReopenJIS: function () {
+        pushOp({ type: 'FileReopenJIS' });
+      },
+      FileReopenEUC: function () {
+        pushOp({ type: 'FileReopenEUC' });
+      },
+      FileReopenLatin1: function () {
+        pushOp({ type: 'FileReopenLatin1' });
+      },
+      FileReopenUNICODE: function () {
+        pushOp({ type: 'FileReopenUNICODE' });
+      },
+      FileReopenUNICODEBE: function () {
+        pushOp({ type: 'FileReopenUNICODEBE' });
+      },
+      FileReopenUTF8: function () {
+        pushOp({ type: 'FileReopenUTF8' });
+      },
+      FileReopenCESU8: function () {
+        pushOp({ type: 'FileReopenCESU8' });
+      },
+      Print: function () {
+        pushOp({ type: 'Print' });
+      },
+      PrintDialog: function () {
+        pushOp({ type: 'PrintDialog' });
+      },
+      PrintPreview: function () {
+        pushOp({ type: 'PrintPreview' });
+      },
+      PrintPageSetup: function () {
+        pushOp({ type: 'PrintPageSetup' });
+      },
+      Browse: function () {
+        pushOp({ type: 'Browse' });
+      },
+      ViewMode: function () {
+        pushOp({ type: 'ViewMode' });
+      },
+      ReadOnly: function () {
+        pushOp({ type: 'ReadOnly' });
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -3978,6 +4124,10 @@ export function buildMacroWorkerSource(): string {
     'TabMoveRight', 'TabMoveLeft', 'TabCloseOther', 'TabCloseLeft', 'TabCloseRight',
     'NextWindow', 'PrevWindow', 'SplitWinV', 'SplitWinH', 'SplitWinVH',
     'ShowToolbar', 'ShowFunckey', 'ShowTab', 'ShowStatusbar', 'ShowMiniMap',
+    'FileSave', 'FileSaveAll', 'FileSaveAsDialog', 'FileCloseOpen',
+    'FileReopen', 'FileReopenSJIS', 'FileReopenJIS', 'FileReopenEUC', 'FileReopenLatin1',
+    'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenCESU8',
+    'Print', 'PrintDialog', 'PrintPreview', 'PrintPageSetup', 'Browse', 'ViewMode', 'ReadOnly',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',

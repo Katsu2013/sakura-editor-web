@@ -2098,4 +2098,69 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     };
     expect(() => replayMacroOps(actions.map((type) => ({ type })), unwiredCtx)).not.toThrow();
   });
+
+  it('dispatches all 20 file/reopen/print/browse/viewmode macro APIs via onFileAction and safely no-ops when unwired', async () => {
+    const actions = [
+      'FileSave', 'FileSaveAll', 'FileSaveAsDialog', 'FileCloseOpen',
+      'FileReopen', 'FileReopenSJIS', 'FileReopenJIS', 'FileReopenEUC', 'FileReopenLatin1',
+      'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenCESU8',
+      'Print', 'PrintDialog', 'PrintPreview', 'PrintPageSetup', 'Browse', 'ViewMode', 'ReadOnly',
+    ] as const;
+
+    // 1. Worker sandbox emits all 20 ops cleanly (including optional arg on FileReopen*)
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: actions.map((name) => (name.startsWith('FileReopen') ? `Editor.${name}(0);` : `Editor.${name}();`)).join('\n'),
+        snapshot: {
+          lines: ['hello'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual(actions.map((type) => ({ type })));
+
+    // 2. Pure .mac execution via executeMacro dispatches all 20 actions in order
+    const received: string[] = [];
+    const ctx: MacroContext = {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onFileAction: (action) => received.push(action),
+    };
+    await MacroEngine.executeMacro(actions.map((name) => `S_${name}(0);`).join('\n'), ctx);
+    expect(received).toEqual([...actions]);
+
+    // 3. Unwired context safely no-ops without throwing
+    const unwiredCtx: MacroContext = {
+      buffer: new TextBuffer('hello', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+    };
+    expect(() => replayMacroOps(actions.map((type) => ({ type })), unwiredCtx)).not.toThrow();
+  });
 });
