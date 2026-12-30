@@ -2691,6 +2691,7 @@ export const App: React.FC = () => {
       );
 
       let handle = doc.fileHandle;
+      let pickedViaSavePicker = false;
       if (saveAs || !handle) {
         if ('showSaveFilePicker' in window) {
           try {
@@ -2703,6 +2704,7 @@ export const App: React.FC = () => {
                 },
               ],
             });
+            pickedViaSavePicker = true;
           } catch (pickerErr: any) {
             if (pickerErr.name === 'AbortError') return false;
             throw pickerErr;
@@ -2769,8 +2771,24 @@ export const App: React.FC = () => {
       }
 
       if (handle) {
-        // S02: バックアップ有効時は上書き前に保存先の「原バイト」を読み取って退避し、退避失敗時は上書きを中止
-        if (commonSettings.backup.createBackup) {
+        if (pickedViaSavePicker) {
+          // File System Access 仕様上、showSaveFilePicker() が戻る前に既存ファイルは 0 バイト化されるため、
+          // 上書き先の handle.getFile() による原本バックアップは取得不可。保存元文書の退避済み rawBytes のみを退避し、
+          // ピッカーで承認済みの保存をここで中断して空ファイルのまま放置しないようにする。
+          if (commonSettings.backup.createBackup) {
+            if (doc.rawBytes && doc.rawBytes.byteLength > 0) {
+              PlatformService.saveBackupBytes(doc.id, doc.title, doc.rawBytes, {
+                backupType: commonSettings.backup.backupType,
+                ext: commonSettings.backup.backupExtension,
+                maxGenerations: commonSettings.backup.maxGenerations,
+              });
+            }
+            showStatusNotification(
+              '別名保存ではブラウザ仕様上、上書き先の原本バックアップは取得できません（保存元文書の原本のみ退避対象です）。'
+            );
+          }
+        } else if (commonSettings.backup.createBackup) {
+          // 通常の上書き保存: 既存の fileHandle から原バイトを読み取って退避し、退避失敗時は上書きを中止確認
           let existingBytes: Uint8Array | null = null;
           let existingName = targetTitle;
           try {
@@ -9105,7 +9123,9 @@ export const App: React.FC = () => {
               </span>
             </div>
             <div style={{ padding: '14px 16px', fontSize: '12px', color: '#333' }}>
-              {macroPathDialogState.kind === 'folder' && macroPathDialogState.filter
+              {macroPathDialogState.kind === 'save'
+                ? '※実ファイルには一切アクセスせず、入力したファイル名のみマクロへ返します（既存ファイルが空になるのを防ぐためファイルピッカーは使用しません）。'
+                : macroPathDialogState.kind === 'folder' && macroPathDialogState.filter
                 ? macroPathDialogState.filter
                 : '※ブラウザ制約によりOSフルパスは取得できず、選択した名前のみマクロへ返します（ファイルの内容は読み書きしません）。'}
             </div>
@@ -9138,18 +9158,11 @@ export const App: React.FC = () => {
                       return;
                     }
                     if (kind === 'save') {
-                      if ('showSaveFilePicker' in window) {
-                        const handle = await (window as unknown as {
-                          showSaveFilePicker: (opts?: { suggestedName?: string }) => Promise<{ name: string }>;
-                        }).showSaveFilePicker(defaultValue ? { suggestedName: defaultValue } : undefined);
-                        setMacroPathDialogState(null);
-                        restoreEditorFocus();
-                        resolve(handle?.name ?? null);
-                        return;
-                      }
+                      // showSaveFilePicker() は戻る前に既存ファイルを 0 バイト化するため絶対に使わず、
+                      // 既存の IME 対応 InputBox モーダルでファイル名文字列のみを取得して返す。
                       setMacroPathDialogState(null);
                       setMacroInputState({
-                        message: '保存ファイル名を入力してください（ファイル名のみ返却）:',
+                        message: '保存ファイル名を入力してください（ファイル名のみ返却・実ファイルには触れません）:',
                         value: defaultValue,
                         maxLen: 255,
                         resolve: (val) => resolve(val ? val : null),
@@ -9176,7 +9189,11 @@ export const App: React.FC = () => {
                   }
                 }}
               >
-                {macroPathDialogState.kind === 'folder' ? 'フォルダを選択...' : 'ファイルを選択...'}
+                {macroPathDialogState.kind === 'folder'
+                  ? 'フォルダを選択...'
+                  : macroPathDialogState.kind === 'save'
+                  ? 'ファイル名を入力...'
+                  : 'ファイルを選択...'}
               </button>
               <button
                 className="sakura-dialog-btn"

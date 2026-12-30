@@ -290,6 +290,8 @@ export interface MacroContext {
   undo?: () => void;
   redo?: () => void;
   fileName?: string;
+  /** 自動実行マクロ「ファイル保存時」の保存先ファイル名（未設定時は GetSaveFilename() が空文字列を返す） */
+  saveFileName?: string;
   encoding?: CharacterEncoding;
   lineEnding?: LineEnding;
   tabSize?: number;
@@ -5473,20 +5475,8 @@ export function buildMacroWorkerSource(): string {
         return idx > 0 ? idx : 0;
       },
       GetSaveFilename: function () {
-        if (!dialogView || !dialogBytes) {
-          throw new Error('GetSaveFilename はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
-        }
-        Atomics.store(dialogView, 1, 0);
-        Atomics.store(dialogView, 2, 0);
-        Atomics.store(dialogView, 0, 0);
-        self.postMessage({ kind: 'dialog_path', dialogKind: 'save', defaultValue: '', filter: '' });
-        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
-        if (waitRes === 'timed-out' || Atomics.load(dialogView, 1) !== 1) return '';
-        var byteLen = Math.max(0, Math.min(dialogBytes.length, Atomics.load(dialogView, 2)));
-        if (byteLen === 0) return '';
-        var copy = new Uint8Array(byteLen);
-        copy.set(dialogBytes.subarray(0, byteLen));
-        return new TextDecoder('utf-8', { fatal: false }).decode(copy);
+        // 本家 v2.4.3 仕様 (HLP000268): ダイアログは開かず、保存時自動実行マクロ中のみ保存先名を返す
+        return String(snapshot && snapshot.saveFileName ? snapshot.saveFileName : '');
       },
       FileOpenDialog: function (defaultVal, filter) {
         if (!dialogView || !dialogBytes) {
@@ -5908,6 +5898,7 @@ export class MacroEngine {
         : null,
       bookmarks: context.bookmarkManager.getBookmarkedLines(),
       fileName: context.fileName || '',
+      saveFileName: context.saveFileName || '',
       encoding: context.encoding || 'Shift_JIS',
       lineEnding: context.lineEnding || 'CRLF',
       tabSize: context.tabSize || 4,

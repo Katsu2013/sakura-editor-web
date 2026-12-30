@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import appSrc from '../../../App.tsx?raw';
 import {
   MacroEngine,
   MacroRecorder,
@@ -3122,12 +3123,11 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     }
   });
 
-  it('supports GetSaveFilename, FileOpenDialog, FileSaveDialog, and FolderDialog (name-only Web alternative) via SharedArrayBuffer', () => {
+  it('supports GetSaveFilename (save-hook only), FileOpenDialog, FileSaveDialog, and FolderDialog (name-only Web alternative)', () => {
     const workerSrc = buildMacroWorkerSource();
 
-    // Non-SAB environment must fail explicitly for all 4 APIs
+    // Non-SAB environment must fail explicitly for the 3 dialog APIs (GetSaveFilename does NOT open a dialog)
     for (const expr of [
-      'Editor.GetSaveFilename()',
       'Editor.FileOpenDialog("a.txt", "*.txt")',
       'Editor.FileSaveDialog("b.txt", "*.txt")',
       'Editor.FolderDialog("select", ".")',
@@ -3148,6 +3148,38 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       expect(posted[0].ok).toBe(false);
       expect(posted[0].error).toContain('SharedArrayBuffer');
     }
+
+    // GetSaveFilename() must NOT require SharedArrayBuffer and must NOT open a dialog
+    const runGetSaveFilename = (saveFileName?: string) => {
+      const posted: Array<{ ok?: boolean; ops?: unknown[]; kind?: string }> = [];
+      const fakeSelf = {
+        postMessage: (msg: { ok?: boolean; ops?: unknown[]; kind?: string }) => posted.push(msg),
+        onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+      };
+      new Function('self', workerSrc)(fakeSelf);
+      fakeSelf.onmessage!({
+        data: {
+          script: 'Editor.InsText(Editor.GetSaveFilename() || "EMPTY");',
+          snapshot: {
+            lines: [''],
+            cursor: { line: 0, column: 0 },
+            selection: null,
+            ...(saveFileName !== undefined ? { saveFileName } : {}),
+          },
+          dialogSab: null,
+        },
+      });
+      return posted;
+    };
+    const gsEmpty = runGetSaveFilename();
+    expect(gsEmpty).toHaveLength(1);
+    expect(gsEmpty[0].ok).toBe(true);
+    expect(gsEmpty[0].ops).toEqual([{ type: 'InsText', text: 'EMPTY' }]);
+
+    const gsHook = runGetSaveFilename('保存メモ.txt');
+    expect(gsHook).toHaveLength(1);
+    expect(gsHook[0].ok).toBe(true);
+    expect(gsHook[0].ops).toEqual([{ type: 'InsText', text: '保存メモ.txt' }]);
 
     if (typeof SharedArrayBuffer !== 'undefined') {
       const runPath = (script: string, returnName: string | null) => {
@@ -3196,10 +3228,6 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
         }
       };
 
-      const s1 = runPath('Editor.InsText(Editor.GetSaveFilename());', '保存メモ.txt');
-      expect(s1.events).toEqual(['dialog_path:save', 'wait', 'done']);
-      expect(s1.posted[0].ops).toEqual([{ type: 'InsText', text: '保存メモ.txt' }]);
-
       const o1 = runPath('Editor.InsText(Editor.FileOpenDialog("x.txt", "*.txt"));', '資料.md');
       expect(o1.events).toEqual(['dialog_path:open', 'wait', 'done']);
       expect(o1.posted[0].ops).toEqual([{ type: 'InsText', text: '資料.md' }]);
@@ -3212,5 +3240,16 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       expect(f1.events).toEqual(['dialog_path:folder', 'wait', 'done']);
       expect(f1.posted[0].ops).toEqual([{ type: 'InsText', text: 'ドキュメント' }]);
     }
+  });
+
+  it('never calls showSaveFilePicker inside macroPathDialogState modal (prevents clearing existing files)', () => {
+    const startIdx = appSrc.indexOf('{macroPathDialogState && (');
+    expect(startIdx).toBeGreaterThan(-1);
+    const modalCodeOnly = appSrc
+      .slice(startIdx)
+      .split(/\r?\n/)
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n');
+    expect(modalCodeOnly).not.toContain('showSaveFilePicker');
   });
 });
