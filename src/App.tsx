@@ -4211,6 +4211,23 @@ export const App: React.FC = () => {
     }
   }, [isRecordingMacro]);
 
+  const activeViewMetricsRef = useRef<{ viewLines: number; viewColumns: number; viewTop: number }>({
+    viewLines: 0,
+    viewColumns: 0,
+    viewTop: 0,
+  });
+  const macroScrollSeqRef = useRef(0);
+  const [macroScrollRequest, setMacroScrollRequest] = useState<{
+    seq: number;
+    mode: 'top' | 'center' | 'bottom';
+  } | null>(null);
+  const handleActiveViewMetricsChange = useCallback(
+    (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => {
+      activeViewMetricsRef.current = metrics;
+    },
+    []
+  );
+
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
     if (currentDoc.isReadOnly) {
@@ -4242,6 +4259,33 @@ export const App: React.FC = () => {
         encoding: currentDoc.encoding,
         lineEnding: currentDoc.lineEnding,
         tabSize: activeTypeSetting.wrapConfig.tabSize || 4,
+        viewLines: activeViewMetricsRef.current.viewLines,
+        viewColumns: activeViewMetricsRef.current.viewColumns,
+        viewTop: activeViewMetricsRef.current.viewTop,
+        wrapColumn: activeTypeSetting.wrapConfig.wrapColumn,
+        onScrollCursorLine: (mode) => {
+          macroScrollSeqRef.current += 1;
+          setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode });
+        },
+        onStatusMessage: (msg) => {
+          showStatusNotification(msg);
+        },
+        onChangeWrapColumn: (col) => {
+          const targetId = activeTypeSetting.id;
+          setTypeSettingsList((prev) =>
+            prev.map((item) =>
+              item.id === targetId
+                ? {
+                    ...item,
+                    wrapConfig: {
+                      ...item.wrapConfig,
+                      wrapColumn: col,
+                    },
+                  }
+                : item
+            )
+          );
+        },
         clipboardText,
         setClipboardText: (txt) => {
           navigator.clipboard.writeText(txt).catch(() => {});
@@ -6092,6 +6136,8 @@ export const App: React.FC = () => {
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
                     dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
+                    onViewMetricsChange={handleActiveViewMetricsChange}
+                    macroScrollRequest={macroScrollRequest}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6181,6 +6227,8 @@ export const App: React.FC = () => {
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
                     dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
+                    onViewMetricsChange={handleActiveViewMetricsChange}
+                    macroScrollRequest={macroScrollRequest}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6276,6 +6324,8 @@ export const App: React.FC = () => {
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
                     dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
+                    onViewMetricsChange={handleActiveViewMetricsChange}
+                    macroScrollRequest={macroScrollRequest}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6365,6 +6415,8 @@ export const App: React.FC = () => {
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
                     dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
+                    onViewMetricsChange={handleActiveViewMetricsChange}
+                    macroScrollRequest={macroScrollRequest}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6459,6 +6511,8 @@ export const App: React.FC = () => {
                     enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
                     dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
+                    onViewMetricsChange={handleActiveViewMetricsChange}
+                    macroScrollRequest={macroScrollRequest}
                     useCompletion={commonSettings.helper.useCompletion}
                     compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                     compFromKeyword={commonSettings.helper.compFromKeyword}
@@ -6585,6 +6639,8 @@ export const App: React.FC = () => {
                       enableBoxSelect={commonSettings.edit.enableBoxSelect}
                     enableDragAndDrop={commonSettings.edit.enableDragAndDrop}
                     dropCopyWithoutCtrl={commonSettings.edit.dropCopyWithoutCtrl}
+                    onViewMetricsChange={handleActiveViewMetricsChange}
+                    macroScrollRequest={macroScrollRequest}
                       useCompletion={commonSettings.helper.useCompletion}
                       compFromCurrentDoc={commonSettings.helper.compFromCurrentDoc}
                       compFromKeyword={commonSettings.helper.compFromKeyword}

@@ -56,6 +56,13 @@ export interface MacroContext {
   onSearchMark?: (query: string, isRegex: boolean, matchCase: boolean) => void;
   onClearSearchMark?: () => void;
   onMessage?: (msg: string) => void;
+  viewLines?: number;
+  viewColumns?: number;
+  viewTop?: number;
+  wrapColumn?: number;
+  onScrollCursorLine?: (mode: 'top' | 'center' | 'bottom') => void;
+  onStatusMessage?: (msg: string, flag?: number) => void;
+  onChangeWrapColumn?: (col: number) => void;
 }
 
 export interface MacroExecutionOptions {
@@ -119,7 +126,15 @@ export type MacroOp =
   | { type: 'SelectAll' }
   | { type: 'SelectLine' }
   | { type: 'SelectWord' }
+  | { type: 'BeginSelect' }
+  | { type: 'BeginBoxSelect' }
   | { type: 'CancelMode' }
+  | { type: 'ChangeTabWidth'; width: number }
+  | { type: 'ChangeWrapColumn'; col: number }
+  | { type: 'CurLineTop' }
+  | { type: 'CurLineCenter' }
+  | { type: 'CurLineBottom' }
+  | { type: 'StatusMsg'; text: string; flag?: number }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -216,7 +231,12 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'SelectAll',
   'SelectLine',
   'SelectWord',
+  'BeginSelect',
+  'BeginBoxSelect',
   'CancelMode',
+  'CurLineTop',
+  'CurLineCenter',
+  'CurLineBottom',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -627,6 +647,24 @@ export function validateMacroOps(
         throw new Error(`マクロの総挿入文字数が上限（${maxTotalInsertedChars.toLocaleString()}文字）を超えました。`);
       }
       validated.push({ type: 'Char', code });
+    } else if (type === 'ChangeTabWidth') {
+      const width = typeof op.width === 'number' && Number.isFinite(op.width) ? Math.floor(op.width) : -1;
+      if (width < 1 || width > 64) {
+        throw new Error('ChangeTabWidth のタブ幅が不正です（1〜64）。');
+      }
+      validated.push({ type: 'ChangeTabWidth', width });
+    } else if (type === 'ChangeWrapColumn') {
+      const col = typeof op.col === 'number' && Number.isFinite(op.col) ? Math.floor(op.col) : -1;
+      if (col < 10 || col > 10240) {
+        throw new Error('ChangeWrapColumn の折り返し桁が不正です（10〜10240）。');
+      }
+      validated.push({ type: 'ChangeWrapColumn', col });
+    } else if (type === 'StatusMsg') {
+      if (typeof op.text !== 'string' || op.text.length > maxTextPerOp) {
+        throw new Error('StatusMsg の引数が不正です。');
+      }
+      const flag = typeof op.flag === 'number' && Number.isFinite(op.flag) ? Math.floor(op.flag) : undefined;
+      validated.push({ type: 'StatusMsg', text: op.text, flag });
     } else if (type === 'SetClipboard' || type === 'MessageBox') {
       if (typeof op.text !== 'string' || op.text.length > maxTextPerOp) {
         throw new Error(`${type} の引数が不正です。`);
@@ -671,7 +709,7 @@ export function validateMacroOps(
  */
 export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
   const { buffer, bookmarkManager, setCursor, setSelection, triggerChange } = context;
-  const tabSize = context.tabSize || 4;
+  let tabSize = context.tabSize || 4;
   const eol = eolStringFor(context.lineEnding);
   let clipboard = context.clipboardText ?? '';
   let messageCount = 0;
@@ -1479,6 +1517,65 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         }
         break;
       }
+      case 'BeginSelect': {
+        const pos = clampPosToCharBoundary(context.cursor);
+        context.selection = { start: pos, end: pos, isBoxSelect: false };
+        selectionDirty = true;
+        break;
+      }
+      case 'BeginBoxSelect': {
+        const pos = clampPosToCharBoundary(context.cursor);
+        const vCol = TextBuffer.visualColsToCharRange(
+          buffer.getLine(pos.line),
+          0,
+          Number.MAX_SAFE_INTEGER,
+          tabSize
+        ).endVCol;
+        const curVCol = TextBuffer.visualColsToCharRange(
+          buffer.getLine(pos.line).slice(0, pos.column),
+          0,
+          Number.MAX_SAFE_INTEGER,
+          tabSize
+        ).endVCol;
+        const boxCol = Math.min(curVCol, vCol);
+        context.selection = {
+          start: pos,
+          end: pos,
+          isBoxSelect: true,
+          boxStartCol: boxCol,
+          boxEndCol: boxCol,
+        };
+        selectionDirty = true;
+        break;
+      }
+      case 'ChangeTabWidth': {
+        if (Number.isInteger(op.width) && op.width >= 1 && op.width <= 64) {
+          tabSize = op.width;
+        }
+        break;
+      }
+      case 'ChangeWrapColumn': {
+        if (Number.isInteger(op.col) && op.col >= 10 && op.col <= 10240) {
+          context.onChangeWrapColumn?.(op.col);
+        }
+        break;
+      }
+      case 'CurLineTop': {
+        context.onScrollCursorLine?.('top');
+        break;
+      }
+      case 'CurLineCenter': {
+        context.onScrollCursorLine?.('center');
+        break;
+      }
+      case 'CurLineBottom': {
+        context.onScrollCursorLine?.('bottom');
+        break;
+      }
+      case 'StatusMsg': {
+        context.onStatusMessage?.(op.text, op.flag);
+        break;
+      }
       case 'CancelMode': {
         if (context.selection) {
           context.selection = null;
@@ -1838,6 +1935,10 @@ export function buildMacroWorkerSource(): string {
     }
     var encoding = snapshot.encoding || 'Shift_JIS';
     var tabSize = Number(snapshot.tabSize) > 0 ? Math.floor(Number(snapshot.tabSize)) : 4;
+    var wrapColumn = Number(snapshot.wrapColumn) > 0 ? Math.floor(Number(snapshot.wrapColumn)) : 0;
+    var viewLines = Number(snapshot.viewLines) > 0 ? Math.floor(Number(snapshot.viewLines)) : 0;
+    var viewColumns = Number(snapshot.viewColumns) > 0 ? Math.floor(Number(snapshot.viewColumns)) : 0;
+    var viewTop = Number(snapshot.viewTop) > 0 ? Math.floor(Number(snapshot.viewTop)) : 0;
     var eol = lineEnding === 'LF' ? '\\n' : lineEnding === 'CR' ? '\\r' : '\\r\\n';
     var clipboard = typeof snapshot.clipboardText === 'string' ? snapshot.clipboardText : '';
     var ops = [];
@@ -2104,6 +2205,37 @@ export function buildMacroWorkerSource(): string {
     function clampColLocal(str, col) {
       var clamped = Math.max(0, Math.min(str.length, col));
       return isInsideSurrogatePairLocal(str, clamped) ? clamped - 1 : clamped;
+    }
+
+    function TextWidthLocal(str, startVCol) {
+      var col = startVCol || 0;
+      for (var i = 0; i < str.length; i++) {
+        var code = str.charCodeAt(i);
+        if (code === 9) {
+          col += tabSize - (col % tabSize);
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+          var next = str.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            col += 2;
+            i++;
+          } else {
+            col += 1;
+          }
+        } else if (
+          (code >= 0x1100 && code <= 0x115f) ||
+          (code >= 0x2e80 && code <= 0xa4cf) ||
+          (code >= 0xac00 && code <= 0xd7a3) ||
+          (code >= 0xf900 && code <= 0xfaff) ||
+          (code >= 0xfe10 && code <= 0xfe6f) ||
+          (code >= 0xff00 && code <= 0xff60) ||
+          (code >= 0xffe0 && code <= 0xffe6)
+        ) {
+          col += 2;
+        } else {
+          col += 1;
+        }
+      }
+      return col - (startVCol || 0);
     }
 
     function clampPosLocal(pos) {
@@ -2836,6 +2968,77 @@ export function buildMacroWorkerSource(): string {
         }
         pushOp({ type: 'SelectWord' });
       },
+      BeginSelect: function () {
+        selection = { start: { line: cursor.line, column: cursor.column }, end: { line: cursor.line, column: cursor.column }, isBoxSelect: false };
+        pushOp({ type: 'BeginSelect' });
+      },
+      BeginBoxSelect: function () {
+        var lineText = lines[cursor.line] || '';
+        var boxCol = TextWidthLocal(lineText.slice(0, cursor.column), 0);
+        selection = {
+          start: { line: cursor.line, column: cursor.column },
+          end: { line: cursor.line, column: cursor.column },
+          isBoxSelect: true,
+          boxStartCol: boxCol,
+          boxEndCol: boxCol
+        };
+        pushOp({ type: 'BeginBoxSelect' });
+      },
+      ChangeTabWidth: function (w) {
+        var prev = tabSize;
+        var next = Math.floor(Number(w));
+        if (Number.isFinite(next) && next >= 1 && next <= 64) {
+          tabSize = next;
+          pushOp({ type: 'ChangeTabWidth', width: next });
+        }
+        return prev;
+      },
+      GetStrWidth: function (str, startCol) {
+        return TextWidthLocal(String(str === undefined ? '' : str), Math.max(0, Math.floor(Number(startCol) || 0)));
+      },
+      GetViewLines: function () {
+        return viewLines;
+      },
+      GetViewColumns: function () {
+        return viewColumns;
+      },
+      GetViewTop: function () {
+        return viewTop;
+      },
+      CurLineTop: function () {
+        pushOp({ type: 'CurLineTop' });
+      },
+      CurLineCenter: function () {
+        pushOp({ type: 'CurLineCenter' });
+      },
+      CurLineBottom: function () {
+        pushOp({ type: 'CurLineBottom' });
+      },
+      StatusMsg: function (msg, flag) {
+        pushOp({
+          type: 'StatusMsg',
+          text: String(msg === undefined ? '' : msg),
+          flag: typeof flag === 'number' && Number.isFinite(flag) ? Math.floor(flag) : undefined
+        });
+      },
+      ChangeWrapColumn: function (col) {
+        var prev = wrapColumn;
+        var next = Math.floor(Number(col));
+        if (Number.isFinite(next) && next >= 10 && next <= 10240) {
+          wrapColumn = next;
+          pushOp({ type: 'ChangeWrapColumn', col: next });
+        }
+        return prev;
+      },
+      ChangeWrapColm: function (col) {
+        var prev = wrapColumn;
+        var next = Math.floor(Number(col));
+        if (Number.isFinite(next) && next >= 10 && next <= 10240) {
+          wrapColumn = next;
+          pushOp({ type: 'ChangeWrapColumn', col: next });
+        }
+        return prev;
+      },
       CancelMode: function () {
         selection = null;
         pushOp({ type: 'CancelMode' });
@@ -3158,6 +3361,8 @@ export function buildMacroWorkerSource(): string {
       ReDraw: function () { pushOp({ type: 'ReDraw' }); },
       MessageBox: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); },
       InfoMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); },
+      ErrorMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
+      WarnMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       TraceOut: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); }
     });
 
@@ -3174,7 +3379,10 @@ export function buildMacroWorkerSource(): string {
     'WordLeft', 'WordRight', 'WordLeft_Sel', 'WordRight_Sel',
     'GoLineTop', 'GoLineTop_Sel', 'GoLineEnd', 'GoLineEnd_Sel',
     'GoFileTop', 'GoFileTop_Sel', 'GoFileEnd', 'GoFileEnd_Sel',
-    'SelectAll', 'SelectLine', 'SelectWord', 'CancelMode',
+    'SelectAll', 'SelectLine', 'SelectWord', 'BeginSelect', 'BeginBoxSelect', 'CancelMode',
+    'ChangeTabWidth', 'ChangeWrapColumn', 'ChangeWrapColm', 'GetStrWidth',
+    'GetViewLines', 'GetViewColumns', 'GetViewTop',
+    'CurLineTop', 'CurLineCenter', 'CurLineBottom', 'StatusMsg',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',
     'ToLower', 'ToUpper', 'ToHankaku', 'ToZenkaku', 'ToZenKata', 'ToZenHira', 'ToHanKata',
@@ -3182,7 +3390,7 @@ export function buildMacroWorkerSource(): string {
     'BookmarkSet', 'BookmarkNext', 'BookmarkPrev', 'BookmarkReset',
     'GetSelectedString', 'IsTextSelected', 'GetSelectLineFrom', 'GetSelectColmFrom', 'GetSelectColumnFrom', 'GetSelectLineTo', 'GetSelectColmTo', 'GetSelectColumnTo', 'IsInsMode', 'IsPossibleUndo', 'IsPossibleRedo', 'GetLineStr', 'GetLineData', 'GetLineCount',
     'GetFilename', 'GetLineCode', 'GetCharCode', 'ExpandParameter',
-    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'TraceOut'
+    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'ErrorMsg', 'WarnMsg', 'TraceOut'
   ];
 
   self.onmessage = function (ev) {
@@ -3423,6 +3631,10 @@ export class MacroEngine {
       encoding: context.encoding || 'Shift_JIS',
       lineEnding: context.lineEnding || 'CRLF',
       tabSize: context.tabSize || 4,
+      viewLines: context.viewLines ?? 0,
+      viewColumns: context.viewColumns ?? 0,
+      viewTop: context.viewTop ?? 0,
+      wrapColumn: context.wrapColumn ?? 0,
       clipboardText: context.clipboardText || '',
     };
   }

@@ -1,13 +1,14 @@
 # マクロ API 対応一覧（本家 Ver. 2.4.3 比較）
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`
-- 抽出定義数: **383** 名（同名実装: **109** 名 / **28.5%**、未実装: **274** 名）
+- 抽出定義数: **383** 名（同名実装: **124** 名 / **32.4%**、未実装: **259** 名）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
+- 注記: `ChangeWrapColumn` / `ChangeWrapColm` はアクティブなタイプ別設定の `wrapConfig.wrapColumn` を更新するため、設定保存時は恒久反映されます。`StatusMsg` は既存のステータスバー通知（`showStatusNotification`）をそのまま利用し、一定時間で自動消去されます。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
 - `未実装`: 今後段階的に拡充候補（優先度 A/B）
-- `未対応(C: ブラウザ/セキュリティ制約)`: OS・ファイルシステム・ウィンドウ・Cookie・ダイアログ制御等のため Web 版対象外
+- `未対応(C: ...)`: ブラウザ・セキュリティ制約のため見送り（見せかけの成功は返さない）
 
 | 本家 API 名 | 機能コード (`F_*`) | 状態 |
 | :--- | :--- | :--- |
@@ -89,9 +90,9 @@
 | `PageDown` | `F_1PageDown` | 実装済み |
 | `GoFileTop` | `F_GOFILETOP` | 実装済み |
 | `GoFileEnd` | `F_GOFILEEND` | 実装済み |
-| `CurLineCenter` | `F_CURLINECENTER` | 未実装 |
-| `CurLineTop` | `F_CURLINETOP` | 未実装 |
-| `CurLineBottom` | `F_CURLINEBOTTOM` | 未実装 |
+| `CurLineCenter` | `F_CURLINECENTER` | 実装済み |
+| `CurLineTop` | `F_CURLINETOP` | 実装済み |
+| `CurLineBottom` | `F_CURLINEBOTTOM` | 実装済み |
 | `MoveHistPrev` | `F_JUMPHIST_PREV` | 未実装 |
 | `MoveHistNext` | `F_JUMPHIST_NEXT` | 未実装 |
 | `MoveHistSet` | `F_JUMPHIST_SET` | 未実装 |
@@ -114,7 +115,7 @@
 | `SelectWord` | `F_SELECTWORD` | 実装済み |
 | `SelectAll` | `F_SELECTALL` | 実装済み |
 | `SelectLine` | `F_SELECTLINE` | 実装済み |
-| `BeginSelect` | `F_BEGIN_SEL` | 未実装 |
+| `BeginSelect` | `F_BEGIN_SEL` | 実装済み |
 | `Up_Sel` | `F_UP_SEL` | 実装済み |
 | `Down_Sel` | `F_DOWN_SEL` | 実装済み |
 | `Left_Sel` | `F_LEFT_SEL` | 実装済み |
@@ -135,7 +136,7 @@
 | `GoPrevParagraph_Sel` | `F_GOPREVPARAGRAPH_SEL` | 未実装 |
 | `GoModifyLineNext_Sel` | `F_MODIFYLINE_NEXT_SEL` | 未実装 |
 | `GoModifyLinePrev_Sel` | `F_MODIFYLINE_PREV_SEL` | 未実装 |
-| `BeginBoxSelect` | `F_BEGIN_BOX` | 未実装 |
+| `BeginBoxSelect` | `F_BEGIN_BOX` | 実装済み |
 | `Up_BoxSel` | `F_UP_BOX` | 未実装 |
 | `Down_BoxSel` | `F_DOWN_BOX` | 未実装 |
 | `Left_BoxSel` | `F_LEFT_BOX` | 未実装 |
@@ -167,8 +168,8 @@
 | `CopyLinesWithLineNumber` | `F_COPYLINESWITHLINENUMBER` | 実装済み |
 | `CopyColorHtml` | `F_COPY_COLOR_HTML` | 未実装 |
 | `CopyColorHtmlWithLineNumber` | `F_COPY_COLOR_HTML_LINENUMBER` | 未実装 |
-| `CopyPath` | `F_COPYPATH` | 未実装 |
-| `CopyDirPath` | `F_COPYDIRPATH` | 未実装 |
+| `CopyPath` | `F_COPYPATH` | 未対応(C: ブラウザ/File System Access APIではOSフルパス非公開・ファイル名のみの部分実装は意味不一致のため見送り) |
+| `CopyDirPath` | `F_COPYDIRPATH` | 未対応(C: ブラウザ/File System Access APIではOS親ディレクトリパス非公開のため見送り) |
 | `CopyFilename` | `F_COPYFNAME` | 実装済み |
 | `CopyTag` | `F_COPYTAG` | 未実装 |
 | `CopyKeyBindList` | `F_CREATEKEYBINDLIST` | 未実装 |
@@ -323,13 +324,13 @@
 | `ExtHelp1` | `F_EXTHELP1` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `ExtHtmlHelp` | `F_EXTHTMLHELP` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `About` | `F_ABOUT` | 未実装 |
-| `StatusMsg` | `F_STATUSMSG` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `MsgBeep` | `F_MSGBEEP` | 未実装 |
+| `StatusMsg` | `F_STATUSMSG` | 実装済み |
+| `MsgBeep` | `F_MSGBEEP` | 未対応(C: 自動再生ポリシー・隔離iframe制約によりWin32ビープ音を再現保証できないため見送り) |
 | `CommitUndoBuffer` | `F_COMMITUNDOBUFFER` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `AddRefUndoBuffer` | `F_ADDREFUNDOBUFFER` | 未実装 |
 | `SetUndoBuffer` | `F_SETUNDOBUFFER` | 未実装 |
 | `AppendUndoBufferCursor` | `F_APPENDUNDOBUFFERCURSOR` | 未実装 |
-| `ClipboardEmpty` | `F_CLIPBOARDEMPTY` | 未実装 |
+| `ClipboardEmpty` | `F_CLIPBOARDEMPTY` | 未対応(C: 権限のない環境からOSクリップボード消去を確実に保証できないため見送り) |
 | `SetViewTop` | `F_SETVIEWTOP` | 未実装 |
 | `SetViewLeft` | `F_SETVIEWLEFT` | 未実装 |
 | `GetFilename` | `F_GETFILENAME` | 実装済み |
@@ -338,7 +339,7 @@
 | `ExpandParameter` | `F_EXPANDPARAMETER` | 実装済み |
 | `GetLineStr` | `F_GETLINESTR` | 実装済み |
 | `GetLineCount` | `F_GETLINECOUNT` | 実装済み |
-| `ChangeTabWidth` | `F_CHGTABWIDTH` | 未実装 |
+| `ChangeTabWidth` | `F_CHGTABWIDTH` | 実装済み |
 | `IsTextSelected` | `F_ISTEXTSELECTED` | 実装済み |
 | `GetSelectLineFrom` | `F_GETSELLINEFROM` | 実装済み |
 | `GetSelectColmFrom` | `F_GETSELCOLUMNFROM` | 実装済み |
@@ -351,19 +352,19 @@
 | `GetLineCode` | `F_GETLINECODE` | 実装済み |
 | `IsPossibleUndo` | `F_ISPOSSIBLEUNDO` | 実装済み |
 | `IsPossibleRedo` | `F_ISPOSSIBLEREDO` | 実装済み |
-| `ChangeWrapColm` | `F_CHGWRAPCOLUMN` | 未実装 |
-| `ChangeWrapColumn` | `F_CHGWRAPCOLUMN` | 未実装 |
+| `ChangeWrapColm` | `F_CHGWRAPCOLUMN` | 実装済み |
+| `ChangeWrapColumn` | `F_CHGWRAPCOLUMN` | 実装済み |
 | `IsCurTypeExt` | `F_ISCURTYPEEXT` | 未実装 |
 | `IsSameTypeExt` | `F_ISSAMETYPEEXT` | 未実装 |
 | `InputBox` | `F_INPUTBOX` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `MessageBox` | `F_MESSAGEBOX` | 実装済み |
-| `ErrorMsg` | `F_ERRORMSG` | 未実装 |
-| `WarnMsg` | `F_WARNMSG` | 未実装 |
+| `ErrorMsg` | `F_ERRORMSG` | 実装済み |
+| `WarnMsg` | `F_WARNMSG` | 実装済み |
 | `InfoMsg` | `F_INFOMSG` | 実装済み |
 | `OkCancelBox` | `F_OKCANCELBOX` | 未実装 |
 | `YesNoBox` | `F_YESNOBOX` | 未実装 |
 | `CompareVersion` | `F_COMPAREVERSION` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `Sleep` | `F_MACROSLEEP` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `Sleep` | `F_MACROSLEEP` | 未対応(C: Worker同期待機がCPU消費・5秒タイムアウトと競合するため見送り) |
 | `FileOpenDialog` | `F_FILEOPENDIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `FileSaveDialog` | `F_FILESAVEDIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `FolderDialog` | `F_FOLDERDIALOG` | 未実装 |
@@ -381,7 +382,7 @@
 | `SetDrawSwitch` | `F_SETDRAWSWITCH` | 未実装 |
 | `GetDrawSwitch` | `F_GETDRAWSWITCH` | 未実装 |
 | `IsShownStatus` | `F_ISSHOWNSTATUS` | 未実装 |
-| `GetStrWidth` | `F_GETSTRWIDTH` | 未実装 |
+| `GetStrWidth` | `F_GETSTRWIDTH` | 実装済み |
 | `GetStrLayoutLength` | `F_GETSTRLAYOUTLENGTH` | 未実装 |
 | `GetDefaultCharLength` | `F_GETDEFAULTCHARLENGTH` | 未実装 |
 | `IsIncludeClipboardFormat` | `F_ISINCLUDECLIPBOARDFORMAT` | 未実装 |
@@ -389,8 +390,8 @@
 | `SetClipboardByFormat` | `F_SETCLIPBOARDBYFORMAT` | 未実装 |
 | `GetLineAttribute` | `F_GETLINEATTRIBUTE` | 未実装 |
 | `IsTextSelectingLock` | `F_ISTEXTSELECTINGLOCK` | 未実装 |
-| `GetViewLines` | `F_GETVIEWLINES` | 未実装 |
-| `GetViewColumns` | `F_GETVIEWCOLUMNS` | 未実装 |
+| `GetViewLines` | `F_GETVIEWLINES` | 実装済み |
+| `GetViewColumns` | `F_GETVIEWCOLUMNS` | 実装済み |
 | `CreateMenu` | `F_CREATEMENU` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `GetViewTop` | `F_GETVIEWTOP` | 未実装 |
+| `GetViewTop` | `F_GETVIEWTOP` | 実装済み |
 | `ChangeInsertSpace` | `F_CHGINSSPACE` | 未実装 |

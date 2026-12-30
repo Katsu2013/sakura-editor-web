@@ -1594,3 +1594,237 @@ describe('MacroEngine Phase 4 API expansion (16 official APIs)', () => {
     expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '1,2,2,2,4,4,1,0,0' }]);
   });
 });
+
+describe('MacroEngine Batch 2 API expansion (6 browser-safe APIs)', () => {
+  it('supports BeginSelect, BeginBoxSelect, and ChangeTabWidth in replayMacroOps and validates bounds', () => {
+    const buffer = new TextBuffer('\tabc\nあいう', 'LF');
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 2 },
+      selection: null,
+      tabSize: 4,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; },
+      triggerChange: () => {},
+    };
+
+    replayMacroOps([{ type: 'BeginSelect' }], ctx);
+    expect(ctx.selection).toEqual({
+      start: { line: 0, column: 2 },
+      end: { line: 0, column: 2 },
+      isBoxSelect: false,
+    });
+
+    replayMacroOps([{ type: 'BeginBoxSelect' }], ctx);
+    expect(ctx.selection).toEqual({
+      start: { line: 0, column: 2 },
+      end: { line: 0, column: 2 },
+      isBoxSelect: true,
+      boxStartCol: 5,
+      boxEndCol: 5,
+    });
+
+    // ChangeTabWidth updates macro-local tabSize used by BeginBoxSelect / TABToSPACE
+    ctx.cursor = { line: 0, column: 1 };
+    replayMacroOps([{ type: 'ChangeTabWidth', width: 8 }, { type: 'BeginBoxSelect' }], ctx);
+    expect(ctx.selection?.boxStartCol).toBe(8);
+
+    // Boundary / invalid tab width rejected by validateMacroOps
+    expect(() => validateMacroOps([{ type: 'ChangeTabWidth', width: 0 }], 100, 1000, 10000)).toThrow();
+    expect(() => validateMacroOps([{ type: 'ChangeTabWidth', width: 65 }], 100, 1000, 10000)).toThrow();
+  });
+
+  it('supports BeginSelect, BeginBoxSelect, ChangeTabWidth, GetStrWidth, ErrorMsg, and WarnMsg in worker sandbox', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var prev = Editor.ChangeTabWidth(8);
+          var invalidPrev = Editor.ChangeTabWidth(0);
+          var w1 = Editor.GetStrWidth('a\\tb', 0);
+          var w2 = Editor.GetStrWidth('あいう', 0);
+          var wEmpty = Editor.GetStrWidth('', 0);
+          var rErr = Editor.ErrorMsg('err');
+          var rWarn = Editor.WarnMsg('warn');
+          Editor.BeginSelect();
+          Editor.BeginBoxSelect();
+          Editor.MessageBox([prev, invalidPrev, w1, w2, wEmpty, rErr, rWarn].join(','));
+        `,
+        snapshot: {
+          lines: ['\thello'],
+          cursor: { line: 0, column: 1 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    // prev=4, invalidPrev=8 (unchanged), w1='a'(1)+'\t'(7)+'b'(1)=9, w2=6, wEmpty=0, rErr=1, rWarn=1
+    expect(posted[0].ops).toEqual([
+      { type: 'ChangeTabWidth', width: 8 },
+      { type: 'MessageBox', text: 'err' },
+      { type: 'MessageBox', text: 'warn' },
+      { type: 'BeginSelect' },
+      { type: 'BeginBoxSelect' },
+      { type: 'MessageBox', text: '4,8,9,6,0,1,1' },
+    ]);
+  });
+});
+
+describe('MacroEngine Phase A host-wired APIs (8 official APIs)', () => {
+  it('replays CurLineTop/Center/Bottom, StatusMsg, and ChangeWrapColumn without moving cursor and tolerates missing callbacks', () => {
+    const buffer = new TextBuffer('line1\nline2\nline3', 'LF');
+    const scrollModes: string[] = [];
+    const statusMsgs: Array<{ msg: string; flag?: number }> = [];
+    const wrapCols: number[] = [];
+
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 1, column: 2 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; },
+      triggerChange: () => {},
+      onScrollCursorLine: (m) => scrollModes.push(m),
+      onStatusMessage: (msg, flag) => statusMsgs.push({ msg, flag }),
+      onChangeWrapColumn: (col) => wrapCols.push(col),
+    };
+
+    replayMacroOps(
+      [
+        { type: 'CurLineTop' },
+        { type: 'CurLineCenter' },
+        { type: 'CurLineBottom' },
+        { type: 'StatusMsg', text: 'hello status', flag: 1 },
+        { type: 'ChangeWrapColumn', col: 120 },
+      ],
+      ctx
+    );
+
+    expect(scrollModes).toEqual(['top', 'center', 'bottom']);
+    expect(statusMsgs).toEqual([{ msg: 'hello status', flag: 1 }]);
+    expect(wrapCols).toEqual([120]);
+    expect(ctx.cursor).toEqual({ line: 1, column: 2 });
+
+    // Unwired environment must not throw
+    const minimalCtx: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: () => {},
+      setSelection: () => {},
+      triggerChange: () => {},
+    };
+    expect(() =>
+      replayMacroOps(
+        [
+          { type: 'CurLineTop' },
+          { type: 'CurLineCenter' },
+          { type: 'CurLineBottom' },
+          { type: 'StatusMsg', text: 'noop' },
+          { type: 'ChangeWrapColumn', col: 80 },
+        ],
+        minimalCtx
+      )
+    ).not.toThrow();
+
+    // Validation bounds
+    expect(() => validateMacroOps([{ type: 'ChangeWrapColumn', col: 9 }], 100, 1000, 10000)).toThrow();
+    expect(() => validateMacroOps([{ type: 'ChangeWrapColumn', col: 10241 }], 100, 1000, 10000)).toThrow();
+    expect(() => validateMacroOps([{ type: 'StatusMsg', text: 'x'.repeat(2000) }], 100, 1000, 10000)).toThrow();
+  });
+
+  it('supports GetViewLines/Columns/Top, CurLine*, StatusMsg, and ChangeWrapColumn/Colm alias in worker sandbox', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var vl = Editor.GetViewLines();
+          var vc = Editor.GetViewColumns();
+          var vt = Editor.GetViewTop();
+          var p1 = Editor.ChangeWrapColumn(100);
+          var p2 = Editor.ChangeWrapColm(80);
+          var p3 = Editor.ChangeWrapColm(0);
+          var p4 = Editor.ChangeWrapColumn(5);
+          Editor.CurLineTop();
+          Editor.CurLineCenter();
+          Editor.CurLineBottom();
+          Editor.StatusMsg('done', 0);
+          Editor.MessageBox([vl, vc, vt, p1, p2, p3, p4].join(','));
+        `,
+        snapshot: {
+          lines: ['abc', 'def'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'view.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          viewLines: 30,
+          viewColumns: 110,
+          viewTop: 5,
+          wrapColumn: 120,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual([
+      { type: 'ChangeWrapColumn', col: 100 },
+      { type: 'ChangeWrapColumn', col: 80 },
+      { type: 'CurLineTop' },
+      { type: 'CurLineCenter' },
+      { type: 'CurLineBottom' },
+      { type: 'StatusMsg', text: 'done', flag: 0 },
+      { type: 'MessageBox', text: '30,110,5,120,100,80,80' },
+    ]);
+
+    // Defaults safely to 0 when snapshot view metrics are omitted
+    posted.length = 0;
+    fakeSelf.onmessage!({
+      data: {
+        script: `Editor.MessageBox([Editor.GetViewLines(), Editor.GetViewColumns(), Editor.GetViewTop()].join(','));`,
+        snapshot: {
+          lines: ['abc'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'view.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '0,0,0' }]);
+  });
+});

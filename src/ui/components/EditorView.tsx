@@ -118,6 +118,10 @@ interface EditorViewProps {
   customMultiKeyBindings?: Record<string, string[]>;
   /** 共通設定: 明示解除（0）キー一覧 (既定ショートカットの復活抑止用) */
   customUnboundKeys?: string[];
+  /** マクロ用: アクティブペインのビューポート行数・列数・先頭表示行番号通知 */
+  onViewMetricsChange?: (metrics: { viewLines: number; viewColumns: number; viewTop: number }) => void;
+  /** マクロ用: CurLineTop / CurLineCenter / CurLineBottom スクロール要求 */
+  macroScrollRequest?: { seq: number; mode: 'top' | 'center' | 'bottom' } | null;
 }
 
 const SYNTAX_KEYWORDS: Record<string, string[]> = {
@@ -230,6 +234,8 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   enableBoxSelect = true,
   enableDragAndDrop = false,
   dropCopyWithoutCtrl = false,
+  onViewMetricsChange,
+  macroScrollRequest,
   useCompletion = true,
   compFromCurrentDoc = true,
   compFromKeyword = true,
@@ -707,6 +713,43 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       onScrollViewportRef.current?.(viewport.scrollTop, viewport.scrollLeft);
     }
   }, [syncedScrollTop, syncedScrollLeft, maxScrollY, maxScrollX, viewport.scrollTop, viewport.scrollLeft]);
+
+  // マクロ用: アクティブペインのビューポート行数・列数・先頭表示行番号を通知
+  useEffect(() => {
+    if (!onViewMetricsChange || isActivePane === false) return;
+    const viewLines = Math.max(1, Math.floor(viewport.height / Math.max(1, effectiveLineHeight)));
+    const viewColumns = getWindowWrapColumns(metrics.charWidth);
+    const viewTop = Math.max(1, Math.floor(viewport.scrollTop / Math.max(1, effectiveLineHeight)) + 1);
+    onViewMetricsChange({ viewLines, viewColumns, viewTop });
+  }, [
+    onViewMetricsChange,
+    isActivePane,
+    getWindowWrapColumns,
+    metrics.charWidth,
+    effectiveLineHeight,
+    viewport.height,
+    viewport.scrollTop,
+  ]);
+
+  // マクロ用: CurLineTop / CurLineCenter / CurLineBottom（カーソル位置は変更せず表示領域のみスクロール）
+  const [prevMacroScrollSeq, setPrevMacroScrollSeq] = useState<number>(0);
+  if (
+    macroScrollRequest &&
+    isActivePane !== false &&
+    macroScrollRequest.seq !== prevMacroScrollSeq
+  ) {
+    setPrevMacroScrollSeq(macroScrollRequest.seq);
+    const vPos = lineMap.logicalToVisual(cursor);
+    const targetY = vPos.visualLine * effectiveLineHeight;
+    let nextTop = targetY;
+    if (macroScrollRequest.mode === 'center') {
+      nextTop = targetY - Math.max(0, viewport.height - effectiveLineHeight) / 2;
+    } else if (macroScrollRequest.mode === 'bottom') {
+      nextTop = targetY - Math.max(0, viewport.height - effectiveLineHeight);
+    }
+    const clampedTop = Math.max(0, Math.min(maxScrollY, nextTop));
+    setViewport((prev) => (Math.abs(prev.scrollTop - clampedTop) < 0.5 ? prev : { ...prev, scrollTop: clampedTop }));
+  }
 
   // 単語補完用のバッファ単語キャッシュ（buffer.getVersion() が変わらない限り全文再走査しない）
   const wordCompletionCacheRef = useRef<{ buffer: TextBuffer | null; version: number; words: string[] }>({
