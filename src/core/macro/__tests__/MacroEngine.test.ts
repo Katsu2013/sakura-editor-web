@@ -6,6 +6,8 @@ import {
   buildMacroWorkerSource,
   formatSakuraMacroString,
   parseSafeCommandMacro,
+  decodeBase64ToText,
+  decodeUuencodeToText,
   replayMacroOps,
   resolveMacroFontSizePt,
   validateMacroOps,
@@ -2577,5 +2579,133 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     expect(resolveMacroFontSizePt(10, 0, 20)).toBe(72);
     expect(resolveMacroFontSizePt(10.5, 0, 1)).toBe(11);
     expect(resolveMacroFontSizePt(12, 0, 0)).toBe(12);
+  });
+
+  it('supports Base64Decode, Uudecode, CtrlCode, CopyColorHtml, CopyKeyBindList, PasteBox, InsBoxText, InsertFileUsedRecently, and code conversion ops', async () => {
+    // 1. Base64Decode valid & invalid
+    expect(decodeBase64ToText('44GT44KT44Gr44Gh44Gv')).toEqual({ ok: true, text: 'こんにちは' });
+    expect(decodeBase64ToText('!!!not-base64!!!')).toEqual({ ok: false });
+
+    // 2. Uudecode valid & invalid
+    const uuSample = 'begin 644 hi.txt\n%2&5L;&\\`\n`\nend\n';
+    expect(decodeUuencodeToText(uuSample)).toEqual({ ok: true, text: 'Hello' });
+    expect(decodeUuencodeToText('invalid uu')).toEqual({ ok: false });
+
+    // 3. Invalid Base64 (with selection) leaves buffer unchanged and reports status; unselected also no-ops
+    const bufInvalid = new TextBuffer('!!!bad!!!', 'LF');
+    const statuses: string[] = [];
+    replayMacroOps([{ type: 'Base64Decode' }], {
+      buffer: bufInvalid,
+      cursor: { line: 0, column: 0 },
+      selection: { start: { line: 0, column: 0 }, end: { line: 0, column: 9 }, isBoxSelect: false },
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onStatusMessage: (m) => statuses.push(m),
+    });
+    expect(bufInvalid.getText()).toBe('!!!bad!!!');
+    expect(statuses.length).toBe(1);
+
+    const bufUnselected = new TextBuffer('44GT44KT44Gr44Gh44Gv', 'LF');
+    const unselectedStatuses: string[] = [];
+    replayMacroOps([{ type: 'Base64Decode' }], {
+      buffer: bufUnselected,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onStatusMessage: (m) => unselectedStatuses.push(m),
+    });
+    expect(bufUnselected.getText()).toBe('44GT44KT44Gr44Gh44Gv');
+    expect(unselectedStatuses.length).toBe(1);
+
+    // 4. CopyColorHtml / CopyColorHtmlWithLineNumber escape HTML safely
+    const bufHtml = new TextBuffer('<script>alert(1)</script>\nline2', 'LF');
+    let copied = '';
+    replayMacroOps([{ type: 'CopyColorHtmlWithLineNumber' }], {
+      buffer: bufHtml,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      setClipboardText: (t) => { copied = t; },
+    });
+    expect(copied).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(copied).not.toContain('<script>');
+    expect(copied).toContain('   1:</span>');
+    expect(copied).toContain('   2:</span>');
+
+    // 5. InsBoxText & PasteBox insert across lines at start column
+    const bufBox = new TextBuffer('aaa\nbbb\nccc', 'LF');
+    replayMacroOps([{ type: 'InsBoxText', text: '1\n2' }], {
+      buffer: bufBox,
+      cursor: { line: 0, column: 1 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+    });
+    expect(bufBox.getText()).toBe('a1aa\nb2bb\nccc');
+
+    const bufPasteBox = new TextBuffer('xxx\nyyy', 'LF');
+    replayMacroOps([{ type: 'PasteBox', opt: 0 }], {
+      buffer: bufPasteBox,
+      cursor: { line: 0, column: 2 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      clipboardText: 'A\nB',
+    });
+    expect(bufPasteBox.getText()).toBe('xxAx\nyyBy');
+    expect(MacroEngine.scriptMayReadClipboard('S_PasteBox(0);')).toBe(true);
+
+    // 6. CtrlCode inserts control character 0x01
+    const bufCtrl = new TextBuffer('ab', 'LF');
+    replayMacroOps([{ type: 'CtrlCode', code: 1 }], {
+      buffer: bufCtrl,
+      cursor: { line: 0, column: 1 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+    });
+    expect(bufCtrl.getText()).toBe('a\x01b');
+
+    // 7. Code conversion & clipboard/recent callbacks dispatch cleanly
+    const codeModes: string[] = [];
+    const copyKeys = vi.fn();
+    const insertRecent = vi.fn();
+    const allCodeOps = [
+      'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS',
+      'CodeCnvUNICODEBEtoSJIS', 'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
+    ] as const;
+    await MacroEngine.executeMacro(
+      [...allCodeOps, 'CopyKeyBindList', 'InsertFileUsedRecently', 'CopyColorHtml'].map((n) => `S_${n}(0);`).join('\n'),
+      {
+        buffer: new TextBuffer('x', 'LF'),
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+        onCodeCnvAction: (m) => codeModes.push(m),
+        onCopyKeyBindList: copyKeys,
+        onInsertRecentFiles: insertRecent,
+        setClipboardText: vi.fn(),
+      }
+    );
+    expect(codeModes).toEqual([...allCodeOps]);
+    expect(copyKeys).toHaveBeenCalledTimes(1);
+    expect(insertRecent).toHaveBeenCalledTimes(1);
   });
 });

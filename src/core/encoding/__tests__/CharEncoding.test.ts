@@ -272,4 +272,12 @@ describe('CharEncoding', () => {
     expect(CharEncoding.decodeWithEncoding(cesuBytes, 'CESU-8').text).toBe(cesuSample);
     expect(CharEncoding.checkLosslessEncoding(cesuSample, 'CESU-8')).toEqual({ lossless: true, lossyCount: 0 });
   });
+
+  it('round-trips Japanese text through convertCodeText (SJISto* <-> *toSJIS)', () => {
+    const sample = '日本語テスト123';
+    expect(CharEncoding.convertCodeText(CharEncoding.convertCodeText(sample, 'SJIStoUTF8'), 'UTF8toSJIS')).toBe(sample);
+    expect(CharEncoding.convertCodeText(CharEncoding.convertCodeText(sample, 'SJIStoEUC'), 'EUCtoSJIS')).toBe(sample);
+    expect(CharEncoding.convertCodeText(CharEncoding.convertCodeText(sample, 'SJIStoJIS'), 'JIStoSJIS')).toBe(sample);
+    expect(CharEncoding.convertCodeText(CharEncoding.convertCodeText(sample, 'SJIStoUTF8'), 'AutoToSJIS')).toBe(sample);
+  });
 });

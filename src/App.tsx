@@ -4737,6 +4737,9 @@ export const App: React.FC = () => {
     // 遅延ロード: マクロ実行時にのみ MacroEngine 本体を読み込む
     const { MacroEngine, loadMacroCookies, saveMacroCookies, resolveMacroFontSizePt } = await import('./core/macro/MacroEngine');
     resolveMacroFontSizePtRef.current = resolveMacroFontSizePt;
+    if (/(?:AutoToSJIS|JIStoSJIS|EUCtoSJIS|CodeCnvUNICODEtoSJIS|CodeCnvUNICODEBEtoSJIS|UTF8toSJIS|SJIStoJIS|SJIStoEUC|SJIStoUTF8)/i.test(script)) {
+      await CharEncoding.ensureLoaded();
+    }
     const cookieStore = loadMacroCookies();
     // 低2: コメント・文字列を除外した上でクリップボード参照 API を含むマクロの場合のみ読み取る
     let clipboardText = '';
@@ -4782,6 +4785,35 @@ export const App: React.FC = () => {
         },
         onModeAction: (action) => {
           macroModeActionHandlerRef.current(action);
+        },
+        onCodeCnvAction: (mode) => {
+          if (!activeSelection) {
+            showStatusNotification(`${mode}: 変換対象のテキストが選択されていません。`);
+            return;
+          }
+          const target = currentDoc.buffer.getTextInRange(activeSelection);
+          const converted = CharEncoding.convertCodeText(target, mode);
+          const { newPos } = currentDoc.buffer.deleteRange(activeSelection);
+          currentDoc.buffer.insert(newPos, converted);
+          setActivePaneState({ selection: null, cursor: { ...activeSelection.start } });
+          updateCurrentDoc((d) => ({ ...d, isModified: true }));
+        },
+        onCopyKeyBindList: () => {
+          const lines = Object.entries(commonSettings.keyBindings || {})
+            .map(([cmd, key]) => `${key}\t${cmd}`)
+            .sort();
+          const text = lines.join('\r\n');
+          navigator.clipboard.writeText(text).catch(() => {});
+          showStatusNotification(`キー割り当て一覧（${lines.length} 件）をクリップボードにコピーしました。`);
+        },
+        onInsertRecentFiles: () => {
+          if (recentFiles.length === 0) {
+            showStatusNotification('最近使ったファイルの履歴がありません。');
+            return;
+          }
+          const text = recentFiles.join(currentDoc.lineEnding === 'LF' ? '\n' : currentDoc.lineEnding === 'CR' ? '\r' : '\r\n');
+          currentDoc.buffer.insert(activeCursor, text);
+          updateCurrentDoc((d) => ({ ...d, isModified: true }));
         },
         macroCookies: cookieStore,
         onSetCookie: (scope, key, value) => {
@@ -4842,7 +4874,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       alert(`マクロ実行エラー: ${err.message}`);
     }
-  }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, commonSettings.statusbar.showStatusbar, showStatusNotification]);
+  }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, commonSettings.statusbar.showStatusbar, commonSettings.keyBindings, recentFiles, showStatusNotification]);
 
   // キーマクロの直接読み込み (ツール -> キーマクロの読み込み / Ctrl+Shift+L で即実行可能)
   const handleLoadKeyMacroFile = useCallback(() => {

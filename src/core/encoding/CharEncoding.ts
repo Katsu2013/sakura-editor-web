@@ -679,6 +679,52 @@ export class CharEncoding {
   }
 
   /**
+   * 選択テキストの文字化け復旧・文字コード再解釈変換（マクロの *to* 系 9 API 用）。
+   * - *toSJIS 系: 入力文字列の各文字コードをバイト列（Latin1）として再解釈し、指定エンコーディングでデコードする。
+   * - SJISto* 系: Unicode 文字列を指定エンコーディングのバイト列へエンコードし、Latin1 文字列として表現する
+   *   （対応する *toSJIS で再デコードすると往復復元可能）。
+   */
+  public static convertCodeText(
+    text: string,
+    mode:
+      | 'AutoToSJIS'
+      | 'JIStoSJIS'
+      | 'EUCtoSJIS'
+      | 'CodeCnvUNICODEtoSJIS'
+      | 'CodeCnvUNICODEBEtoSJIS'
+      | 'UTF8toSJIS'
+      | 'SJIStoJIS'
+      | 'SJIStoEUC'
+      | 'SJIStoUTF8'
+  ): string {
+    if (!text) return text;
+    if (mode === 'SJIStoJIS') {
+      const bytes = CharEncoding.encode(text, 'ISO-2022-JP', { bom: false });
+      return CharEncoding.decodeWithEncoding(bytes, 'Latin1').text;
+    }
+    if (mode === 'SJIStoEUC') {
+      const bytes = CharEncoding.encode(text, 'EUC-JP', { bom: false });
+      return CharEncoding.decodeWithEncoding(bytes, 'Latin1').text;
+    }
+    if (mode === 'SJIStoUTF8') {
+      const bytes = CharEncoding.encode(text, 'UTF-8', { bom: false });
+      return CharEncoding.decodeWithEncoding(bytes, 'Latin1').text;
+    }
+    const rawBytes = CharEncoding.encode(text, 'Latin1', { bom: false });
+    if (mode === 'AutoToSJIS') {
+      return CharEncoding.decode(rawBytes, 'Shift_JIS').text;
+    }
+    const srcMap: Record<string, CharacterEncoding> = {
+      JIStoSJIS: 'ISO-2022-JP',
+      EUCtoSJIS: 'EUC-JP',
+      CodeCnvUNICODEtoSJIS: 'UTF-16LE',
+      CodeCnvUNICODEBEtoSJIS: 'UTF-16BE',
+      UTF8toSJIS: 'UTF-8',
+    };
+    return CharEncoding.decodeWithEncoding(rawBytes, srcMap[mode]).text;
+  }
+
+  /**
    * バッファ内に NULL(0x00) 文字が含まれているかチェック (サクラエディタ標準バイナリ警告ガード)
    */
   public static checkHasNullBytes(buffer: Uint8Array): boolean {

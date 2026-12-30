@@ -121,6 +121,81 @@ export type MacroModeAction =
   | { type: 'CommandList' }
   | { type: 'About' };
 
+export type MacroCodeCnvType =
+  | 'AutoToSJIS'
+  | 'JIStoSJIS'
+  | 'EUCtoSJIS'
+  | 'CodeCnvUNICODEtoSJIS'
+  | 'CodeCnvUNICODEBEtoSJIS'
+  | 'UTF8toSJIS'
+  | 'SJIStoJIS'
+  | 'SJIStoEUC'
+  | 'SJIStoUTF8';
+
+function escapeHtmlSimple(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function decodeBase64ToText(input: string): { ok: true; text: string } | { ok: false } {
+  const cleaned = input.replace(/\s+/g, '');
+  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+    return { ok: false };
+  }
+  try {
+    const bin = atob(cleaned);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    return { ok: true, text };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export function decodeUuencodeToText(input: string): { ok: true; text: string } | { ok: false } {
+  const rawLines = input.split(/\r?\n/);
+  let inBody = false;
+  const outBytes: number[] = [];
+  let sawBegin = false;
+  let sawEnd = false;
+  for (const line of rawLines) {
+    if (!inBody) {
+      if (/^begin\s+[0-7]{3,4}\s+.+/.test(line)) {
+        inBody = true;
+        sawBegin = true;
+      }
+      continue;
+    }
+    if (line === 'end') {
+      sawEnd = true;
+      break;
+    }
+    if (line === '`' || line.length === 0) continue;
+    const lenChar = line.charCodeAt(0);
+    const byteLen = (lenChar - 32) & 0x3f;
+    if (byteLen === 0) continue;
+    let pos = 1;
+    let written = 0;
+    while (written < byteLen && pos + 3 < line.length) {
+      const c1 = (line.charCodeAt(pos++) - 32) & 0x3f;
+      const c2 = (line.charCodeAt(pos++) - 32) & 0x3f;
+      const c3 = (line.charCodeAt(pos++) - 32) & 0x3f;
+      const c4 = (line.charCodeAt(pos++) - 32) & 0x3f;
+      if (written < byteLen) { outBytes.push(((c1 << 2) | (c2 >> 4)) & 0xff); written++; }
+      if (written < byteLen) { outBytes.push(((c2 << 4) | (c3 >> 2)) & 0xff); written++; }
+      if (written < byteLen) { outBytes.push(((c3 << 6) | c4) & 0xff); written++; }
+    }
+  }
+  if (!sawBegin || !sawEnd) return { ok: false };
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(outBytes));
+  return { ok: true, text };
+}
+
 // 本家サクラエディタ v2.4.3 のフォントサイズ段階ステップ（pt）と範囲（1/10pt では 80..720）
 export const SAKURA_FONT_SIZE_STEPS_PT = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72] as const;
 
@@ -238,6 +313,9 @@ export interface MacroContext {
   insertSpacesForTab?: boolean;
   onChangeInsertSpace?: (insertSpace: boolean) => void;
   onModeAction?: (action: MacroModeAction) => void;
+  onCodeCnvAction?: (mode: MacroCodeCnvType) => void;
+  onCopyKeyBindList?: () => void;
+  onInsertRecentFiles?: () => void;
   macroCookies?: MacroCookieStore;
   onSetCookie?: (scope: MacroCookieScope, key: string, value: string) => void;
   onDeleteCookie?: (scope: MacroCookieScope, key: string) => void;
@@ -420,6 +498,24 @@ export type MacroOp =
   | { type: 'ToggleKeyHelpSearch'; mode?: number }
   | { type: 'CommandList' }
   | { type: 'About' }
+  | { type: 'AutoToSJIS' }
+  | { type: 'JIStoSJIS' }
+  | { type: 'EUCtoSJIS' }
+  | { type: 'CodeCnvUNICODEtoSJIS' }
+  | { type: 'CodeCnvUNICODEBEtoSJIS' }
+  | { type: 'UTF8toSJIS' }
+  | { type: 'SJIStoJIS' }
+  | { type: 'SJIStoEUC' }
+  | { type: 'SJIStoUTF8' }
+  | { type: 'Base64Decode' }
+  | { type: 'Uudecode' }
+  | { type: 'CtrlCode'; code: number }
+  | { type: 'CopyColorHtml' }
+  | { type: 'CopyColorHtmlWithLineNumber' }
+  | { type: 'CopyKeyBindList' }
+  | { type: 'PasteBox'; opt?: number }
+  | { type: 'InsBoxText'; text: string }
+  | { type: 'InsertFileUsedRecently' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -618,6 +714,22 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'WrapWindowWidth',
   'CommandList',
   'About',
+  'AutoToSJIS',
+  'JIStoSJIS',
+  'EUCtoSJIS',
+  'CodeCnvUNICODEtoSJIS',
+  'CodeCnvUNICODEBEtoSJIS',
+  'UTF8toSJIS',
+  'SJIStoJIS',
+  'SJIStoEUC',
+  'SJIStoUTF8',
+  'Base64Decode',
+  'Uudecode',
+  'CopyColorHtml',
+  'CopyColorHtmlWithLineNumber',
+  'CopyKeyBindList',
+  'PasteBox',
+  'InsertFileUsedRecently',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -1068,6 +1180,21 @@ export function validateMacroOps(
     } else if (type === 'ToggleKeyHelpSearch') {
       const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : undefined;
       validated.push({ type: 'ToggleKeyHelpSearch', mode });
+    } else if (type === 'CtrlCode') {
+      const code = typeof op.code === 'number' && Number.isFinite(op.code) ? Math.floor(op.code) : -1;
+      validated.push({ type: 'CtrlCode', code });
+    } else if (type === 'InsBoxText') {
+      if (typeof op.text !== 'string') {
+        throw new Error('InsBoxText の引数が文字列ではありません。');
+      }
+      if (op.text.length > maxTextPerOp) {
+        throw new Error(`InsBoxText の1回あたり挿入文字数が上限（${maxTextPerOp.toLocaleString()}文字）を超えました。`);
+      }
+      totalInsertedChars += op.text.length;
+      if (totalInsertedChars > maxTotalInsertedChars) {
+        throw new Error(`マクロの累積挿入文字数が上限（${maxTotalInsertedChars.toLocaleString()}文字）を超えました。`);
+      }
+      validated.push({ type: 'InsBoxText', text: op.text });
     } else if (type === 'GoLineTop' || type === 'GoLineTop_Sel') {
       const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : undefined;
       validated.push({ type, opt });
@@ -2281,6 +2408,116 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'CommandList':
       case 'About': {
         context.onModeAction?.(op);
+        break;
+      }
+      case 'AutoToSJIS':
+      case 'JIStoSJIS':
+      case 'EUCtoSJIS':
+      case 'CodeCnvUNICODEtoSJIS':
+      case 'CodeCnvUNICODEBEtoSJIS':
+      case 'UTF8toSJIS':
+      case 'SJIStoJIS':
+      case 'SJIStoEUC':
+      case 'SJIStoUTF8': {
+        context.onCodeCnvAction?.(op.type);
+        break;
+      }
+      case 'Base64Decode':
+      case 'Uudecode': {
+        if (!context.selection) {
+          context.onStatusMessage?.(`${op.type}: 変換対象のテキストが選択されていません。`);
+          break;
+        }
+        const range = normalizeSel(context.selection);
+        const src = buffer.getTextInRange({ start: range.start, end: range.end, isBoxSelect: false });
+        const res = op.type === 'Base64Decode' ? decodeBase64ToText(src) : decodeUuencodeToText(src);
+        if (!res.ok) {
+          context.onStatusMessage?.(`${op.type}: デコードに失敗したため本文を変更しませんでした。`);
+          break;
+        }
+        assertGrowthWithinLimit(res.text.length - src.length, op.type);
+        const { newPos } = buffer.deleteRange({ start: range.start, end: range.end, isBoxSelect: false });
+        buffer.insert(newPos, res.text);
+        context.selection = null;
+        context.cursor = { ...range.start };
+        cursorDirty = true;
+        selectionDirty = true;
+        contentDirty = true;
+        break;
+      }
+      case 'CtrlCode': {
+        if ((op.code >= 1 && op.code <= 31) || op.code === 127) {
+          const ch = String.fromCharCode(op.code);
+          assertGrowthWithinLimit(ch.length, op.type);
+          const pos = context.cursor;
+          buffer.insert(pos, ch);
+          context.cursor = { line: pos.line, column: pos.column + 1 };
+          cursorDirty = true;
+          contentDirty = true;
+        }
+        break;
+      }
+      case 'CopyColorHtml':
+      case 'CopyColorHtmlWithLineNumber': {
+        const range = context.selection ? normalizeSel(context.selection) : null;
+        const raw = range ? buffer.getTextInRange({ start: range.start, end: range.end, isBoxSelect: false }) : buffer.getText();
+        const withLn = op.type === 'CopyColorHtmlWithLineNumber';
+        const startLine = range ? range.start.line : 0;
+        const htmlLines = raw.split(/\r\n|\n|\r/).map((ln, idx) => {
+          const esc = escapeHtmlSimple(ln);
+          if (!withLn) return esc;
+          const num = String(startLine + idx + 1).padStart(4, ' ');
+          return `<span style="color:#888">${num}:</span> ${esc}`;
+        });
+        const html = `<pre style="font-family:monospace;white-space:pre">${htmlLines.join('\n')}</pre>`;
+        context.setClipboardText?.(html);
+        break;
+      }
+      case 'CopyKeyBindList': {
+        context.onCopyKeyBindList?.();
+        break;
+      }
+      case 'PasteBox': {
+        const clip = context.clipboardText || '';
+        if (!clip) break;
+        const clipLines = clip.split(/\r\n|\n|\r/);
+        assertGrowthWithinLimit(clip.length, op.type);
+        const start = context.selection ? normalizeSel(context.selection).start : context.cursor;
+        for (let i = 0; i < clipLines.length; i++) {
+          const targetLine = start.line + i;
+          if (targetLine >= buffer.getLineCount()) {
+            buffer.insert({ line: buffer.getLineCount() - 1, column: buffer.getLine(buffer.getLineCount() - 1).length }, `${eol}${clipLines[i]}`);
+          } else {
+            const curLine = buffer.getLine(targetLine);
+            const col = Math.min(start.column, curLine.length);
+            const pad = start.column > curLine.length ? ' '.repeat(start.column - curLine.length) : '';
+            buffer.insert({ line: targetLine, column: col }, pad + clipLines[i]);
+          }
+        }
+        contentDirty = true;
+        break;
+      }
+      case 'InsBoxText': {
+        if (!op.text) break;
+        const boxLines = op.text.split(/\r\n|\n|\r/);
+        assertGrowthWithinLimit(op.text.length, op.type);
+        const start = context.selection ? normalizeSel(context.selection).start : context.cursor;
+        for (let i = 0; i < boxLines.length; i++) {
+          const targetLine = start.line + i;
+          if (targetLine >= buffer.getLineCount()) {
+            buffer.insert({ line: buffer.getLineCount() - 1, column: buffer.getLine(buffer.getLineCount() - 1).length }, `${eol}${boxLines[i]}`);
+          } else {
+            const curLine = buffer.getLine(targetLine);
+            const col = Math.min(start.column, curLine.length);
+            const pad = start.column > curLine.length ? ' '.repeat(start.column - curLine.length) : '';
+            buffer.insert({ line: targetLine, column: col }, pad + boxLines[i]);
+          }
+        }
+        contentDirty = true;
+        break;
+      }
+      case 'InsertFileUsedRecently': {
+        context.onInsertRecentFiles?.();
         break;
       }
       case 'CancelMode': {
@@ -4329,6 +4566,60 @@ export function buildMacroWorkerSource(): string {
       About: function () {
         pushOp({ type: 'About' });
       },
+      AutoToSJIS: function () {
+        pushOp({ type: 'AutoToSJIS' });
+      },
+      JIStoSJIS: function () {
+        pushOp({ type: 'JIStoSJIS' });
+      },
+      EUCtoSJIS: function () {
+        pushOp({ type: 'EUCtoSJIS' });
+      },
+      CodeCnvUNICODEtoSJIS: function () {
+        pushOp({ type: 'CodeCnvUNICODEtoSJIS' });
+      },
+      CodeCnvUNICODEBEtoSJIS: function () {
+        pushOp({ type: 'CodeCnvUNICODEBEtoSJIS' });
+      },
+      UTF8toSJIS: function () {
+        pushOp({ type: 'UTF8toSJIS' });
+      },
+      SJIStoJIS: function () {
+        pushOp({ type: 'SJIStoJIS' });
+      },
+      SJIStoEUC: function () {
+        pushOp({ type: 'SJIStoEUC' });
+      },
+      SJIStoUTF8: function () {
+        pushOp({ type: 'SJIStoUTF8' });
+      },
+      Base64Decode: function () {
+        pushOp({ type: 'Base64Decode' });
+      },
+      Uudecode: function () {
+        pushOp({ type: 'Uudecode' });
+      },
+      CtrlCode: function (code) {
+        pushOp({ type: 'CtrlCode', code: Math.floor(Number(code)) });
+      },
+      CopyColorHtml: function () {
+        pushOp({ type: 'CopyColorHtml' });
+      },
+      CopyColorHtmlWithLineNumber: function () {
+        pushOp({ type: 'CopyColorHtmlWithLineNumber' });
+      },
+      CopyKeyBindList: function () {
+        pushOp({ type: 'CopyKeyBindList' });
+      },
+      PasteBox: function (opt) {
+        pushOp({ type: 'PasteBox', opt: opt === undefined ? undefined : Math.floor(Number(opt)) });
+      },
+      InsBoxText: function (text) {
+        pushOp({ type: 'InsBoxText', text: text === undefined ? '' : String(text) });
+      },
+      InsertFileUsedRecently: function () {
+        pushOp({ type: 'InsertFileUsedRecently' });
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -4756,6 +5047,11 @@ export function buildMacroWorkerSource(): string {
     'OptionType', 'OptionCommon', 'OptionFavorite', 'SelectFont', 'SetFontSize',
     'WrapWindowWidth', 'TextWrapMethod', 'SetMsgQuoteStr', 'ToggleKeyHelpSearch',
     'CommandList', 'About',
+    'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS', 'CodeCnvUNICODEBEtoSJIS',
+    'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
+    'Base64Decode', 'Uudecode', 'CtrlCode',
+    'CopyColorHtml', 'CopyColorHtmlWithLineNumber', 'CopyKeyBindList',
+    'PasteBox', 'InsBoxText', 'InsertFileUsedRecently',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',
@@ -4924,7 +5220,7 @@ export class MacroEngine {
       stripped += ch;
       i++;
     }
-    return /\b(?:Paste|GetClipboard|S_Paste|S_GetClipboard|Replace|ReplaceAll|S_Replace|S_ReplaceAll)\b/i.test(stripped);
+    return /\b(?:Paste|PasteBox|GetClipboard|S_Paste|S_PasteBox|S_GetClipboard|Replace|ReplaceAll|S_Replace|S_ReplaceAll)\b/i.test(stripped);
   }
 
   /**
