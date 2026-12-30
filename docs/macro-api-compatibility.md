@@ -1,7 +1,8 @@
 # マクロ API 対応一覧（本家 Ver. 2.4.3 比較）
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`
-- 抽出定義数: **383** 名（同名実装: **124** 名 / **32.4%**、未実装: **259** 名）
+- 抽出定義数（英字・`_` 始まり）: **383** 名（同名実装: **144** 名 / **37.6%**、未実装: **239** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **389** 名（同名実装 **144/389 = 37.0%**）。本表は JS 識別子として有効な **383** 名を基準分母としています（前回 `124` 時点では `124/383 = 32.4%`、`124/389 = 31.9%`）。
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - 注記: `ChangeWrapColumn` / `ChangeWrapColm` はアクティブなタイプ別設定の `wrapConfig.wrapColumn` を更新するため、設定保存時は恒久反映されます。`StatusMsg` は既存のステータスバー通知（`showStatusNotification`）をそのまま利用し、一定時間で自動消去されます。
 
@@ -66,8 +67,8 @@
 | `DuplicateLine` | `F_DUPLICATELINE` | 実装済み |
 | `IndentTab` | `F_INDENT_TAB` | 実装済み |
 | `UnindentTab` | `F_UNINDENT_TAB` | 実装済み |
-| `IndentSpace` | `F_INDENT_SPACE` | 未実装 |
-| `UnindentSpace` | `F_UNINDENT_SPACE` | 未実装 |
+| `IndentSpace` | `F_INDENT_SPACE` | 実装済み |
+| `UnindentSpace` | `F_UNINDENT_SPACE` | 実装済み |
 | `WordReference` | `F_WORDSREFERENCE` | 未実装 |
 | `LTrim` | `F_LTRIM` | 実装済み |
 | `RTrim` | `F_RTRIM` | 実装済み |
@@ -78,8 +79,8 @@
 | `Down` | `F_DOWN` | 実装済み |
 | `Left` | `F_LEFT` | 実装済み |
 | `Right` | `F_RIGHT` | 実装済み |
-| `Up2` | `F_UP2` | 未実装 |
-| `Down2` | `F_DOWN2` | 未実装 |
+| `Up2` | `F_UP2` | 実装済み |
+| `Down2` | `F_DOWN2` | 実装済み |
 | `WordLeft` | `F_WORDLEFT` | 実装済み |
 | `WordRight` | `F_WORDRIGHT` | 実装済み |
 | `GoLineTop` | `F_GOLINETOP` | 実装済み |
@@ -98,8 +99,8 @@
 | `MoveHistSet` | `F_JUMPHIST_SET` | 未実装 |
 | `F_WndScrollDown` | `F_WndScrollDown` | 未実装 |
 | `F_WndScrollUp` | `F_WndScrollUp` | 未実装 |
-| `GoNextParagraph` | `F_GONEXTPARAGRAPH` | 未実装 |
-| `GoPrevParagraph` | `F_GOPREVPARAGRAPH` | 未実装 |
+| `GoNextParagraph` | `F_GONEXTPARAGRAPH` | 実装済み |
+| `GoPrevParagraph` | `F_GOPREVPARAGRAPH` | 実装済み |
 | `GoModifyLineNext` | `F_MODIFYLINE_NEXT` | 未実装 |
 | `GoModifyLinePrev` | `F_MODIFYLINE_PREV` | 未実装 |
 | `MoveCursor` | `F_MOVECURSOR` | 実装済み |
@@ -120,8 +121,8 @@
 | `Down_Sel` | `F_DOWN_SEL` | 実装済み |
 | `Left_Sel` | `F_LEFT_SEL` | 実装済み |
 | `Right_Sel` | `F_RIGHT_SEL` | 実装済み |
-| `Up2_Sel` | `F_UP2_SEL` | 未実装 |
-| `Down2_Sel` | `F_DOWN2_SEL` | 未実装 |
+| `Up2_Sel` | `F_UP2_SEL` | 実装済み |
+| `Down2_Sel` | `F_DOWN2_SEL` | 実装済み |
 | `WordLeft_Sel` | `F_WORDLEFT_SEL` | 実装済み |
 | `WordRight_Sel` | `F_WORDRIGHT_SEL` | 実装済み |
 | `GoLineTop_Sel` | `F_GOLINETOP_SEL` | 実装済み |
@@ -132,8 +133,8 @@
 | `PageDown_Sel` | `F_1PageDown_Sel` | 実装済み |
 | `GoFileTop_Sel` | `F_GOFILETOP_SEL` | 実装済み |
 | `GoFileEnd_Sel` | `F_GOFILEEND_SEL` | 実装済み |
-| `GoNextParagraph_Sel` | `F_GONEXTPARAGRAPH_SEL` | 未実装 |
-| `GoPrevParagraph_Sel` | `F_GOPREVPARAGRAPH_SEL` | 未実装 |
+| `GoNextParagraph_Sel` | `F_GONEXTPARAGRAPH_SEL` | 実装済み |
+| `GoPrevParagraph_Sel` | `F_GOPREVPARAGRAPH_SEL` | 実装済み |
 | `GoModifyLineNext_Sel` | `F_MODIFYLINE_NEXT_SEL` | 未実装 |
 | `GoModifyLinePrev_Sel` | `F_MODIFYLINE_PREV_SEL` | 未実装 |
 | `BeginBoxSelect` | `F_BEGIN_BOX` | 実装済み |
@@ -162,9 +163,9 @@
 | `PasteBox` | `F_PASTEBOX` | 未実装 |
 | `InsBoxText` | `F_INSBOXTEXT` | 未実装 |
 | `InsText` | `F_INSTEXT_W` | 実装済み |
-| `AddTail` | `F_ADDTAIL_W` | 未実装 |
+| `AddTail` | `F_ADDTAIL_W` | 実装済み |
 | `CopyLines` | `F_COPYLINES` | 実装済み |
-| `CopyLinesAsPassage` | `F_COPYLINESASPASSAGE` | 未実装 |
+| `CopyLinesAsPassage` | `F_COPYLINESASPASSAGE` | 実装済み |
 | `CopyLinesWithLineNumber` | `F_COPYLINESWITHLINENUMBER` | 実装済み |
 | `CopyColorHtml` | `F_COPY_COLOR_HTML` | 未実装 |
 | `CopyColorHtmlWithLineNumber` | `F_COPY_COLOR_HTML_LINENUMBER` | 未実装 |
@@ -173,8 +174,8 @@
 | `CopyFilename` | `F_COPYFNAME` | 実装済み |
 | `CopyTag` | `F_COPYTAG` | 未実装 |
 | `CopyKeyBindList` | `F_CREATEKEYBINDLIST` | 未実装 |
-| `InsertDate` | `F_INS_DATE` | 未実装 |
-| `InsertTime` | `F_INS_TIME` | 未実装 |
+| `InsertDate` | `F_INS_DATE` | 実装済み |
+| `InsertTime` | `F_INS_TIME` | 実装済み |
 | `CtrlCodeDialog` | `F_CTRL_CODE_DIALOG` | 未実装 |
 | `CtrlCode` | `F_CTRL_CODE` | 未実装 |
 | `InsertFileUsedRecently` | `F_INS_FILE_USED_RECENTLY` | 未実装 |
@@ -182,13 +183,13 @@
 | `ToLower` | `F_TOLOWER` | 実装済み |
 | `ToUpper` | `F_TOUPPER` | 実装済み |
 | `ToHankaku` | `F_TOHANKAKU` | 実装済み |
-| `ToHankata` | `F_TOHANKATA` | 未実装 |
+| `ToHankata` | `F_TOHANKATA` | 実装済み |
 | `ToZenEi` | `F_TOZENEI` | 実装済み |
 | `ToHanEi` | `F_TOHANEI` | 実装済み |
 | `ToZenKata` | `F_TOZENKAKUKATA` | 実装済み |
 | `ToZenHira` | `F_TOZENKAKUHIRA` | 実装済み |
-| `HanKataToZenKata` | `F_HANKATATOZENKATA` | 未実装 |
-| `HanKataToZenHira` | `F_HANKATATOZENHIRA` | 未実装 |
+| `HanKataToZenKata` | `F_HANKATATOZENKATA` | 実装済み |
+| `HanKataToZenHira` | `F_HANKATATOZENHIRA` | 実装済み |
 | `TABToSPACE` | `F_TABTOSPACE` | 実装済み |
 | `SPACEToTAB` | `F_SPACETOTAB` | 実装済み |
 | `AutoToSJIS` | `F_CODECNV_AUTO2SJIS` | 未実装 |
@@ -372,8 +373,8 @@
 | `SetClipboard` | `F_SETCLIPBOARD` | 実装済み |
 | `LayoutToLogicLineNum` | `F_LAYOUTTOLOGICLINENUM` | 未実装 |
 | `LogicToLayoutLineNum` | `F_LOGICTOLAYOUTLINENUM` | 未実装 |
-| `LineColumnToIndex` | `F_LINECOLUMNTOINDEX` | 未実装 |
-| `LineIndexToColumn` | `F_LINEINDEXTOCOLUMN` | 未実装 |
+| `LineColumnToIndex` | `F_LINECOLUMNTOINDEX` | 実装済み |
+| `LineIndexToColumn` | `F_LINEINDEXTOCOLUMN` | 実装済み |
 | `GetCookie` | `F_GETCOOKIE` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `GetCookieDefault` | `F_GETCOOKIEDEFAULT` | 未対応(C: ブラウザ/セキュリティ制約) |
 | `SetCookie` | `F_SETCOOKIE` | 未実装 |
@@ -383,7 +384,7 @@
 | `GetDrawSwitch` | `F_GETDRAWSWITCH` | 未実装 |
 | `IsShownStatus` | `F_ISSHOWNSTATUS` | 未実装 |
 | `GetStrWidth` | `F_GETSTRWIDTH` | 実装済み |
-| `GetStrLayoutLength` | `F_GETSTRLAYOUTLENGTH` | 未実装 |
+| `GetStrLayoutLength` | `F_GETSTRLAYOUTLENGTH` | 実装済み |
 | `GetDefaultCharLength` | `F_GETDEFAULTCHARLENGTH` | 未実装 |
 | `IsIncludeClipboardFormat` | `F_ISINCLUDECLIPBOARDFORMAT` | 未実装 |
 | `GetClipboardByFormat` | `F_GETCLIPBOARDBYFORMAT` | 未実装 |

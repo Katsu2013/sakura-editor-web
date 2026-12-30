@@ -1828,3 +1828,112 @@ describe('MacroEngine Phase A host-wired APIs (8 official APIs)', () => {
     expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '0,0,0' }]);
   });
 });
+
+describe('MacroEngine Batch 3 API expansion (20 official A/B APIs)', () => {
+  it('supports IndentSpace/UnindentSpace, Up2/Down2/_Sel, GoNext/PrevParagraph/_Sel, CopyLinesAsPassage, AddTail, InsertDate/Time, and kana aliases', () => {
+    let copied = '';
+    const buffer = new TextBuffer('p1 line1\np1 line2\n\np2 line1\np2 line2', 'LF');
+    let lastSel: MacroContext['selection'] = null;
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      tabSize: 2,
+      lineEnding: 'LF',
+      bookmarkManager: new BookmarkManager(),
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; lastSel = s; },
+      triggerChange: () => {},
+      setClipboardText: (t) => { copied = t; },
+    };
+
+    replayMacroOps([{ type: 'IndentSpace' }, { type: 'IndentSpace' }, { type: 'UnindentSpace' }], ctx);
+    expect(buffer.getLine(0)).toBe('  p1 line1');
+
+    replayMacroOps([{ type: 'Down2' }], ctx);
+    expect(ctx.cursor.line).toBe(2);
+    replayMacroOps([{ type: 'Up2_Sel' }], ctx);
+    expect(ctx.cursor.line).toBe(0);
+    expect(ctx.selection).not.toBeNull();
+
+    ctx.selection = null;
+    replayMacroOps([{ type: 'GoNextParagraph' }], ctx);
+    expect(ctx.cursor.line).toBe(3);
+    replayMacroOps([{ type: 'GoPrevParagraph' }], ctx);
+    expect(ctx.cursor.line).toBe(0);
+
+    replayMacroOps([{ type: 'GoNextParagraph_Sel' }], ctx);
+    expect(ctx.cursor.line).toBe(3);
+    expect((lastSel as MacroContext['selection'])?.start.line).toBe(0);
+    replayMacroOps([{ type: 'GoPrevParagraph_Sel' }], ctx);
+    expect(ctx.cursor.line).toBe(0);
+
+    ctx.selection = { start: { line: 0, column: 0 }, end: { line: 1, column: 3 }, isBoxSelect: false };
+    replayMacroOps([{ type: 'CopyLinesAsPassage' }], ctx);
+    expect(copied).toBe('>   p1 line1\n> p1 line2\n');
+
+    replayMacroOps([{ type: 'AddTail', text: '\nEND' }], ctx);
+    expect(buffer.getLine(buffer.getLineCount() - 1)).toBe('END');
+
+    const dateBuf = new TextBuffer('', 'LF');
+    const dateCtx: MacroContext = {
+      ...ctx,
+      buffer: dateBuf,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+    };
+    replayMacroOps([{ type: 'InsertDate' }, { type: 'InsText', text: ' ' }, { type: 'InsertTime' }], dateCtx);
+    expect(dateBuf.getLine(0)).toMatch(/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
+
+    const kanaBuf = new TextBuffer('アイウ', 'LF');
+    const kanaCtx: MacroContext = {
+      ...ctx,
+      buffer: kanaBuf,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+    };
+    replayMacroOps([{ type: 'ToHankata' }], kanaCtx);
+    expect(kanaBuf.getLine(0)).toBe('ｱｲｳ');
+    replayMacroOps([{ type: 'HanKataToZenKata' }], kanaCtx);
+    expect(kanaBuf.getLine(0)).toBe('アイウ');
+    replayMacroOps([{ type: 'ToHankata' }, { type: 'HanKataToZenHira' }], kanaCtx);
+    expect(kanaBuf.getLine(0)).toBe('あいう');
+  });
+
+  it('supports GetStrLayoutLength, LineColumnToIndex, and LineIndexToColumn inside worker sandbox', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var len = Editor.GetStrLayoutLength('aあ', 0);
+          var idx = Editor.LineColumnToIndex(1, 4);
+          var col = Editor.LineIndexToColumn(1, 3);
+          Editor.MessageBox([len, idx, col].join(','));
+        `,
+        snapshot: {
+          lines: ['aあb'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'k.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    // 'aあ' width=3; on 'aあb': col 4 (1-based => vCol 3) is index 3 (1-based 'b'); index 3 ('b') starts at vCol 3 => col 4
+    expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '3,3,4' }]);
+  });
+});
