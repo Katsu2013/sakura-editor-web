@@ -215,7 +215,7 @@ const CLASSIFY = {
   F_GOFILEEND_BOX: { cat: 'A', reason: '既存の矩形ファイル末尾移動への配線で対応可能' },
 
   // === クリップボード・挿入系 ===
-  F_INSTEXT_W: { cat: 'A', reason: 'MacroEngine の InsText と同じ挿入処理への配線で対応可能' },
+  F_INSTEXT_W: { cat: 'A', reason: '引数（const WCHAR* text）必須のため引数なし単体コマンドとしては見送り（マクロ InsText で対応済み）' },
   F_COPYLINES: { cat: 'A', reason: 'MacroEngine の CopyLines と既存のため配線可能' },
   F_COPYLINESASPASSAGE: { cat: 'A', reason: 'MacroEngine の CopyLinesAsPassage と既存のため配線可能' },
   F_COPYLINESWITHLINENUMBER: { cat: 'A', reason: 'MacroEngine の CopyLinesWithLineNumber と既存のため配線可能' },
@@ -228,7 +228,7 @@ const CLASSIFY = {
   F_COPYDIRPATH: { cat: 'C1', reason: 'ブラウザ仕様上、OS の親フォルダパス文字列を取得できない' },
   F_INS_TIME: { cat: 'A', reason: '既存の日時挿入処理（時刻のみ書式）への配線で対応可能' },
   F_CTRL_CODE_DIALOG: { cat: 'B', reason: '制御コード一覧選択ダイアログ UI の新規実装が必要' },
-  F_CTRL_CODE: { cat: 'A', reason: 'MacroEngine の CtrlCode と既存のため配線可能' },
+  F_CTRL_CODE: { cat: 'A', reason: '引数（wchar_t code）必須のため引数なし単体コマンドとしては見送り（マクロ CtrlCode で対応済み）' },
   F_INS_FILE_USED_RECENTLY: { cat: 'A', reason: 'MacroEngine 実装済みの履歴挿入処理への配線で対応可能（注記付き代替）' },
   F_INS_FOLDER_USED_RECENTLY: { cat: 'C1', reason: 'ブラウザ仕様上、最近使ったフォルダの OS フルパスを保持・挿入不可' },
 

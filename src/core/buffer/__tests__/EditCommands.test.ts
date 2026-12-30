@@ -22,6 +22,11 @@ import {
   computeExtendBoxSelection,
   computeVisualColumn,
   computeWrappedLineEdgeCursor,
+  buildCopyLinesText,
+  buildColorHtmlText,
+  escapeHtmlText,
+  formatKeyBindListText,
+  formatDateTimePattern,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -120,7 +125,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(200);
+    expect(officialCodes.length).toBe(218);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -309,6 +314,55 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['mv-up2-box', 30515, 'F_UP2_BOX'],
       ['mv-down2-box', 30516, 'F_DOWN2_BOX'],
       ['mv-word-left-box', 30520, 'F_WORDLEFT_BOX'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+  });
+
+  it('handles A-batch 5 copy lines, XSS-safe HTML copy, keybind list, and time format', () => {
+    const buf = new TextBuffer('<a>&"x"\nline2\nline3', 'LF');
+    const sel = { start: { line: 0, column: 0 }, end: { line: 1, column: 3 }, isBoxSelect: false };
+
+    expect(buildCopyLinesText(buf, { line: 0, column: 0 }, sel, 'plain')).toBe('<a>&"x"\nline2\n');
+    expect(buildCopyLinesText(buf, { line: 0, column: 0 }, sel, 'passage', '> ')).toBe('> <a>&"x"\n> line2\n');
+    expect(buildCopyLinesText(buf, { line: 0, column: 0 }, sel, 'linenumber')).toBe('1: <a>&"x"\n2: line2\n');
+
+    expect(escapeHtmlText('<script>"&\'')).toBe('&lt;script&gt;&quot;&amp;&#39;');
+    const html = buildColorHtmlText(buf, sel, true);
+    expect(html).toContain('&lt;a&gt;&amp;&quot;x&quot;');
+    expect(html).not.toContain('<a>');
+    expect(html).toContain('   1:</span>');
+
+    expect(formatKeyBindListText({ save: 'Ctrl+S', open: 'Ctrl+O' })).toBe('Ctrl+O\topen\r\nCtrl+S\tsave');
+    expect(formatDateTimePattern('HH:mm:ss', new Date(2026, 0, 2, 9, 5, 7))).toBe('09:05:07');
+  });
+
+  it('registers all 18 implemented A-batch 5 official function codes with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['mv-word-right-box', 30521, 'F_WORDRIGHT_BOX'],
+      ['mv-logic-line-top-box', 30530, 'F_GOLOGICALLINETOP_BOX'],
+      ['mv-line-top-box', 30532, 'F_GOLINETOP_BOX'],
+      ['mv-line-end-box', 30533, 'F_GOLINEEND_BOX'],
+      ['mv-half-page-up-box', 30540, 'F_HalfPageUp_BOX'],
+      ['mv-half-page-down-box', 30541, 'F_HalfPageDown_BOX'],
+      ['mv-page-up-box', 30542, 'F_1PageUp_BOX'],
+      ['mv-page-down-box', 30543, 'F_1PageDown_BOX'],
+      ['mv-file-top-box', 30550, 'F_GOFILETOP_BOX'],
+      ['mv-file-end-box', 30551, 'F_GOFILEEND_BOX'],
+      ['copy-lines', 30610, 'F_COPYLINES'],
+      ['copy-lines-passage', 30611, 'F_COPYLINESASPASSAGE'],
+      ['copy-lines-linenum', 30612, 'F_COPYLINESWITHLINENUMBER'],
+      ['copy-color-html', 30613, 'F_COPY_COLOR_HTML'],
+      ['copy-color-html-linenum', 30614, 'F_COPY_COLOR_HTML_LINENUMBER'],
+      ['copy-fname', 30622, 'F_COPYFNAME'],
+      ['copy-keybind-list', 30630, 'F_CREATEKEYBINDLIST'],
+      ['ins-time', 30791, 'F_INS_TIME'],
     ];
 
     for (const [webId, code, enumName] of expected) {

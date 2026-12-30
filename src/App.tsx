@@ -5,6 +5,8 @@ import {
   applyIndentSpace,
   applyMoveHistoryAction,
   applyUnindentSpace,
+  buildColorHtmlText,
+  buildCopyLinesText,
   computeCutLineRange,
   computeExtendBoxSelection,
   computeExtendSelection,
@@ -21,6 +23,8 @@ import {
   computeWordRightCursor,
   computeWrappedLineEdgeCursor,
   findModifiedLine,
+  formatDateTimePattern,
+  formatKeyBindListText,
   getLineCutStartRange,
   getWordRangeAtCursor,
 } from './core/buffer/EditCommands';
@@ -4884,12 +4888,10 @@ export const App: React.FC = () => {
           updateCurrentDoc((d) => ({ ...d, isModified: true }));
         },
         onCopyKeyBindList: () => {
-          const lines = Object.entries(commonSettings.keyBindings || {})
-            .map(([cmd, key]) => `${key}\t${cmd}`)
-            .sort();
-          const text = lines.join('\r\n');
-          navigator.clipboard.writeText(text).catch(() => {});
-          showStatusNotification(`キー割り当て一覧（${lines.length} 件）をクリップボードにコピーしました。`);
+          const text = formatKeyBindListText(commonSettings.keyBindings || {});
+          const count = text ? text.split('\r\n').length : 0;
+          navigator.clipboard?.writeText(text).catch(() => {});
+          showStatusNotification(`キー割り当て一覧（${count} 件）をクリップボードにコピーしました。`);
         },
         onInsertRecentFiles: () => {
           if (recentFiles.length === 0) {
@@ -5300,8 +5302,7 @@ export const App: React.FC = () => {
         window.dispatchEvent(new Event('sakura-trigger-word-complete'));
         break;
       case 'ins-datetime':
-      case 'ins-date':
-      case 'ins-time': {
+      case 'ins-date': {
         if (currentDoc.isReadOnly) {
           showStatusNotification('ビューモード（読み取り専用）のため編集できません');
           break;
@@ -5312,19 +5313,21 @@ export const App: React.FC = () => {
         const formatStr =
           cmdId === 'ins-date'
             ? fallbackDate
-            : cmdId === 'ins-time'
-            ? fallbackTime
             : commonSettings.format.dateTimeFormat || `${fallbackDate} ${fallbackTime}`;
-        const d = new Date();
-        const pad = (n: number) => n.toString().padStart(2, '0');
-        const formattedDate = formatStr
-          .replace(/YYYY|yyyy/g, d.getFullYear().toString())
-          .replace(/MM/g, pad(d.getMonth() + 1))
-          .replace(/DD|dd/g, pad(d.getDate()))
-          .replace(/HH|hh/g, pad(d.getHours()))
-          .replace(/mm/g, pad(d.getMinutes()))
-          .replace(/ss/g, pad(d.getSeconds()));
+        const formattedDate = formatDateTimePattern(formatStr, new Date());
         const newPos = currentDoc.buffer.insert(activeCursor, formattedDate);
+        setActivePaneState({ cursor: newPos, selection: null, isModified: true });
+        break;
+      }
+      case 'ins-time': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        pushUndoState();
+        const formatStr = commonSettings.format.timeFormat || 'HH:mm:ss';
+        const formattedTime = formatDateTimePattern(formatStr, new Date());
+        const newPos = currentDoc.buffer.insert(activeCursor, formattedTime);
         setActivePaneState({ cursor: newPos, selection: null, isModified: true });
         break;
       }
@@ -6019,6 +6022,201 @@ export const App: React.FC = () => {
         setActivePaneState({
           cursor: nextPos,
           selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-word-right-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeWordRightCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WordRight_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-logic-line-top-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos: Position = { line: activeCursor.line, column: 0 };
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLogicalLineTop_BoxSel(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-line-top-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeWrappedLineEdgeCursor(currentDoc.buffer, activeCursor, activeTypeSetting.wrapConfig, 'top');
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLineTop_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-line-end-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos = computeWrappedLineEdgeCursor(currentDoc.buffer, activeCursor, activeTypeSetting.wrapConfig, 'end');
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoLineEnd_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-half-page-up-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, true);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, -step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_HalfPageUp_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-half-page-down-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, true);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_HalfPageDown_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-page-up-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, false);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, -step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_1PageUp_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-page-down-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const step = computePageStepLines(activeViewMetricsRef.current.viewLines, false);
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, step);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_1PageDown_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-file-top-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const nextPos: Position = { line: 0, column: 0 };
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoFileTop_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'mv-file-end-box': {
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const lastLine = Math.max(0, currentDoc.buffer.getLineCount() - 1);
+        const nextPos: Position = { line: lastLine, column: currentDoc.buffer.getLine(lastLine).length };
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoFileEnd_Box(0);');
+        setActivePaneState({
+          cursor: nextPos,
+          selection: computeExtendBoxSelection(currentDoc.buffer, activeCursor, activeSelection, nextPos, tabSize),
+        });
+        break;
+      }
+      case 'copy-lines': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        const text = buildCopyLinesText(currentDoc.buffer, activeCursor, activeSelection, 'plain');
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyLines(0);');
+        void navigator.clipboard.writeText(text).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
+        });
+        break;
+      }
+      case 'copy-lines-passage': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        const rawQuote = commonSettings.format.quoteString ?? '>';
+        const quote = commonSettings.format.quoteAddSpace && rawQuote.length > 0 && !rawQuote.endsWith(' ')
+          ? `${rawQuote} `
+          : rawQuote;
+        const text = buildCopyLinesText(currentDoc.buffer, activeCursor, activeSelection, 'passage', quote);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyLinesAsPassage(0);');
+        void navigator.clipboard.writeText(text).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
+        });
+        break;
+      }
+      case 'copy-lines-linenum': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        const text = buildCopyLinesText(currentDoc.buffer, activeCursor, activeSelection, 'linenumber');
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyLinesWithLineNumber(0);');
+        void navigator.clipboard.writeText(text).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
+        });
+        break;
+      }
+      case 'copy-color-html': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        const html = buildColorHtmlText(currentDoc.buffer, activeSelection, false);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyColorHtml(0);');
+        void navigator.clipboard.writeText(html).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
+        });
+        break;
+      }
+      case 'copy-color-html-linenum': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        const html = buildColorHtmlText(currentDoc.buffer, activeSelection, true);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyColorHtmlWithLineNumber(0);');
+        void navigator.clipboard.writeText(html).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
+        });
+        break;
+      }
+      case 'copy-fname': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyFilename(0);');
+        void navigator.clipboard.writeText(currentDoc.title).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
+        });
+        break;
+      }
+      case 'copy-keybind-list': {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できません');
+          break;
+        }
+        const text = formatKeyBindListText(commonSettings.keyBindings || {});
+        const count = text ? text.split('\r\n').length : 0;
+        if (isRecordingMacro) macroRecorderRef.current.record('S_CopyKeyBindList(0);');
+        void navigator.clipboard.writeText(text).then(() => {
+          showStatusNotification(`キー割り当て一覧（${count} 件）をクリップボードにコピーしました。`);
+        }).catch(() => {
+          showStatusNotification('クリップボードへのコピーに失敗しました');
         });
         break;
       }

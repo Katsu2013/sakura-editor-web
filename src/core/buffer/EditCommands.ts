@@ -307,3 +307,76 @@ export function computeWrappedLineEdgeCursor(
     column: edge === 'top' ? span.startCharIndex : span.endCharIndex,
   };
 }
+
+export function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildCopyLinesText(
+  buffer: TextBuffer,
+  cursor: Position,
+  selection: SelectionRange | null,
+  mode: 'plain' | 'passage' | 'linenumber',
+  quotePrefix = '> '
+): string {
+  const { startLine, endLine } = computeTargetLineRange(cursor, selection);
+  const eol =
+    buffer.getLineEnding(startLine) === 'LF'
+      ? '\n'
+      : buffer.getLineEnding(startLine) === 'CR'
+      ? '\r'
+      : '\r\n';
+  const out: string[] = [];
+  for (let l = startLine; l <= endLine; l++) {
+    const text = buffer.getLine(l);
+    if (mode === 'linenumber') {
+      out.push(`${l + 1}: ${text}`);
+    } else if (mode === 'passage') {
+      out.push(`${quotePrefix}${text}`);
+    } else {
+      out.push(text);
+    }
+  }
+  return out.join(eol) + eol;
+}
+
+export function buildColorHtmlText(
+  buffer: TextBuffer,
+  selection: SelectionRange | null,
+  withLineNumber: boolean
+): string {
+  const raw = selection
+    ? buffer.getTextInRange(selection)
+    : buffer.getText();
+  const startLine = selection ? Math.min(selection.start.line, selection.end.line) : 0;
+  const htmlLines = raw.split(/\r\n|\n|\r/).map((ln, idx) => {
+    const esc = escapeHtmlText(ln);
+    if (!withLineNumber) return esc;
+    const num = String(startLine + idx + 1).padStart(4, ' ');
+    return `<span style="color:#888">${num}:</span> ${esc}`;
+  });
+  return `<pre style="font-family:monospace;white-space:pre">${htmlLines.join('\n')}</pre>`;
+}
+
+export function formatKeyBindListText(keyBindings: Record<string, string>): string {
+  return Object.entries(keyBindings || {})
+    .map(([cmd, key]) => `${key}\t${cmd}`)
+    .sort()
+    .join('\r\n');
+}
+
+export function formatDateTimePattern(formatStr: string, date: Date): string {
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return formatStr
+    .replace(/YYYY|yyyy/g, date.getFullYear().toString())
+    .replace(/MM/g, pad(date.getMonth() + 1))
+    .replace(/DD|dd/g, pad(date.getDate()))
+    .replace(/HH|hh/g, pad(date.getHours()))
+    .replace(/mm/g, pad(date.getMinutes()))
+    .replace(/ss/g, pad(date.getSeconds()));
+}
