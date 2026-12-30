@@ -6,16 +6,19 @@ import {
   applyMoveHistoryAction,
   applyUnindentSpace,
   computeCutLineRange,
+  computeExtendSelection,
   computeMoveDownCursor,
   computeMoveLeftCursor,
   computeMoveRightCursor,
   computeMoveUpCursor,
   computeNextParagraphCursor,
   computePageStepLines,
+  computePrevParagraphCursor,
   computeTargetLineRange,
   computeUnindentSpaceRemovals,
   computeWordLeftCursor,
   computeWordRightCursor,
+  findModifiedLine,
   getLineCutStartRange,
   getWordRangeAtCursor,
 } from './core/buffer/EditCommands';
@@ -5718,6 +5721,138 @@ export const App: React.FC = () => {
         const nextPos = computeNextParagraphCursor(currentDoc.buffer, activeCursor);
         if (isRecordingMacro) macroRecorderRef.current.record('S_GoNextParagraph(0);');
         setActivePaneState({ cursor: nextPos, selection: null });
+        break;
+      }
+      case 'mv-prev-para': {
+        const nextPos = computePrevParagraphCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_GoPrevParagraph(0);');
+        setActivePaneState({ cursor: nextPos, selection: null });
+        break;
+      }
+      case 'wheel-up':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelUp(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: -3, deltaCols: 0 });
+        break;
+      case 'wheel-down':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelDown(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: 3, deltaCols: 0 });
+        break;
+      case 'wheel-left':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelLeft(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: 0, deltaCols: -3 });
+        break;
+      case 'wheel-right':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelRight(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: 0, deltaCols: 3 });
+        break;
+      case 'wheel-page-up': {
+        const lines = Math.max(1, activeViewMetricsRef.current.viewLines || 20);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelPageUp(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: -lines, deltaCols: 0 });
+        break;
+      }
+      case 'wheel-page-down': {
+        const lines = Math.max(1, activeViewMetricsRef.current.viewLines || 20);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelPageDown(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: lines, deltaCols: 0 });
+        break;
+      }
+      case 'wheel-page-left': {
+        const cols = Math.max(1, activeViewMetricsRef.current.viewColumns || 40);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelPageLeft(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: 0, deltaCols: -cols });
+        break;
+      }
+      case 'wheel-page-right': {
+        const cols = Math.max(1, activeViewMetricsRef.current.viewColumns || 40);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WheelPageRight(0);');
+        macroScrollSeqRef.current += 1;
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: 0, deltaCols: cols });
+        break;
+      }
+      case 'modify-line-next': {
+        const target = findModifiedLine(currentDoc.buffer, activeCursor.line, 'next');
+        if (target >= 0) {
+          if (isRecordingMacro) macroRecorderRef.current.record('S_GoModifyLineNext(0);');
+          setActivePaneState({ cursor: { line: target, column: 0 }, selection: null });
+        } else {
+          showStatusNotification('変更行がありません');
+        }
+        break;
+      }
+      case 'modify-line-prev': {
+        const target = findModifiedLine(currentDoc.buffer, activeCursor.line, 'prev');
+        if (target >= 0) {
+          if (isRecordingMacro) macroRecorderRef.current.record('S_GoModifyLinePrev(0);');
+          setActivePaneState({ cursor: { line: target, column: 0 }, selection: null });
+        } else {
+          showStatusNotification('変更行がありません');
+        }
+        break;
+      }
+      case 'begin-sel':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_BeginSelect(0);');
+        setActivePaneState({
+          selection: {
+            start: { ...activeCursor },
+            end: { ...activeCursor },
+            isBoxSelect: false,
+          },
+        });
+        break;
+      case 'mv-up-sel': {
+        const nextPos = computeMoveUpCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Up_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-down-sel': {
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, 1);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Down_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-left-sel': {
+        const nextPos = computeMoveLeftCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Left_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-right-sel': {
+        const nextPos = computeMoveRightCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Right_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-up2-sel': {
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, -2);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Up2_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-down2-sel': {
+        const nextPos = computeMoveDownCursor(currentDoc.buffer, activeCursor, 2);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Down2_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-word-left-sel': {
+        const nextPos = computeWordLeftCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WordLeft_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
+        break;
+      }
+      case 'mv-word-right-sel': {
+        const nextPos = computeWordRightCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_WordRight_Sel(0);');
+        setActivePaneState({ cursor: nextPos, selection: computeExtendSelection(activeCursor, activeSelection, nextPos) });
         break;
       }
       case 'grep':

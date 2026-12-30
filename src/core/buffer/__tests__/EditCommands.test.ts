@@ -16,6 +16,9 @@ import {
   computeWordRightCursor,
   computePageStepLines,
   computeNextParagraphCursor,
+  computePrevParagraphCursor,
+  findModifiedLine,
+  computeExtendSelection,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -114,7 +117,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(160);
+    expect(officialCodes.length).toBe(180);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -180,6 +183,66 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['wnd-scroll-down', 30380, 'F_WndScrollDown'],
       ['wnd-scroll-up', 30381, 'F_WndScrollUp'],
       ['mv-next-para', 30382, 'F_GONEXTPARAGRAPH'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+  });
+
+  it('handles A-batch 3 prev paragraph, modified line search, and anchor-preserving selection extend', () => {
+    const buf = new TextBuffer('para1 a\npara1 b\n\npara2 a\npara2 b\n\npara3', 'LF');
+
+    // F_GOPREVPARAGRAPH
+    expect(computePrevParagraphCursor(buf, { line: 4, column: 2 })).toEqual({ line: 0, column: 0 });
+    expect(computePrevParagraphCursor(buf, { line: 6, column: 2 })).toEqual({ line: 3, column: 0 });
+    expect(computePrevParagraphCursor(buf, { line: 0, column: 3 })).toEqual({ line: 0, column: 0 });
+
+    // F_MODIFYLINE_NEXT / PREV (no modified lines -> -1, then circular search)
+    expect(findModifiedLine(buf, 0, 'next')).toBe(-1);
+    buf.insert({ line: 1, column: 0 }, 'X');
+    buf.insert({ line: 4, column: 0 }, 'Y');
+    expect(findModifiedLine(buf, 0, 'next')).toBe(1);
+    expect(findModifiedLine(buf, 1, 'next')).toBe(4);
+    expect(findModifiedLine(buf, 4, 'next')).toBe(1); // wraps around
+    expect(findModifiedLine(buf, 1, 'prev')).toBe(4); // wraps around
+    expect(findModifiedLine(buf, 4, 'prev')).toBe(1);
+
+    // Selection extend preserves anchor and collapses when returning to anchor
+    const s1 = computeExtendSelection({ line: 0, column: 2 }, null, { line: 0, column: 5 });
+    expect(s1).toEqual({ start: { line: 0, column: 2 }, end: { line: 0, column: 5 }, isBoxSelect: false });
+    const s2 = computeExtendSelection({ line: 0, column: 5 }, s1, { line: 0, column: 1 }); // crosses anchor
+    expect(s2).toEqual({ start: { line: 0, column: 2 }, end: { line: 0, column: 1 }, isBoxSelect: false });
+    const s3 = computeExtendSelection({ line: 0, column: 1 }, s2, { line: 0, column: 2 }); // back to anchor
+    expect(s3).toBeNull();
+  });
+
+  it('registers all 20 A-batch 3 official function codes with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['mv-prev-para', 30383, 'F_GOPREVPARAGRAPH'],
+      ['wheel-up', 30385, 'F_WHEELUP'],
+      ['wheel-down', 30386, 'F_WHEELDOWN'],
+      ['wheel-left', 30387, 'F_WHEELLEFT'],
+      ['wheel-right', 30388, 'F_WHEELRIGHT'],
+      ['wheel-page-up', 30389, 'F_WHEELPAGEUP'],
+      ['wheel-page-down', 30390, 'F_WHEELPAGEDOWN'],
+      ['wheel-page-left', 30391, 'F_WHEELPAGELEFT'],
+      ['wheel-page-right', 30392, 'F_WHEELPAGERIGHT'],
+      ['modify-line-next', 30393, 'F_MODIFYLINE_NEXT'],
+      ['modify-line-prev', 30394, 'F_MODIFYLINE_PREV'],
+      ['begin-sel', 30410, 'F_BEGIN_SEL'],
+      ['mv-up-sel', 30411, 'F_UP_SEL'],
+      ['mv-down-sel', 30412, 'F_DOWN_SEL'],
+      ['mv-left-sel', 30413, 'F_LEFT_SEL'],
+      ['mv-right-sel', 30414, 'F_RIGHT_SEL'],
+      ['mv-up2-sel', 30415, 'F_UP2_SEL'],
+      ['mv-down2-sel', 30416, 'F_DOWN2_SEL'],
+      ['mv-word-left-sel', 30420, 'F_WORDLEFT_SEL'],
+      ['mv-word-right-sel', 30421, 'F_WORDRIGHT_SEL'],
     ];
 
     for (const [webId, code, enumName] of expected) {

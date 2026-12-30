@@ -204,3 +204,50 @@ export function applyMoveHistoryAction(
   }
   return null;
 }
+
+export function computePrevParagraphCursor(buffer: TextBuffer, cursor: Position): Position {
+  const maxLine = Math.max(0, buffer.getLineCount() - 1);
+  let l = Math.max(0, Math.min(cursor.line, maxLine));
+  while (l > 0 && buffer.getLine(l).trim() !== '') l--;
+  while (l > 0 && buffer.getLine(l).trim() === '') l--;
+  while (l > 0 && buffer.getLine(l - 1).trim() !== '') l--;
+  return { line: l, column: 0 };
+}
+
+export function findModifiedLine(
+  buffer: TextBuffer,
+  currentLine: number,
+  direction: 'next' | 'prev'
+): number {
+  const total = buffer.getLineCount();
+  if (total === 0) return -1;
+  const cur = Math.max(0, Math.min(currentLine, total - 1));
+  if (direction === 'next') {
+    for (let i = cur + 1; i < total; i++) {
+      if (buffer.isLineModified(i)) return i;
+    }
+    for (let i = 0; i <= cur; i++) {
+      if (buffer.isLineModified(i)) return i;
+    }
+  } else {
+    for (let i = cur - 1; i >= 0; i--) {
+      if (buffer.isLineModified(i)) return i;
+    }
+    for (let i = total - 1; i >= cur; i--) {
+      if (buffer.isLineModified(i)) return i;
+    }
+  }
+  return -1;
+}
+
+export function computeExtendSelection(
+  currentCursor: Position,
+  currentSelection: SelectionRange | null,
+  nextCursor: Position
+): SelectionRange | null {
+  const anchor = currentSelection ? currentSelection.start : currentCursor;
+  if (anchor.line === nextCursor.line && anchor.column === nextCursor.column) {
+    return null;
+  }
+  return { start: { ...anchor }, end: { ...nextCursor }, isBoxSelect: false };
+}
