@@ -1,11 +1,12 @@
 # マクロ API 対応一覧（本家 Ver. 2.4.3 比較）
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`
-- 抽出定義数（英字・`_` 始まり）: **383** 名（同名実装: **164** 名 / **42.8%**、未実装: **219** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **389** 名（同名実装 **164/389 = 42.2%**）。
-- 残件内訳: A/B 候補 **186** 名（従来 A/B **108** + C2 移行 **78**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **8** 名
+- 抽出定義数（英字・`_` 始まり）: **383** 名（同名実装: **184** 名 / **48.0%**、未実装: **199** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **389** 名（同名実装 **184/389 = 47.3%**）。
+- 残件内訳: A/B 候補 **166** 名（従来 A/B **98** + C2 移行 **68**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **8** 名
 - 到達可能上限（C1 を除いた最大同名数）: **358 / 383 名（93.5%）**（C3 も見送り維持時は **350 / 383**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
+- タブ・ウィンドウ操作系の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。タブを閉じる全 API（`FileClose` / `WinClose` / `WinCloseAll` / `GroupClose` / `TabCloseOther` / `TabCloseLeft` / `TabCloseRight`）は必ず既存の保存確認ダイアログ（`SaveConfirmDialog`）を経由し、未保存内容を無確認で破棄しない。`SplitWinV`=`F_SPLIT_V`（上下分割トグル）・`SplitWinH`=`F_SPLIT_H`（左右分割トグル）・`SplitWinVH`=`F_SPLIT_VH`（縦横4分割トグル）は本家定義に準拠。`WindowList` は専用の一覧ポップアップダイアログが未実装のため見送り。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
@@ -16,13 +17,13 @@
 
 | 本家 API 名 | 機能コード (`F_*`) | 状態 |
 | :--- | :--- | :--- |
-| `FileNew` | `F_FILENEW` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileNew` | `F_FILENEW` | 実装済み |
 | `FileOpen` | `F_FILEOPEN` | C3(方針判断が必要): 任意パスのファイル読込（File System Access/UX・セキュリティ方針要検討） |
 | `FileSave` | `F_FILESAVE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `FileSaveAll` | `F_FILESAVEALL` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `FileSaveAsDialog` | `F_FILESAVEAS_DIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `FileSaveAs` | `F_FILESAVEAS` | C3(方針判断が必要): 任意パスへのファイル書込（セキュリティ方針要検討） |
-| `FileClose` | `F_FILECLOSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileClose` | `F_FILECLOSE` | 実装済み |
 | `FileCloseOpen` | `F_FILECLOSE_OPEN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `FileReopen` | `F_FILE_REOPEN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `FileReopenSJIS` | `F_FILE_REOPEN_SJIS` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
@@ -245,11 +246,11 @@
 | `ChgmodEOL` | `F_CHGMOD_EOL` | 未実装 |
 | `CancelMode` | `F_CANCEL_MODE` | 実装済み |
 | `ExecExternalMacro` | `F_EXECEXTMACRO` | C3(方針判断が必要): 外部マクロの読込・実行（隔離/確認UI方針要検討） |
-| `ShowToolbar` | `F_SHOWTOOLBAR` | 未実装 |
-| `ShowFunckey` | `F_SHOWFUNCKEY` | 未実装 |
-| `ShowTab` | `F_SHOWTAB` | 未実装 |
-| `ShowStatusbar` | `F_SHOWSTATUSBAR` | 未実装 |
-| `ShowMiniMap` | `F_SHOWMINIMAP` | 未実装 |
+| `ShowToolbar` | `F_SHOWTOOLBAR` | 実装済み |
+| `ShowFunckey` | `F_SHOWFUNCKEY` | 実装済み |
+| `ShowTab` | `F_SHOWTAB` | 実装済み |
+| `ShowStatusbar` | `F_SHOWSTATUSBAR` | 実装済み |
+| `ShowMiniMap` | `F_SHOWMINIMAP` | 実装済み |
 | `TypeList` | `F_TYPE_LIST` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `ChangeType` | `F_CHANGETYPE` | 未実装 |
 | `OptionType` | `F_OPTION_TYPE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
@@ -288,19 +289,19 @@
 | `CustMenu22` | `F_CUSTMENU_22` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `CustMenu23` | `F_CUSTMENU_23` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `CustMenu24` | `F_CUSTMENU_24` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `SplitWinV` | `F_SPLIT_V` | 未実装 |
-| `SplitWinH` | `F_SPLIT_H` | 未実装 |
-| `SplitWinVH` | `F_SPLIT_VH` | 未実装 |
+| `SplitWinV` | `F_SPLIT_V` | 実装済み |
+| `SplitWinH` | `F_SPLIT_H` | 実装済み |
+| `SplitWinVH` | `F_SPLIT_VH` | 実装済み |
 | `WinMaximize` | `F_WINMAXIMIZE` | C1(本当に不可能): OSウィンドウ最大化制御はブラウザ仕様上不可 |
 | `WinMinimize` | `F_WINMINIMIZE` | C1(本当に不可能): OSウィンドウ最小化制御はブラウザ仕様上不可 |
 | `WinRestore` | `F_WINRESTORE` | C1(本当に不可能): OSウィンドウ復元制御はブラウザ仕様上不可 |
-| `WinClose` | `F_WINCLOSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `WinCloseAll` | `F_WIN_CLOSEALL` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `WinClose` | `F_WINCLOSE` | 実装済み |
+| `WinCloseAll` | `F_WIN_CLOSEALL` | 実装済み |
 | `CascadeWin` | `F_CASCADE` | 未実装 |
 | `TileWinV` | `F_TILE_V` | 未実装 |
 | `TileWinH` | `F_TILE_H` | 未実装 |
-| `NextWindow` | `F_NEXTWINDOW` | 未実装 |
-| `PrevWindow` | `F_PREVWINDOW` | 未実装 |
+| `NextWindow` | `F_NEXTWINDOW` | 実装済み |
+| `PrevWindow` | `F_PREVWINDOW` | 実装済み |
 | `WindowList` | `F_WINLIST` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `MaximizeV` | `F_MAXIMIZE_V` | C1(本当に不可能): OSウィンドウ縦最大化はブラウザ仕様上不可 |
 | `MaximizeH` | `F_MAXIMIZE_H` | C1(本当に不可能): OSウィンドウ横最大化はブラウザ仕様上不可 |
@@ -309,17 +310,17 @@
 | `ActivateWinOutput` | `F_WIN_OUTPUT` | C1(本当に不可能): 外部アウトプットウィンドウ切替は不可 |
 | `TraceOut` | `F_TRACEOUT` | 実装済み |
 | `WindowTopMost` | `F_TOPMOST` | C1(本当に不可能): 最前面固定はブラウザ仕様上不可 |
-| `GroupClose` | `F_GROUPCLOSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `GroupClose` | `F_GROUPCLOSE` | 実装済み |
 | `NextGroup` | `F_NEXTGROUP` | 未実装 |
 | `PrevGroup` | `F_PREVGROUP` | 未実装 |
-| `TabMoveRight` | `F_TAB_MOVERIGHT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `TabMoveLeft` | `F_TAB_MOVELEFT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `TabMoveRight` | `F_TAB_MOVERIGHT` | 実装済み |
+| `TabMoveLeft` | `F_TAB_MOVELEFT` | 実装済み |
 | `TabSeparate` | `F_TAB_SEPARATE` | C1(本当に不可能): タブの別OSプロセス分離は不可 |
 | `TabJointNext` | `F_TAB_JOINTNEXT` | C1(本当に不可能): 別OSウィンドウとのタブ結合は不可 |
 | `TabJointPrev` | `F_TAB_JOINTPREV` | C1(本当に不可能): 別OSウィンドウとのタブ結合は不可 |
-| `TabCloseOther` | `F_TAB_CLOSEOTHER` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `TabCloseLeft` | `F_TAB_CLOSELEFT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `TabCloseRight` | `F_TAB_CLOSERIGHT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `TabCloseOther` | `F_TAB_CLOSEOTHER` | 実装済み |
+| `TabCloseLeft` | `F_TAB_CLOSELEFT` | 実装済み |
+| `TabCloseRight` | `F_TAB_CLOSERIGHT` | 実装済み |
 | `Complete` | `F_HOKAN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `ToggleKeyHelpSearch` | `F_TOGGLE_KEY_SEARCH` | 未実装 |
 | `HelpContents` | `F_HELP_CONTENTS` | C1(本当に不可能): Win32 .chm ヘルプ表示はブラウザ仕様上不可 |

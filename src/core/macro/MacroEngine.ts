@@ -37,6 +37,28 @@ function prevUtf16CharStep(lineText: string, col: number): number {
   return 1;
 }
 
+export type MacroTabWindowAction =
+  | 'FileNew'
+  | 'FileClose'
+  | 'WinClose'
+  | 'WinCloseAll'
+  | 'GroupClose'
+  | 'TabMoveRight'
+  | 'TabMoveLeft'
+  | 'TabCloseOther'
+  | 'TabCloseLeft'
+  | 'TabCloseRight'
+  | 'NextWindow'
+  | 'PrevWindow'
+  | 'SplitWinV'
+  | 'SplitWinH'
+  | 'SplitWinVH'
+  | 'ShowToolbar'
+  | 'ShowFunckey'
+  | 'ShowTab'
+  | 'ShowStatusbar'
+  | 'ShowMiniMap';
+
 export interface MacroContext {
   buffer: TextBuffer;
   cursor: Position;
@@ -64,6 +86,7 @@ export interface MacroContext {
   onScrollCursorLine?: (mode: 'top' | 'center' | 'bottom') => void;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
+  onTabWindowAction?: (action: MacroTabWindowAction) => void;
 }
 
 export interface MacroExecutionOptions {
@@ -162,6 +185,26 @@ export type MacroOp =
   | { type: 'CurLineCenter' }
   | { type: 'CurLineBottom' }
   | { type: 'StatusMsg'; text: string; flag?: number }
+  | { type: 'FileNew' }
+  | { type: 'FileClose' }
+  | { type: 'WinClose' }
+  | { type: 'WinCloseAll' }
+  | { type: 'GroupClose' }
+  | { type: 'TabMoveRight' }
+  | { type: 'TabMoveLeft' }
+  | { type: 'TabCloseOther' }
+  | { type: 'TabCloseLeft' }
+  | { type: 'TabCloseRight' }
+  | { type: 'NextWindow' }
+  | { type: 'PrevWindow' }
+  | { type: 'SplitWinV' }
+  | { type: 'SplitWinH' }
+  | { type: 'SplitWinVH' }
+  | { type: 'ShowToolbar' }
+  | { type: 'ShowFunckey' }
+  | { type: 'ShowTab' }
+  | { type: 'ShowStatusbar' }
+  | { type: 'ShowMiniMap' }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -297,6 +340,26 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'CurLineTop',
   'CurLineCenter',
   'CurLineBottom',
+  'FileNew',
+  'FileClose',
+  'WinClose',
+  'WinCloseAll',
+  'GroupClose',
+  'TabMoveRight',
+  'TabMoveLeft',
+  'TabCloseOther',
+  'TabCloseLeft',
+  'TabCloseRight',
+  'NextWindow',
+  'PrevWindow',
+  'SplitWinV',
+  'SplitWinH',
+  'SplitWinVH',
+  'ShowToolbar',
+  'ShowFunckey',
+  'ShowTab',
+  'ShowStatusbar',
+  'ShowMiniMap',
   'Copy',
   'CopyCRLF',
   'CopyAddCRLF',
@@ -1785,6 +1848,29 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       }
       case 'StatusMsg': {
         context.onStatusMessage?.(op.text, op.flag);
+        break;
+      }
+      case 'FileNew':
+      case 'FileClose':
+      case 'WinClose':
+      case 'WinCloseAll':
+      case 'GroupClose':
+      case 'TabMoveRight':
+      case 'TabMoveLeft':
+      case 'TabCloseOther':
+      case 'TabCloseLeft':
+      case 'TabCloseRight':
+      case 'NextWindow':
+      case 'PrevWindow':
+      case 'SplitWinV':
+      case 'SplitWinH':
+      case 'SplitWinVH':
+      case 'ShowToolbar':
+      case 'ShowFunckey':
+      case 'ShowTab':
+      case 'ShowStatusbar':
+      case 'ShowMiniMap': {
+        context.onTabWindowAction?.(op.type);
         break;
       }
       case 'CancelMode': {
@@ -3420,6 +3506,66 @@ export function buildMacroWorkerSource(): string {
       CurLineBottom: function () {
         pushOp({ type: 'CurLineBottom' });
       },
+      FileNew: function () {
+        pushOp({ type: 'FileNew' });
+      },
+      FileClose: function () {
+        pushOp({ type: 'FileClose' });
+      },
+      WinClose: function () {
+        pushOp({ type: 'WinClose' });
+      },
+      WinCloseAll: function () {
+        pushOp({ type: 'WinCloseAll' });
+      },
+      GroupClose: function () {
+        pushOp({ type: 'GroupClose' });
+      },
+      TabMoveRight: function () {
+        pushOp({ type: 'TabMoveRight' });
+      },
+      TabMoveLeft: function () {
+        pushOp({ type: 'TabMoveLeft' });
+      },
+      TabCloseOther: function () {
+        pushOp({ type: 'TabCloseOther' });
+      },
+      TabCloseLeft: function () {
+        pushOp({ type: 'TabCloseLeft' });
+      },
+      TabCloseRight: function () {
+        pushOp({ type: 'TabCloseRight' });
+      },
+      NextWindow: function () {
+        pushOp({ type: 'NextWindow' });
+      },
+      PrevWindow: function () {
+        pushOp({ type: 'PrevWindow' });
+      },
+      SplitWinV: function () {
+        pushOp({ type: 'SplitWinV' });
+      },
+      SplitWinH: function () {
+        pushOp({ type: 'SplitWinH' });
+      },
+      SplitWinVH: function () {
+        pushOp({ type: 'SplitWinVH' });
+      },
+      ShowToolbar: function () {
+        pushOp({ type: 'ShowToolbar' });
+      },
+      ShowFunckey: function () {
+        pushOp({ type: 'ShowFunckey' });
+      },
+      ShowTab: function () {
+        pushOp({ type: 'ShowTab' });
+      },
+      ShowStatusbar: function () {
+        pushOp({ type: 'ShowStatusbar' });
+      },
+      ShowMiniMap: function () {
+        pushOp({ type: 'ShowMiniMap' });
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -3828,6 +3974,10 @@ export function buildMacroWorkerSource(): string {
     'LineColumnToIndex', 'LineIndexToColumn',
     'GetViewLines', 'GetViewColumns', 'GetViewTop',
     'CurLineTop', 'CurLineCenter', 'CurLineBottom', 'StatusMsg',
+    'FileNew', 'FileClose', 'WinClose', 'WinCloseAll', 'GroupClose',
+    'TabMoveRight', 'TabMoveLeft', 'TabCloseOther', 'TabCloseLeft', 'TabCloseRight',
+    'NextWindow', 'PrevWindow', 'SplitWinV', 'SplitWinH', 'SplitWinVH',
+    'ShowToolbar', 'ShowFunckey', 'ShowTab', 'ShowStatusbar', 'ShowMiniMap',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',

@@ -3353,9 +3353,8 @@ export const App: React.FC = () => {
     restoreEditorFocus();
   };
 
-  // 他のタブをすべて閉じる (Win32 3択保存確認対応)
-  const handleCloseOtherTabs = async (keepId: string) => {
-    const targets = tabs.filter((t) => t.id !== keepId);
+  // 指定条件に一致するタブをまとめて閉じる (Win32 3択保存確認対応・未保存内容は無確認で破棄しない)
+  const handleCloseTabsByTargets = async (targets: TabDoc[], keepId: string) => {
     if (targets.length === 0) return;
 
     const dirtyTabs = targets.filter((t) => t.isModified);
@@ -3387,18 +3386,39 @@ export const App: React.FC = () => {
       }
     }
 
+    const targetIds = new Set(targets.map((t) => t.id));
     targets.forEach((t) => {
       PlatformService.clearAutoSave(t.id);
       void FileHandleStore.removeTabHandle(t.id);
     });
 
-    setTabs((prev) => prev.filter((t) => t.id === keepId));
+    setTabs((prev) => prev.filter((t) => !targetIds.has(t.id)));
     setActiveTabId(keepId);
     const kept = tabs.find((t) => t.id === keepId);
     if (kept) {
       setActiveTypeId(kept.typeSettingId || detectTypeFromFilename(kept.title, kept.buffer.getText()));
     }
     restoreEditorFocus();
+  };
+
+  // 他のタブをすべて閉じる (Win32 3択保存確認対応)
+  const handleCloseOtherTabs = async (keepId: string) => {
+    const targets = tabs.filter((t) => t.id !== keepId);
+    await handleCloseTabsByTargets(targets, keepId);
+  };
+
+  // 左のタブをすべて閉じる (Win32 3択保存確認対応)
+  const handleCloseLeftTabs = async (keepId: string) => {
+    const idx = tabs.findIndex((t) => t.id === keepId);
+    if (idx <= 0) return;
+    await handleCloseTabsByTargets(tabs.slice(0, idx), keepId);
+  };
+
+  // 右のタブをすべて閉じる (Win32 3択保存確認対応)
+  const handleCloseRightTabs = async (keepId: string) => {
+    const idx = tabs.findIndex((t) => t.id === keepId);
+    if (idx < 0 || idx >= tabs.length - 1) return;
+    await handleCloseTabsByTargets(tabs.slice(idx + 1), keepId);
   };
 
   // タブ並び替え (Drag and Drop)
@@ -4267,6 +4287,145 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timerId);
   }, []);
 
+  // マクロのタブ・ウィンドウ操作を最新クロージャで実行する ref（useEffect 内で更新）
+  const macroTabWindowHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroTabWindowAction) => void>(() => {});
+  useEffect(() => {
+    macroTabWindowHandlerRef.current = (action) => {
+      switch (action) {
+        case 'FileNew':
+          handleNew();
+          break;
+        case 'FileClose':
+          handleCloseTab(activeTabId, false, tabs.length > 1 ? () => handleNew() : undefined);
+          break;
+        case 'WinClose':
+          handleCloseTab(activeTabId);
+          break;
+        case 'WinCloseAll':
+        case 'GroupClose':
+          void handleCloseAllTabs();
+          break;
+        case 'TabCloseOther':
+          void handleCloseOtherTabs(activeTabId);
+          break;
+        case 'TabCloseLeft':
+          void handleCloseLeftTabs(activeTabId);
+          break;
+        case 'TabCloseRight':
+          void handleCloseRightTabs(activeTabId);
+          break;
+        case 'TabMoveRight': {
+          const idx = tabs.findIndex((t) => t.id === activeTabId);
+          if (idx >= 0 && idx < tabs.length - 1) {
+            handleReorderTabs(idx, idx + 1);
+          }
+          break;
+        }
+        case 'TabMoveLeft': {
+          const idx = tabs.findIndex((t) => t.id === activeTabId);
+          if (idx > 0) {
+            handleReorderTabs(idx, idx - 1);
+          }
+          break;
+        }
+        case 'NextWindow': {
+          if (tabs.length > 1) {
+            const idx = tabs.findIndex((t) => t.id === activeTabId);
+            const next = tabs[(idx + 1) % tabs.length];
+            setActiveTabId(next.id);
+            setActiveTypeId(next.typeSettingId || detectTypeFromFilename(next.title, next.buffer.getText()));
+          }
+          break;
+        }
+        case 'PrevWindow': {
+          if (tabs.length > 1) {
+            const idx = tabs.findIndex((t) => t.id === activeTabId);
+            const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+            setActiveTabId(prev.id);
+            setActiveTypeId(prev.typeSettingId || detectTypeFromFilename(prev.title, prev.buffer.getText()));
+          }
+          break;
+        }
+        case 'SplitWinV':
+          // 本家 F_SPLIT_V = 上下分割トグル
+          setSplitMode((prev) => (prev === 'horizontal' ? 'none' : 'horizontal'));
+          break;
+        case 'SplitWinH':
+          // 本家 F_SPLIT_H = 左右分割トグル
+          setSplitMode((prev) => (prev === 'vertical' ? 'none' : 'vertical'));
+          break;
+        case 'SplitWinVH':
+          // 本家 F_SPLIT_VH = 縦横4分割トグル
+          setSplitMode((prev) => (prev === 'quad' ? 'none' : 'quad'));
+          break;
+        case 'ShowToolbar':
+          setCommonSettings((prev) => {
+            const nextShow = !prev.toolbar.showToolbar;
+            const updated = {
+              ...prev,
+              window: { ...prev.window, showToolbar: nextShow },
+              toolbar: { ...prev.toolbar, showToolbar: nextShow },
+            };
+            try {
+              localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          break;
+        case 'ShowFunckey':
+          setCommonSettings((prev) => {
+            const curShow =
+              prev.functionKey?.showFunctionKey !== false &&
+              prev.window.showFunctionKey !== false;
+            const nextShow = !curShow;
+            const updated = {
+              ...prev,
+              window: { ...prev.window, showFunctionKey: nextShow },
+              functionKey: {
+                ...prev.functionKey,
+                showFunctionKey: nextShow,
+                position: prev.functionKey?.position || prev.window.fnKeyPosition || 'bottom',
+              },
+            };
+            try {
+              localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          break;
+        case 'ShowTab':
+          setCommonSettings((prev) => {
+            const updated = {
+              ...prev,
+              tabbar: { ...prev.tabbar, showTabbar: !prev.tabbar.showTabbar },
+            };
+            try {
+              localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          break;
+        case 'ShowStatusbar':
+          setCommonSettings((prev) => {
+            const nextShow = !prev.statusbar.showStatusbar;
+            const updated = {
+              ...prev,
+              window: { ...prev.window, showStatusbar: nextShow },
+              statusbar: { ...prev.statusbar, showStatusbar: nextShow },
+            };
+            try {
+              localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          break;
+        case 'ShowMiniMap':
+          setShowMiniMap((prev) => !prev);
+          break;
+      }
+    };
+  });
+
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
     if (currentDoc.isReadOnly) {
@@ -4327,6 +4486,9 @@ export const App: React.FC = () => {
                 : item
             )
           );
+        },
+        onTabWindowAction: (action) => {
+          macroTabWindowHandlerRef.current(action);
         },
         clipboardText,
         setClipboardText: (txt) => {
