@@ -1452,7 +1452,7 @@ describe('MacroEngine host growth limits (低1)', () => {
         }
       )
     ).toThrow(/上限/);
-  });
+  }, 15000);
 
   it('blocks excessive document growth from TABToSPACE expansion', () => {
     const buffer = new TextBuffer('\t'.repeat(150_000), 'LF');

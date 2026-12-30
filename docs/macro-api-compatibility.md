@@ -1,17 +1,17 @@
 # マクロ API 対応一覧（本家 Ver. 2.4.3 比較）
 
-- 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`
-- 抽出定義数（英字・`_` 始まり）: **383** 名（同名実装: **204** 名 / **53.3%**、未実装: **179** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **389** 名（同名実装 **204/389 = 52.4%**）。
-- 残件内訳: A/B 候補 **146** 名（従来 A/B **96** + C2 移行 **50**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **8** 名
-- 到達可能上限（C1 を除いた最大同名数）: **358 / 383 名（93.5%）**（C3 も見送り維持時は **350 / 383**）
+- 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **203** 名 / **53.6%**、未実装: **176** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **203/385 = 52.7%**）。
+- 残件内訳: A/B 候補 **145** 名（従来 A/B **95** + C2 移行 **50**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル操作系の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル保存・開き直しを伴う操作はホスト側で非同期に起動されるため、マクロ内の後続操作を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog`）を必ず経由する。
   - **閉じる系 7 API / `FileCloseOpen`**: 未保存内容を無確認で破棄しない。キャンセル時は処理を中断して元文書を保持する。
   - **`FileSave` / `FileSaveAll` / `FileSaveAsDialog`**: `fileHandle` がない文書では既存の保存ダイアログ／ダウンロード保存にフォールバックし、`FileSaveAll` は途中キャンセル・未完了で即中断してステータス通知する。`FileSaveAsDialog` はダイアログ表示までが対象（任意パス指定の `FileSaveAs` は C3 未実装維持）。
   - **`FileReopen*`（9 API）**: `readSourceBytesForDoc` で元ファイルまたは保存済み原バイト列（`rawBytes`）のみを再デコードし、現在テキストの再エンコードによる見せかけ開き直しは行わない。元データが無い場合は本文を保持しステータス通知する。
-  - **`Print` / `PrintDialog`**: 本家 `v2.4.3` `CSMacroMgr.cpp` L70 では `PrintDialog` はコメントアウトされている。ブラウザ制約によりサイレント直接印刷は不可のため、いずれも `window.print()`（ブラウザ印刷ダイアログ）を起動する。
-  - **`Browse`**: 同一オリジン Blob URL を使わず、既存の隔離 `<iframe sandbox>` プレビュー（`HtmlPreviewDialog`）を開く。
+  - **`Print` / `PrintDialog`**: `PrintDialog` は本家 `v2.4.3` `CSMacroMgr.cpp` L70 コメントアウトのため**集計外の互換別名**として保持。ブラウザ制約によりサイレント直接印刷は不可のため、いずれも `window.print()`（ブラウザ印刷ダイアログ）を起動する。
+  - **`Browse`**: ブラウザの関連付けアプリ起動や `file://` 相対パス参照は不可のため、アプリ内隔離 `<iframe sandbox>` プレビュー（`HtmlPreviewDialog`）による代替。非 HTML（`.txt` 等）は完全エスケープ＋スクリプト禁止 CSP でプレーンテキスト表示する。
   - **`ViewMode` / `ReadOnly`**: 本家 `CSMacroMgr.cpp` L79–80 のとおり双方とも `F_VIEWMODE` のトグル動作。ビューモード中は編集コマンド・マクロ編集を停止する。
 
 ## 凡例
@@ -24,7 +24,7 @@
 | 本家 API 名 | 機能コード (`F_*`) | 状態 |
 | :--- | :--- | :--- |
 | `FileNew` | `F_FILENEW` | 実装済み |
-| `FileOpen` | `F_FILEOPEN` | C3(方針判断が必要): 任意パスのファイル読込（File System Access/UX・セキュリティ方針要検討） |
+| `FileOpen` | `F_FILEOPEN2` | C3(方針判断が必要): 任意パスのファイル読込（File System Access/UX・セキュリティ方針要検討） |
 | `FileSave` | `F_FILESAVE` | 実装済み |
 | `FileSaveAll` | `F_FILESAVEALL` | 実装済み |
 | `FileSaveAsDialog` | `F_FILESAVEAS_DIALOG` | 実装済み |
@@ -42,12 +42,9 @@
 | `FileReopenCESU8` | `F_FILE_REOPEN_CESU8` | 実装済み |
 | `FileReopenUTF7` | `F_FILE_REOPEN_UTF7` | C1(本当に不可能): UTF-7は標準API/ライブラリ非対応かつセキュリティ制約 |
 | `Print` | `F_PRINT` | 実装済み |
-| `PrintDialog` | `F_PRINT_DIALOG` | 実装済み |
 | `PrintPreview` | `F_PRINT_PREVIEW` | 実装済み |
 | `PrintPageSetup` | `F_PRINT_PAGESETUP` | 実装済み |
 | `OpenHfromtoC` | `F_OPEN_HfromtoC` | C3(方針判断が必要): 兄弟ファイルの自動探索・オープン（ブラウザ権限・UX方針要検討） |
-| `OpenHHpp` | `F_OPEN_HHPP` | C3(方針判断が必要): 同名ヘッダー探索・オープン（同上） |
-| `OpenCCpp` | `F_OPEN_CCPP` | C3(方針判断が必要): 同名ソース探索・オープン（同上） |
 | `ActivateSQLPLUS` | `F_ACTIVATE_SQLPLUS` | C1(本当に不可能): 外部プロセス(SQL*Plus)起動・制御はブラウザ仕様上不可 |
 | `ExecSQLPLUS` | `F_PLSQL_COMPILE_ON_SQLPLUS` | C1(本当に不可能): 外部プロセス(SQL*Plus)実行はブラウザ仕様上不可 |
 | `Browse` | `F_BROWSE` | 実装済み |
@@ -79,7 +76,6 @@
 | `UnindentTab` | `F_UNINDENT_TAB` | 実装済み |
 | `IndentSpace` | `F_INDENT_SPACE` | 実装済み |
 | `UnindentSpace` | `F_UNINDENT_SPACE` | 実装済み |
-| `WordReference` | `F_WORDSREFERENCE` | 未実装 |
 | `LTrim` | `F_LTRIM` | 実装済み |
 | `RTrim` | `F_RTRIM` | 実装済み |
 | `SortAsc` | `F_SORT_ASC` | 実装済み |

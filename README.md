@@ -69,7 +69,7 @@ HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input
   * 純粋なコマンド列（`.mac` の `S_InsText` / `Editor.Down` 等）は `eval` / `Function` を使わず安全に解釈実行します。
   * 任意の JavaScript 構文を含むマクロは、別オリジン隔離された `sandbox="allow-scripts"` iframe（`allow-same-origin` 無効）＋ CSP（`default-src 'none'; connect-src 'none'`）＋ Web Worker 内でタイムアウト（5秒）・操作回数上限（10,000回）・挿入文字数上限（1回10万文字／合計100万文字）付きで実行され、アプリの `localStorage` や外部ネットワークにはアクセスできません。
   * 外部設定 JSON インポート時にはマクロ登録を自動取り込みせず除外し、登録済み・外部マクロの実行前には確認ダイアログを表示します。
-  * マクロ API は主要コマンドのみ対応しており（本家 `v2.4.3` `CSMacroMgr.cpp` 英字・`_` 始まり 383 名中 同名実装 204 名 / 53.3%、未実装 179 名［うち A/B 候補 146・C1 不可能 25・C3 方針判断必要 8］。数字始まり 6 名を含めた 389 名基準では 52.4%。一覧は `docs/macro-api-compatibility.md`）、本家の全コマンドを網羅しているわけではありません。
+  * マクロ API は主要コマンドのみ対応しており（本家 `v2.4.3` `CSMacroMgr.cpp` の有効定義のうち英字・`_` 始まり 379 名中 同名実装 203 名 / 53.6%、未実装 176 名［うち A/B 候補 145・C1 不可能 25・C3 方針判断必要 6］。数字始まり 6 名を含めた 385 名基準では 52.7%。`PrintDialog` は本家 `CSMacroMgr.cpp` L70 コメントアウトのため集計外の互換別名。一覧は `docs/macro-api-compatibility.md`）、本家の全コマンドを網羅しているわけではありません。
 * **外部コマンド実行ダイアログ**:
   * ブラウザ上では OS シェルコマンドや任意 JavaScript を実行せず、内蔵ユーティリティ（`echo`, `date`, `iso`, `uuid`, `json`, `base64`/`unbase64`, `urlencode`/`urldecode`）および安全な算術式パーサー（`eval` / `Function` 不使用）のみ評価します。
 * **HTMLブラウズ（Ctrl+B）**:
