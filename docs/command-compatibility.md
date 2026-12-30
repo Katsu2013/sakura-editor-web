@@ -4,12 +4,12 @@
 - 再集計コマンド: `node scripts/gen_command_doc.js <path/to/Funccode_x.hsrc>`（または `SAKURA_FUNCCODE_HSRC` 環境変数）
 
 ## 集計サマリー
-- `src/core/config/CommandList.ts`（`ALL_COMMANDS`）登録数: **151** 件（重複なし）
-- `src/App.tsx`（`handleExecuteCommand`）実コマンドグループ数: **151** 件（case ラベル総数 **186**、別名統合済み）
+- `src/core/config/CommandList.ts`（`ALL_COMMANDS`）登録数: **171** 件（重複なし）
+- `src/App.tsx`（`handleExecuteCommand`）実コマンドグループ数: **171** 件（case ラベル総数 **206**、別名統合済み）
 - 双方向差分: `CommandList` にあり未実装 = **0** 件 / `handleExecuteCommand` にあり一覧未掲載 = **0** 件
 - 本家 `Funccode_x.hsrc`（`30000..32767`）非コメント定義: **366** 件（ユニークコード **364**、範囲マーカー **5** 件を除く実コマンド **361** 件 / ユニーク **361**）
-- `SakuraFunctionCodes.ts` 登録: 合計 **152** 件（本家域 `30000..32767` 一致 **140** 件 / Web 版独自 `60000+` **12** 件）
-- 本家実コマンド **361** 件に対する機能コード表未登録: **221** 件（A: **171** / B: **16** / C1: **27** / C3: **7**）
+- `SakuraFunctionCodes.ts` 登録: 合計 **172** 件（本家域 `30000..32767` 一致 **160** 件 / Web 版独自 `60000+` **12** 件）
+- 本家実コマンド **361** 件に対する機能コード表未登録: **201** 件（A: **151** / B: **16** / C1: **27** / C3: **7**）
 
 ## 分母・集計差分の説明
 
@@ -25,42 +25,22 @@
 ### 2. `SakuraFunctionCodes.ts` の本家域一致（`115` → `122`、差 7 件）の理由
 - 旧 `gen_command_doc.js` は `/\\b(F_[A-Za-z0-9_]+)\\b[^0-9]*(\\d{5})/g` と「`enumName` の後に `code` がある」前提で抽出していました。
 - 実際の `SakuraFunctionCodes.ts` は `{ webId: '...', code: 30101, enumName: 'F_FILENEW', ... }` のように **`code` が `enumName` より前** に並ぶため、各行の `enumName` を **次の行の `code`** と誤ってペアリングしていました。
-- その 1 行ずれにより、Web 版独自（`60001..60012`）エントリ直前や末尾にあった本家域エントリ **12 件** が漏れ／誤分類され、逆に本家域エントリ直前にあった Web 版独自エントリ **5 件** が本家域に誤計上された結果、`122 - 12 + 5 = 115` 件と表示されていました（構造を正しく読む正規表現へ修正済み、実測 **140** 件＋独自 **12** 件＝合計 **152** 件）。
+- その 1 行ずれにより、Web 版独自（`60001..60012`）エントリ直前や末尾にあった本家域エントリ **12 件** が漏れ／誤分類され、逆に本家域エントリ直前にあった Web 版独自エントリ **5 件** が本家域に誤計上された結果、`122 - 12 + 5 = 115` 件と表示されていました（構造を正しく読む正規表現へ修正済み、実測 **160** 件＋独自 **12** 件＝合計 **172** 件）。
 
 ## 未実装の本家コマンド分類（A / B / C1 / C3）
 | 分類 | 意味 | 件数 |
 | :--- | :--- | ---: |
-| **A** | 配線・UI 追加で可能（既存処理／MacroEngine／ダイアログあり） | **171** |
+| **A** | 配線・UI 追加で可能（既存処理／MacroEngine／ダイアログあり） | **151** |
 | **B** | 機能自体の新規実装が必要 | **16** |
 | **C1** | ブラウザ制約で本当に不可能 | **27** |
 | **C3** | セキュリティ・UX の方針判断が必要 | **7** |
-| 合計 | 未登録の本家実コマンド | **221** |
+| 合計 | 未登録の本家実コマンド | **201** |
 
-### A（配線・UI追加で可能） — 171 件
+### A（配線・UI追加で可能） — 151 件
 | 機能コード | 数値 | 本家説明 | 理由 |
 | :--- | ---: | :--- | :--- |
 | `F_WCHAR` | 30200 | 文字入力 | 引数（WCHAR c）必須のため引数なし単体コマンドとしては見送り（マクロ Char で対応済み） |
 | `F_IME_CHAR` | 30201 | 全角文字入力 | 引数（WORD c）必須のため引数なし単体コマンドとしては見送り（IME 入力経路で処理） |
-| `F_DOWN` | 30312 | カーソル下移動 | EditorView / MacroEngine に既存のカーソル移動を機能コード表へ配線可能 |
-| `F_LEFT` | 30313 | カーソル左移動 | EditorView / MacroEngine に既存のカーソル移動を機能コード表へ配線可能 |
-| `F_RIGHT` | 30314 | カーソル右移動 | EditorView / MacroEngine に既存のカーソル移動を機能コード表へ配線可能 |
-| `F_UP2` | 30315 | カーソル上移動(２行ごと) | 既存のカーソル上移動（2行単位）への配線で対応可能 |
-| `F_DOWN2` | 30316 | カーソル下移動(２行ごと) | 既存のカーソル下移動（2行単位）への配線で対応可能 |
-| `F_WORDLEFT` | 30320 | 単語の左端に移動 | EditorView / MacroEngine に既存の単語左移動を配線可能 |
-| `F_WORDRIGHT` | 30321 | 単語の右端に移動 | EditorView / MacroEngine に既存の単語右移動を配線可能 |
-| `F_HalfPageUp` | 30340 | 半ページアップ | 既存のページ移動処理（半ページ分）への配線で対応可能 |
-| `F_HalfPageDown` | 30341 | 半ページダウン | 既存のページ移動処理（半ページ分）への配線で対応可能 |
-| `F_1PageUp` | 30342 | １ページアップ | EditorView / MacroEngine に既存の1ページ移動を配線可能 |
-| `F_1PageDown` | 30343 | １ページダウン | EditorView / MacroEngine に既存の1ページ移動を配線可能 |
-| `F_CURLINECENTER` | 30360 | カーソル行をウィンドウ中央へ | MacroEngine / EditorView のスクロール要求に既存のため配線可能 |
-| `F_CURLINETOP` | 30361 | カーソル行をウィンドウ上部へ | MacroEngine / EditorView のスクロール要求に既存のため配線可能 |
-| `F_CURLINEBOTTOM` | 30362 | カーソル行をウィンドウ下部へ | MacroEngine / EditorView のスクロール要求に既存のため配線可能 |
-| `F_JUMPHIST_PREV` | 30370 | 移動履歴: 前へ | MacroEngine の移動履歴（MoveHistPrev）と既存のため配線可能 |
-| `F_JUMPHIST_NEXT` | 30371 | 移動履歴: 次へ | MacroEngine の移動履歴（MoveHistNext）と既存のため配線可能 |
-| `F_JUMPHIST_SET` | 30372 | 現在位置を移動履歴に登録 | MacroEngine の移動履歴（MoveHistSet）と既存のため配線可能 |
-| `F_WndScrollDown` | 30380 | テキストを１行下へスクロール | MacroEngine / EditorView のスクロール要求に既存のため配線可能 |
-| `F_WndScrollUp` | 30381 | テキストを１行上へスクロール | MacroEngine / EditorView のスクロール要求に既存のため配線可能 |
-| `F_GONEXTPARAGRAPH` | 30382 | 次の段落へ | MacroEngine に既存の段落移動（GoNextPara）を配線可能 |
 | `F_GOPREVPARAGRAPH` | 30383 | 前の段落へ | MacroEngine に既存の段落移動（GoPrevPara）を配線可能 |
 | `F_WHEELUP` | 30385 | ホイールアップ | MacroEngine / EditorView のホイールスクロール処理に既存のため配線可能 |
 | `F_WHEELDOWN` | 30386 | ホイールダウン | MacroEngine / EditorView のホイールスクロール処理に既存のため配線可能 |
@@ -279,10 +259,10 @@
 | ファイル | 30 |
 | 編集 | 37 |
 | 変換 | 16 |
-| 検索 | 32 |
+| 検索 | 47 |
 | ツール | 7 |
 | 設定 | 12 |
-| ウィンドウ | 14 |
+| ウィンドウ | 19 |
 | ヘルプ | 3 |
 
 ## 実行可能コマンド一覧（`ALL_COMMANDS`）
@@ -439,3 +419,23 @@
 | `indent-space` | 編集 | SPACEインデント |
 | `unindent-space` | 編集 | 逆SPACEインデント |
 | `mv-up` | 検索 | カーソル上移動 |
+| `mv-down` | 検索 | カーソル下移動 |
+| `mv-left` | 検索 | カーソル左移動 |
+| `mv-right` | 検索 | カーソル右移動 |
+| `mv-up2` | 検索 | カーソル上移動(２行ごと) |
+| `mv-down2` | 検索 | カーソル下移動(２行ごと) |
+| `mv-word-left` | 検索 | 単語の左端に移動 |
+| `mv-word-right` | 検索 | 単語の右端に移動 |
+| `mv-half-page-up` | 検索 | 半ページアップ |
+| `mv-half-page-down` | 検索 | 半ページダウン |
+| `mv-page-up` | 検索 | １ページアップ |
+| `mv-page-down` | 検索 | １ページダウン |
+| `cur-line-center` | ウィンドウ | カーソル行をウィンドウ中央へ |
+| `cur-line-top` | ウィンドウ | カーソル行をウィンドウ上部へ |
+| `cur-line-bottom` | ウィンドウ | カーソル行をウィンドウ下部へ |
+| `move-hist-prev` | 検索 | 移動履歴: 前へ |
+| `move-hist-next` | 検索 | 移動履歴: 次へ |
+| `move-hist-set` | 検索 | 現在位置を移動履歴に登録 |
+| `wnd-scroll-down` | ウィンドウ | テキストを１行下へスクロール |
+| `wnd-scroll-up` | ウィンドウ | テキストを１行上へスクロール |
+| `mv-next-para` | 検索 | 次の段落へ |

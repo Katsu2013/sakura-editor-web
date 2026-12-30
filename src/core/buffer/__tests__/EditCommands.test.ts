@@ -9,6 +9,14 @@ import {
   computeUnindentSpaceRemovals,
   applyUnindentSpace,
   computeMoveUpCursor,
+  computeMoveDownCursor,
+  computeMoveLeftCursor,
+  computeMoveRightCursor,
+  computeWordLeftCursor,
+  computeWordRightCursor,
+  computePageStepLines,
+  computeNextParagraphCursor,
+  applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -106,6 +114,80 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(140);
+    expect(officialCodes.length).toBe(160);
+  });
+
+  it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
+    const buf = new TextBuffer('alpha beta\nhi\n\npara two\nline5', 'LF');
+
+    // F_DOWN / F_UP2 / F_DOWN2
+    expect(computeMoveDownCursor(buf, { line: 0, column: 8 })).toEqual({ line: 1, column: 2 });
+    expect(computeMoveDownCursor(buf, { line: 0, column: 3 }, 2)).toEqual({ line: 2, column: 0 });
+    expect(computeMoveDownCursor(buf, { line: 4, column: 1 }, -2)).toEqual({ line: 2, column: 0 });
+
+    // F_LEFT / F_RIGHT across line boundaries
+    expect(computeMoveLeftCursor(buf, { line: 0, column: 0 })).toEqual({ line: 0, column: 0 });
+    expect(computeMoveLeftCursor(buf, { line: 1, column: 0 })).toEqual({ line: 0, column: 10 });
+    expect(computeMoveRightCursor(buf, { line: 1, column: 2 })).toEqual({ line: 2, column: 0 });
+    expect(computeMoveRightCursor(buf, { line: 4, column: 5 })).toEqual({ line: 4, column: 5 });
+
+    // F_WORDLEFT / F_WORDRIGHT
+    expect(computeWordLeftCursor(buf, { line: 0, column: 8 })).toEqual({ line: 0, column: 6 });
+    expect(computeWordLeftCursor(buf, { line: 0, column: 6 })).toEqual({ line: 0, column: 0 });
+    expect(computeWordRightCursor(buf, { line: 0, column: 0 })).toEqual({ line: 0, column: 6 });
+    expect(computeWordRightCursor(buf, { line: 0, column: 6 })).toEqual({ line: 0, column: 10 });
+
+    // F_HalfPage* / F_1Page*
+    expect(computePageStepLines(0, true)).toBe(12);
+    expect(computePageStepLines(0, false)).toBe(25);
+    expect(computePageStepLines(40, true)).toBe(20);
+    expect(computePageStepLines(40, false)).toBe(40);
+
+    // F_GONEXTPARAGRAPH
+    expect(computeNextParagraphCursor(buf, { line: 0, column: 2 })).toEqual({ line: 3, column: 0 });
+    expect(computeNextParagraphCursor(buf, { line: 3, column: 1 })).toEqual({ line: 4, column: 0 });
+
+    // F_JUMPHIST_SET / PREV / NEXT
+    const hist: { items: Array<{ line: number; column: number }>; index: number } = { items: [], index: -1 };
+    expect(applyMoveHistoryAction(hist, 'prev', { line: 0, column: 0 })).toBeNull();
+    applyMoveHistoryAction(hist, 'set', { line: 1, column: 2 });
+    applyMoveHistoryAction(hist, 'set', { line: 3, column: 4 });
+    expect(applyMoveHistoryAction(hist, 'prev', { line: 3, column: 4 })).toEqual({ line: 1, column: 2 });
+    expect(applyMoveHistoryAction(hist, 'prev', { line: 1, column: 2 })).toBeNull();
+    expect(applyMoveHistoryAction(hist, 'next', { line: 1, column: 2 })).toEqual({ line: 3, column: 4 });
+    expect(applyMoveHistoryAction(hist, 'next', { line: 3, column: 4 })).toBeNull();
+  });
+
+  it('registers all 20 A-batch 2 official function codes with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['mv-down', 30312, 'F_DOWN'],
+      ['mv-left', 30313, 'F_LEFT'],
+      ['mv-right', 30314, 'F_RIGHT'],
+      ['mv-up2', 30315, 'F_UP2'],
+      ['mv-down2', 30316, 'F_DOWN2'],
+      ['mv-word-left', 30320, 'F_WORDLEFT'],
+      ['mv-word-right', 30321, 'F_WORDRIGHT'],
+      ['mv-half-page-up', 30340, 'F_HalfPageUp'],
+      ['mv-half-page-down', 30341, 'F_HalfPageDown'],
+      ['mv-page-up', 30342, 'F_1PageUp'],
+      ['mv-page-down', 30343, 'F_1PageDown'],
+      ['cur-line-center', 30360, 'F_CURLINECENTER'],
+      ['cur-line-top', 30361, 'F_CURLINETOP'],
+      ['cur-line-bottom', 30362, 'F_CURLINEBOTTOM'],
+      ['move-hist-prev', 30370, 'F_JUMPHIST_PREV'],
+      ['move-hist-next', 30371, 'F_JUMPHIST_NEXT'],
+      ['move-hist-set', 30372, 'F_JUMPHIST_SET'],
+      ['wnd-scroll-down', 30380, 'F_WndScrollDown'],
+      ['wnd-scroll-up', 30381, 'F_WndScrollUp'],
+      ['mv-next-para', 30382, 'F_GONEXTPARAGRAPH'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
   });
 });

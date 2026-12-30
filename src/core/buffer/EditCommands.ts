@@ -113,3 +113,94 @@ export function computeMoveUpCursor(buffer: TextBuffer, cursor: Position): Posit
   const lineLen = buffer.getLine(targetLine)?.length ?? 0;
   return { line: targetLine, column: Math.min(cursor.column, lineLen) };
 }
+
+export function computeMoveDownCursor(buffer: TextBuffer, cursor: Position, deltaLines = 1): Position {
+  const maxLine = Math.max(0, buffer.getLineCount() - 1);
+  const targetLine = Math.max(0, Math.min(maxLine, cursor.line + deltaLines));
+  const lineLen = buffer.getLine(targetLine)?.length ?? 0;
+  return { line: targetLine, column: Math.min(cursor.column, lineLen) };
+}
+
+export function computeMoveLeftCursor(buffer: TextBuffer, cursor: Position): Position {
+  if (cursor.column > 0) {
+    return { line: cursor.line, column: cursor.column - 1 };
+  }
+  if (cursor.line > 0) {
+    const prevLine = cursor.line - 1;
+    return { line: prevLine, column: buffer.getLine(prevLine)?.length ?? 0 };
+  }
+  return { line: 0, column: 0 };
+}
+
+export function computeMoveRightCursor(buffer: TextBuffer, cursor: Position): Position {
+  const lineLen = buffer.getLine(cursor.line)?.length ?? 0;
+  if (cursor.column < lineLen) {
+    return { line: cursor.line, column: cursor.column + 1 };
+  }
+  const maxLine = Math.max(0, buffer.getLineCount() - 1);
+  if (cursor.line < maxLine) {
+    return { line: cursor.line + 1, column: 0 };
+  }
+  return { line: cursor.line, column: lineLen };
+}
+
+export function computeWordLeftCursor(buffer: TextBuffer, cursor: Position): Position {
+  const lineText = buffer.getLine(cursor.line) ?? '';
+  let col = Math.max(0, Math.min(cursor.column, lineText.length));
+  if (col > 0) {
+    col--;
+    while (col > 0 && !WORD_CHAR_RE.test(lineText[col])) col--;
+    while (col > 0 && WORD_CHAR_RE.test(lineText[col - 1])) col--;
+  }
+  return { line: cursor.line, column: col };
+}
+
+export function computeWordRightCursor(buffer: TextBuffer, cursor: Position): Position {
+  const lineText = buffer.getLine(cursor.line) ?? '';
+  let col = Math.max(0, Math.min(cursor.column, lineText.length));
+  if (col < lineText.length) {
+    col++;
+    while (col < lineText.length && WORD_CHAR_RE.test(lineText[col])) col++;
+    while (col < lineText.length && !WORD_CHAR_RE.test(lineText[col])) col++;
+  }
+  return { line: cursor.line, column: col };
+}
+
+export function computePageStepLines(viewLines: number, isHalf: boolean): number {
+  const base = viewLines > 0 ? viewLines : 25;
+  return isHalf ? Math.max(1, Math.floor(base / 2)) : Math.max(1, base);
+}
+
+export function computeNextParagraphCursor(buffer: TextBuffer, cursor: Position): Position {
+  const maxLine = Math.max(0, buffer.getLineCount() - 1);
+  let l = Math.max(0, Math.min(cursor.line, maxLine));
+  while (l < maxLine && buffer.getLine(l).trim() !== '') l++;
+  while (l < maxLine && buffer.getLine(l).trim() === '') l++;
+  return { line: l, column: 0 };
+}
+
+export function applyMoveHistoryAction(
+  hist: { items: Position[]; index: number },
+  action: 'set' | 'prev' | 'next',
+  currentCursor: Position
+): Position | null {
+  if (action === 'set') {
+    hist.items = hist.items.slice(0, hist.index + 1);
+    hist.items.push({ ...currentCursor });
+    if (hist.items.length > 100) hist.items.shift();
+    hist.index = hist.items.length - 1;
+    return null;
+  }
+  if (action === 'prev') {
+    if (hist.index > 0) {
+      hist.index -= 1;
+      return { ...hist.items[hist.index] };
+    }
+    return null;
+  }
+  if (hist.index >= 0 && hist.index < hist.items.length - 1) {
+    hist.index += 1;
+    return { ...hist.items[hist.index] };
+  }
+  return null;
+}
