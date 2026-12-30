@@ -129,8 +129,8 @@ const CLASSIFY = {
   F_OPEN_POWERSHELL_AS_ADMIN: { cat: 'C1', reason: '管理者権限 PowerShell 起動はブラウザセキュリティ上不可能' },
 
   // === 編集系 ===
-  F_WCHAR: { cat: 'A', reason: '既存の文字入力処理／マクロ Char と同じ配線で対応可能' },
-  F_IME_CHAR: { cat: 'A', reason: '既存の IME／文字入力処理への配線で対応可能' },
+  F_WCHAR: { cat: 'A', reason: '引数（WCHAR c）必須のため引数なし単体コマンドとしては見送り（マクロ Char で対応済み）' },
+  F_IME_CHAR: { cat: 'A', reason: '引数（WORD c）必須のため引数なし単体コマンドとしては見送り（IME 入力経路で処理）' },
   F_WordCut: { cat: 'A', reason: '既存の単語範囲取得と切り取り処理の組合せ配線で対応可能' },
   F_LineCutToStart: { cat: 'A', reason: '既存の行頭までの削除＋コピー処理への配線で対応可能' },
   F_LineDeleteToStart: { cat: 'A', reason: '既存の行頭までの削除処理への配線で対応可能' },

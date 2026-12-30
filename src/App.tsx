@@ -1,6 +1,16 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { TextBuffer } from './core/buffer/TextBuffer';
 import { UndoManager } from './core/buffer/UndoManager';
+import {
+  applyIndentSpace,
+  applyUnindentSpace,
+  computeCutLineRange,
+  computeMoveUpCursor,
+  computeTargetLineRange,
+  computeUnindentSpaceRemovals,
+  getLineCutStartRange,
+  getWordRangeAtCursor,
+} from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
 import { LineMap } from './core/layout/LineMap';
 import { CharEncoding } from './core/encoding/CharEncoding';
@@ -5440,6 +5450,164 @@ export const App: React.FC = () => {
       case 'bm-invert': handleInvertBookmarks(); setBookmarkVersion((v) => v + 1); break;
       case 'bm-delete': handleDeleteBookmarkedLines(); setBookmarkVersion((v) => v + 1); break;
       case 'ro-revert': handleRevertDocument(); break;
+      case 'save-as-path': handleSave(true); break;
+      case 'open-dropdown': setIsHistoryOpen(true); break;
+      case 'ro-sjis': void handleReopenWithEncoding('Shift_JIS'); break;
+      case 'ro-jis': void handleReopenWithEncoding('ISO-2022-JP'); break;
+      case 'ro-euc': void handleReopenWithEncoding('EUC-JP'); break;
+      case 'ro-unicode': void handleReopenWithEncoding('UTF-16LE'); break;
+      case 'ro-utf8': void handleReopenWithEncoding('UTF-8'); break;
+      case 'ro-unicode-be': void handleReopenWithEncoding('UTF-16BE'); break;
+      case 'ro-cesu8': void handleReopenWithEncoding('CESU-8'); break;
+      case 'ro-latin1': void handleReopenWithEncoding('Latin1'); break;
+      case 'exit-all-editors': void handleCloseAllTabs(); break;
+      case 'word-cut': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        const wordInfo = getWordRangeAtCursor(currentDoc.buffer.getLine(activeCursor.line), activeCursor.column);
+        if (!wordInfo) break;
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できないため切り取りを中止しました');
+          break;
+        }
+        const targetDocId = currentDoc.id;
+        const targetBuffer = currentDoc.buffer;
+        const expectedVersion = targetBuffer.getVersion();
+        const targetLine = activeCursor.line;
+        void navigator.clipboard.writeText(wordInfo.text).then(() => {
+          const latestDoc = tabsRef.current.find((t) => t.id === targetDocId);
+          if (!latestDoc || latestDoc.isReadOnly || latestDoc.buffer !== targetBuffer || targetBuffer.getVersion() !== expectedVersion) {
+            return;
+          }
+          pushUndoState();
+          targetBuffer.deleteRange({
+            start: { line: targetLine, column: wordInfo.start },
+            end: { line: targetLine, column: wordInfo.end },
+            isBoxSelect: false,
+          });
+          if (isRecordingMacro) macroRecorderRef.current.record('S_WordCut(0);');
+          setActivePaneState({ cursor: { line: targetLine, column: wordInfo.start }, selection: null, isModified: true });
+        }).catch(() => {
+          showStatusNotification('クリップボードへの書き込みに失敗したため本文は削除されませんでした');
+        });
+        break;
+      }
+      case 'line-cut-to-start': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        const cutInfo = getLineCutStartRange(currentDoc.buffer.getLine(activeCursor.line), activeCursor.column);
+        if (!cutInfo) break;
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できないため切り取りを中止しました');
+          break;
+        }
+        const targetDocId = currentDoc.id;
+        const targetBuffer = currentDoc.buffer;
+        const expectedVersion = targetBuffer.getVersion();
+        const targetLine = activeCursor.line;
+        void navigator.clipboard.writeText(cutInfo.text).then(() => {
+          const latestDoc = tabsRef.current.find((t) => t.id === targetDocId);
+          if (!latestDoc || latestDoc.isReadOnly || latestDoc.buffer !== targetBuffer || targetBuffer.getVersion() !== expectedVersion) {
+            return;
+          }
+          pushUndoState();
+          targetBuffer.deleteRange({
+            start: { line: targetLine, column: cutInfo.start },
+            end: { line: targetLine, column: cutInfo.end },
+            isBoxSelect: false,
+          });
+          if (isRecordingMacro) macroRecorderRef.current.record('S_LineCutToStart(0);');
+          setActivePaneState({ cursor: { line: targetLine, column: 0 }, selection: null, isModified: true });
+        }).catch(() => {
+          showStatusNotification('クリップボードへの書き込みに失敗したため本文は削除されませんでした');
+        });
+        break;
+      }
+      case 'line-del-to-start': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        const delInfo = getLineCutStartRange(currentDoc.buffer.getLine(activeCursor.line), activeCursor.column);
+        if (!delInfo) break;
+        pushUndoState();
+        currentDoc.buffer.deleteRange({
+          start: { line: activeCursor.line, column: delInfo.start },
+          end: { line: activeCursor.line, column: delInfo.end },
+          isBoxSelect: false,
+        });
+        if (isRecordingMacro) macroRecorderRef.current.record('S_LineDeleteToStart(0);');
+        setActivePaneState({ cursor: { line: activeCursor.line, column: 0 }, selection: null, isModified: true });
+        break;
+      }
+      case 'cut-line': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showStatusNotification('クリップボードへの書き込み API が利用できないため切り取りを中止しました');
+          break;
+        }
+        const targetDocId = currentDoc.id;
+        const targetBuffer = currentDoc.buffer;
+        const expectedVersion = targetBuffer.getVersion();
+        const cutLineInfo = computeCutLineRange(targetBuffer, activeCursor.line);
+        const targetLine = activeCursor.line;
+        void navigator.clipboard.writeText(cutLineInfo.text).then(() => {
+          const latestDoc = tabsRef.current.find((t) => t.id === targetDocId);
+          if (!latestDoc || latestDoc.isReadOnly || latestDoc.buffer !== targetBuffer || targetBuffer.getVersion() !== expectedVersion) {
+            return;
+          }
+          pushUndoState();
+          targetBuffer.deleteRange(cutLineInfo.range);
+          latestDoc.bookmarkManager.adjustForLineEdit(targetLine, 1, 0);
+          const nextLine = Math.min(cutLineInfo.nextLine, Math.max(0, targetBuffer.getLineCount() - 1));
+          if (isRecordingMacro) macroRecorderRef.current.record('S_CutLine(0);');
+          setActivePaneState({ cursor: { line: nextLine, column: 0 }, selection: null, isModified: true });
+        }).catch(() => {
+          showStatusNotification('クリップボードへの書き込みに失敗したため本文は削除されませんでした');
+        });
+        break;
+      }
+      case 'indent-space': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        const { startLine, endLine } = computeTargetLineRange(activeCursor, activeSelection);
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        pushUndoState();
+        applyIndentSpace(currentDoc.buffer, startLine, endLine, tabSize);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_IndentSpace(0);');
+        updateCurrentDoc((d) => ({ ...d, isModified: true }));
+        break;
+      }
+      case 'unindent-space': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        const { startLine, endLine } = computeTargetLineRange(activeCursor, activeSelection);
+        const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
+        const removals = computeUnindentSpaceRemovals(currentDoc.buffer, startLine, endLine, tabSize);
+        if (removals.length === 0) break;
+        pushUndoState();
+        applyUnindentSpace(currentDoc.buffer, removals);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_UnindentSpace(0);');
+        updateCurrentDoc((d) => ({ ...d, isModified: true }));
+        break;
+      }
+      case 'mv-up': {
+        const nextPos = computeMoveUpCursor(currentDoc.buffer, activeCursor);
+        if (isRecordingMacro) macroRecorderRef.current.record('S_Up(0);');
+        setActivePaneState({ cursor: nextPos, selection: null });
+        break;
+      }
       case 'grep':
       case 'search-grep': openGrepDialog(false); break;
       case 'jump':
