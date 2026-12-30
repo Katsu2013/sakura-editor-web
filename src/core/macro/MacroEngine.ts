@@ -312,6 +312,9 @@ export interface MacroContext {
   onMoveHistAction?: (action: 'prev' | 'next' | 'set') => void;
   onOpenCustMenu?: (menuIndex: number) => void;
   onYesNoBox?: (message: string) => Promise<boolean> | boolean;
+  onOkCancelBox?: (message: string) => Promise<boolean> | boolean;
+  onInputBox?: (message: string, defaultValue: string, maxLen: number) => Promise<string | null> | string | null;
+  onCreateMenu?: (posFlag: number, items: Array<{ label: string; isSeparator: boolean; index1Based: number }>) => Promise<number> | number;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
@@ -621,6 +624,10 @@ export const DEFAULT_MACRO_DIALOG_WAIT_MS = 120_000;
 export const MAX_MACRO_DIALOGS_PER_RUN = 20;
 export const MACRO_DIALOG_YES = 6; // Win32 IDYES
 export const MACRO_DIALOG_NO = 7;  // Win32 IDNO
+export const MACRO_DIALOG_OK = 1;  // Win32 IDOK
+export const MACRO_DIALOG_CANCEL = 2; // Win32 IDCANCEL
+export const MAX_MACRO_INPUT_UTF8_BYTES = 16_384;
+export const MACRO_DIALOG_SAB_BYTES = 12 + MAX_MACRO_INPUT_UTF8_BYTES;
 export const MAX_MACRO_RECURSION_DEPTH = 5;
 export const DEFAULT_MAX_MACRO_OPS = 10000;
 export const MAX_MACRO_SCRIPT_LENGTH = 200_000;
@@ -3203,7 +3210,10 @@ export function buildMacroWorkerSource(): string {
 
   function createVirtualEditor(snapshot, maxOps, maxTextPerOp, maxTotalInsertedChars, dialogSab, dialogWaitMs) {
     var dialogView = (dialogSab && typeof Int32Array !== 'undefined' && typeof Atomics !== 'undefined')
-      ? new Int32Array(dialogSab)
+      ? new Int32Array(dialogSab, 0, 3)
+      : null;
+    var dialogBytes = (dialogSab && typeof Uint8Array !== 'undefined')
+      ? new Uint8Array(dialogSab, 12)
       : null;
     var lines = Array.isArray(snapshot.lines) && snapshot.lines.length > 0 ? snapshot.lines.slice() : [''];
     var cursor = { line: snapshot.cursor.line || 0, column: snapshot.cursor.column || 0 };
@@ -5399,6 +5409,64 @@ export function buildMacroWorkerSource(): string {
         }
         return Atomics.load(dialogView, 1) === 6 ? 6 : 7;
       },
+      OkCancelBox: function (msg) {
+        if (!dialogView) {
+          throw new Error('OkCancelBox はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        Atomics.store(dialogView, 1, 2); // 既定/タイムアウト時は IDCANCEL (2)
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({ kind: 'dialog_okcancel', message: String(msg === undefined ? '' : msg) });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out') {
+          return 2; // IDCANCEL
+        }
+        return Atomics.load(dialogView, 1) === 1 ? 1 : 2;
+      },
+      InputBox: function (msg, defaultVal, maxLen) {
+        if (!dialogView || !dialogBytes) {
+          throw new Error('InputBox はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        var rawMax = maxLen === undefined ? 1024 : Math.floor(Number(maxLen));
+        var limit = Number.isFinite(rawMax) && rawMax > 0 ? Math.min(4096, rawMax) : 1024;
+        Atomics.store(dialogView, 1, 0); // 既定/キャンセル
+        Atomics.store(dialogView, 2, 0);
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({
+          kind: 'dialog_input',
+          message: String(msg === undefined ? '' : msg),
+          defaultValue: String(defaultVal === undefined ? '' : defaultVal),
+          maxLen: limit
+        });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out' || Atomics.load(dialogView, 1) !== 1) {
+          return '';
+        }
+        var byteLen = Math.max(0, Math.min(dialogBytes.length, Atomics.load(dialogView, 2)));
+        if (byteLen === 0) return '';
+        var copy = new Uint8Array(byteLen);
+        copy.set(dialogBytes.subarray(0, byteLen));
+        return new TextDecoder('utf-8', { fatal: false }).decode(copy);
+      },
+      CreateMenu: function (posFlag, itemsCsv) {
+        if (!dialogView) {
+          throw new Error('CreateMenu はこの環境では利用できません（SharedArrayBuffer / crossOriginIsolated が無効です）。');
+        }
+        var csv = String(itemsCsv === undefined ? '' : itemsCsv);
+        if (!csv) return 0;
+        Atomics.store(dialogView, 1, 0); // 既定/キャンセル時は 0
+        Atomics.store(dialogView, 0, 0);
+        self.postMessage({
+          kind: 'dialog_menu',
+          posFlag: Math.floor(Number(posFlag) || 0),
+          itemsCsv: csv
+        });
+        var waitRes = Atomics.wait(dialogView, 0, 0, dialogWaitMs || 120000);
+        if (waitRes === 'timed-out') {
+          return 0;
+        }
+        var idx = Atomics.load(dialogView, 1);
+        return idx > 0 ? idx : 0;
+      },
       ErrorMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       WarnMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       TraceOut: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); }
@@ -5472,7 +5540,7 @@ export function buildMacroWorkerSource(): string {
     'BookmarkSet', 'BookmarkNext', 'BookmarkPrev', 'BookmarkReset',
     'GetSelectedString', 'IsTextSelected', 'GetSelectLineFrom', 'GetSelectColmFrom', 'GetSelectColumnFrom', 'GetSelectLineTo', 'GetSelectColmTo', 'GetSelectColumnTo', 'IsInsMode', 'IsPossibleUndo', 'IsPossibleRedo', 'GetLineStr', 'GetLineData', 'GetLineCount',
     'GetFilename', 'GetLineCode', 'GetCharCode', 'ExpandParameter',
-    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'YesNoBox', 'ErrorMsg', 'WarnMsg', 'TraceOut'
+    'Jump', 'MoveCursor', 'Undo', 'Redo', 'ReDraw', 'MessageBox', 'InfoMsg', 'YesNoBox', 'OkCancelBox', 'InputBox', 'CreateMenu', 'ErrorMsg', 'WarnMsg', 'TraceOut'
   ];
 
   self.onmessage = function (ev) {
@@ -5557,8 +5625,28 @@ export function buildMacroSandboxIframeHtml(token: string): string {
       activeUrl = url;
 
       worker.onmessage = function (wEv) {
-        if (wEv.data && wEv.data.kind === 'dialog_yesno') {
-          parent.postMessage({ token: TOKEN, kind: 'dialog_yesno', message: String(wEv.data.message || '') }, '*');
+        var k = wEv.data && wEv.data.kind;
+        if (k === 'dialog_yesno' || k === 'dialog_okcancel') {
+          parent.postMessage({ token: TOKEN, kind: k, message: String(wEv.data.message || '') }, '*');
+          return;
+        }
+        if (k === 'dialog_input') {
+          parent.postMessage({
+            token: TOKEN,
+            kind: 'dialog_input',
+            message: String(wEv.data.message || ''),
+            defaultValue: String(wEv.data.defaultValue || ''),
+            maxLen: Number(wEv.data.maxLen) || 1024
+          }, '*');
+          return;
+        }
+        if (k === 'dialog_menu') {
+          parent.postMessage({
+            token: TOKEN,
+            kind: 'dialog_menu',
+            posFlag: Number(wEv.data.posFlag) || 0,
+            itemsCsv: String(wEv.data.itemsCsv || '')
+          }, '*');
           return;
         }
         terminateActiveWorker();
@@ -5773,8 +5861,9 @@ export class MacroEngine {
       const sabSupported =
         typeof SharedArrayBuffer !== 'undefined' &&
         (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
-      const dialogSab = sabSupported ? new SharedArrayBuffer(8) : null;
-      const dialogView = dialogSab ? new Int32Array(dialogSab) : null;
+      const dialogSab = sabSupported ? new SharedArrayBuffer(MACRO_DIALOG_SAB_BYTES) : null;
+      const dialogView = dialogSab ? new Int32Array(dialogSab, 0, 3) : null;
+      const dialogBytes = dialogSab ? new Uint8Array(dialogSab, 12) : null;
       let dialogCount = 0;
       let timer: ReturnType<typeof setTimeout> | null = null;
       let dialogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -5853,7 +5942,14 @@ export class MacroEngine {
           return;
         }
 
-        if (data.kind === 'dialog_yesno' && dialogView) {
+        if (
+          (data.kind === 'dialog_yesno' ||
+            data.kind === 'dialog_okcancel' ||
+            data.kind === 'dialog_input' ||
+            data.kind === 'dialog_menu') &&
+          dialogView &&
+          dialogBytes
+        ) {
           dialogCount += 1;
           if (dialogCount > MAX_MACRO_DIALOGS_PER_RUN) {
             try {
@@ -5870,29 +5966,111 @@ export class MacroEngine {
             timer = null;
           }
           let dialogDone = false;
-          const wakeWorker = (code: number) => {
+          const wakeWorker = (code: number, byteLen: number = 0) => {
             if (dialogDone || settled) return;
             dialogDone = true;
             if (dialogTimer !== null) {
               clearTimeout(dialogTimer);
               dialogTimer = null;
             }
+            Atomics.store(dialogView, 2, byteLen);
             Atomics.store(dialogView, 1, code);
             Atomics.store(dialogView, 0, 1);
             Atomics.notify(dialogView, 0, 1);
             armExecTimeout();
           };
-          dialogTimer = setTimeout(() => wakeWorker(MACRO_DIALOG_NO), DEFAULT_MACRO_DIALOG_WAIT_MS);
-          const askFn = context.onYesNoBox;
-          Promise.resolve(
-            askFn
-              ? askFn(String(data.message ?? ''))
-              : (typeof window.confirm === 'function' ? window.confirm(String(data.message ?? '')) : false)
-          ).then(
-            (yes) => wakeWorker(yes ? MACRO_DIALOG_YES : MACRO_DIALOG_NO),
-            () => wakeWorker(MACRO_DIALOG_NO)
-          );
-          return;
+
+          if (data.kind === 'dialog_yesno') {
+            dialogTimer = setTimeout(() => wakeWorker(MACRO_DIALOG_NO), DEFAULT_MACRO_DIALOG_WAIT_MS);
+            const askFn = context.onYesNoBox;
+            Promise.resolve(
+              askFn
+                ? askFn(String(data.message ?? ''))
+                : (typeof window.confirm === 'function' ? window.confirm(String(data.message ?? '')) : false)
+            ).then(
+              (yes) => wakeWorker(yes ? MACRO_DIALOG_YES : MACRO_DIALOG_NO),
+              () => wakeWorker(MACRO_DIALOG_NO)
+            );
+            return;
+          }
+
+          if (data.kind === 'dialog_okcancel') {
+            dialogTimer = setTimeout(() => wakeWorker(MACRO_DIALOG_CANCEL), DEFAULT_MACRO_DIALOG_WAIT_MS);
+            const askFn = context.onOkCancelBox;
+            Promise.resolve(
+              askFn
+                ? askFn(String(data.message ?? ''))
+                : (typeof window.confirm === 'function' ? window.confirm(String(data.message ?? '')) : false)
+            ).then(
+              (ok) => wakeWorker(ok ? MACRO_DIALOG_OK : MACRO_DIALOG_CANCEL),
+              () => wakeWorker(MACRO_DIALOG_CANCEL)
+            );
+            return;
+          }
+
+          if (data.kind === 'dialog_input') {
+            dialogTimer = setTimeout(() => wakeWorker(0, 0), DEFAULT_MACRO_DIALOG_WAIT_MS);
+            const msg = String(data.message ?? '');
+            const def = String(data.defaultValue ?? '');
+            const maxLen = Math.max(1, Math.min(4096, Number(data.maxLen) || 1024));
+            const askFn = context.onInputBox;
+            Promise.resolve(
+              askFn
+                ? askFn(msg, def, maxLen)
+                : (typeof window.prompt === 'function' ? window.prompt(msg, def) : null)
+            ).then(
+              (val) => {
+                if (val === null || val === undefined) {
+                  wakeWorker(0, 0);
+                  return;
+                }
+                const truncatedChars = Array.from(String(val)).slice(0, maxLen).join('');
+                const encoder = new TextEncoder();
+                let encoded = encoder.encode(truncatedChars);
+                if (encoded.length > dialogBytes.length) {
+                  // 文字境界を壊さず UTF-8 バッファ上限内へ切り詰め
+                  const chars = Array.from(truncatedChars);
+                  let lo = 0;
+                  let hi = chars.length;
+                  while (lo < hi) {
+                    const mid = Math.ceil((lo + hi) / 2);
+                    if (encoder.encode(chars.slice(0, mid).join('')).length <= dialogBytes.length) {
+                      lo = mid;
+                    } else {
+                      hi = mid - 1;
+                    }
+                  }
+                  encoded = encoder.encode(chars.slice(0, lo).join(''));
+                }
+                dialogBytes.set(encoded);
+                wakeWorker(1, encoded.length);
+              },
+              () => wakeWorker(0, 0)
+            );
+            return;
+          }
+
+          if (data.kind === 'dialog_menu') {
+            dialogTimer = setTimeout(() => wakeWorker(0), DEFAULT_MACRO_DIALOG_WAIT_MS);
+            const rawParts = String(data.itemsCsv ?? '').split(',');
+            let nextIdx = 1;
+            const parsedItems = rawParts.map((part) => {
+              const trimmed = part.trim();
+              if (!trimmed || trimmed === '-') {
+                return { label: '', isSeparator: true, index1Based: 0 };
+              }
+              return { label: trimmed, isSeparator: false, index1Based: nextIdx++ };
+            });
+            if (!parsedItems.some((it) => !it.isSeparator) || !context.onCreateMenu) {
+              wakeWorker(0);
+              return;
+            }
+            Promise.resolve(context.onCreateMenu(Number(data.posFlag) || 0, parsedItems)).then(
+              (selIdx) => wakeWorker(Number.isInteger(selIdx) && selIdx > 0 ? selIdx : 0),
+              () => wakeWorker(0)
+            );
+            return;
+          }
         }
 
         if (data.ok) {

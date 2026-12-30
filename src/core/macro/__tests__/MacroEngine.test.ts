@@ -6,6 +6,7 @@ import {
   buildMacroWorkerSource,
   formatSakuraMacroString,
   parseSafeCommandMacro,
+  MACRO_DIALOG_SAB_BYTES,
   decodeBase64ToText,
   decodeUuencodeToText,
   replayMacroOps,
@@ -2958,8 +2959,8 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     //    and subsequent InsText reflects the chosen branch (ordering guaranteed)
     if (typeof SharedArrayBuffer !== 'undefined') {
       const runWithAnswer = (answerCode: 6 | 7) => {
-        const sab = new SharedArrayBuffer(8);
-        const view = new Int32Array(sab);
+        const sab = new SharedArrayBuffer(MACRO_DIALOG_SAB_BYTES);
+        const view = new Int32Array(sab, 0, 3);
         const posted: Array<{ ok?: boolean; kind?: string; error?: string; ops?: unknown[] }> = [];
         const events: string[] = [];
         const origWait = Atomics.wait;
@@ -3013,6 +3014,111 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       expect(noRes.events).toEqual(['dialog', 'wait', 'done']);
       expect(noRes.posted[0].ok).toBe(true);
       expect(noRes.posted[0].ops).toEqual([{ type: 'InsText', text: 'NO_BRANCH' }]);
+    }
+  });
+
+  it('supports OkCancelBox, InputBox (UTF-8 multibyte/emoji), and CreateMenu synchronously via SharedArrayBuffer', () => {
+    const workerSrc = buildMacroWorkerSource();
+
+    // Non-SAB environment must fail explicitly for all 3 APIs
+    for (const callExpr of [
+      'Editor.OkCancelBox("ok?")',
+      'Editor.InputBox("prompt", "init", 50)',
+      'Editor.CreateMenu(1, "A,B")',
+    ]) {
+      const posted: Array<{ ok: boolean; error?: string }> = [];
+      const fakeSelf = {
+        postMessage: (msg: { ok: boolean; error?: string }) => posted.push(msg),
+        onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+      };
+      new Function('self', workerSrc)(fakeSelf);
+      fakeSelf.onmessage!({
+        data: {
+          script: callExpr,
+          snapshot: { lines: [''], cursor: { line: 0, column: 0 }, selection: null },
+          dialogSab: null,
+        },
+      });
+      expect(posted[0].ok).toBe(false);
+      expect(posted[0].error).toContain('SharedArrayBuffer');
+    }
+
+    if (typeof SharedArrayBuffer !== 'undefined') {
+      const runWithResponder = (
+        script: string,
+        onDialog: (msg: Record<string, unknown>, view: Int32Array, bytes: Uint8Array) => void
+      ) => {
+        const sab = new SharedArrayBuffer(MACRO_DIALOG_SAB_BYTES);
+        const view = new Int32Array(sab, 0, 3);
+        const bytes = new Uint8Array(sab, 12);
+        let lastDialog: Record<string, unknown> | null = null;
+        const events: string[] = [];
+        const posted: Array<{ ok?: boolean; ops?: unknown[]; error?: string }> = [];
+        const origWait = Atomics.wait;
+        Atomics.wait = ((arr: Int32Array) => {
+          events.push('wait');
+          if (lastDialog) onDialog(lastDialog, arr, bytes);
+          Atomics.store(arr, 0, 1);
+          return 'ok';
+        }) as unknown as typeof Atomics.wait;
+        try {
+          const fakeSelf = {
+            postMessage: (msg: Record<string, unknown>) => {
+              if (typeof msg.kind === 'string' && msg.kind.startsWith('dialog_')) {
+                events.push(msg.kind);
+                lastDialog = msg;
+                return;
+              }
+              events.push('done');
+              posted.push(msg as { ok?: boolean; ops?: unknown[]; error?: string });
+            },
+            onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+          };
+          new Function('self', workerSrc)(fakeSelf);
+          fakeSelf.onmessage!({
+            data: {
+              script,
+              snapshot: { lines: [''], cursor: { line: 0, column: 0 }, selection: null },
+              dialogSab: sab,
+            },
+          });
+          return { events, posted, view };
+        } finally {
+          Atomics.wait = origWait;
+        }
+      };
+
+      // OkCancelBox: 1=OK, 2=Cancel
+      const okRes = runWithResponder('Editor.InsText(Editor.OkCancelBox("go?") === 1 ? "OK" : "CANCEL");', (_m, v) => Atomics.store(v, 1, 1));
+      expect(okRes.events).toEqual(['dialog_okcancel', 'wait', 'done']);
+      expect(okRes.posted[0].ops).toEqual([{ type: 'InsText', text: 'OK' }]);
+
+      const cancelRes = runWithResponder('Editor.InsText(Editor.OkCancelBox("go?") === 1 ? "OK" : "CANCEL");', (_m, v) => Atomics.store(v, 1, 2));
+      expect(cancelRes.posted[0].ops).toEqual([{ type: 'InsText', text: 'CANCEL' }]);
+
+      // InputBox: Japanese + emoji UTF-8 round-trip, and cancel -> ""
+      const enc = new TextEncoder().encode('日本語😀test');
+      const inOk = runWithResponder('Editor.InsText(Editor.InputBox("name", "def", 50));', (_m, v, b) => {
+        b.set(enc);
+        Atomics.store(v, 2, enc.length);
+        Atomics.store(v, 1, 1);
+      });
+      expect(inOk.events).toEqual(['dialog_input', 'wait', 'done']);
+      expect(inOk.posted[0].ops).toEqual([{ type: 'InsText', text: '日本語😀test' }]);
+
+      const inCancel = runWithResponder('Editor.InsText(Editor.InputBox("name", "def", 50) === "" ? "CANCELED" : "HAS");', (_m, v) => {
+        Atomics.store(v, 2, 0);
+        Atomics.store(v, 1, 0);
+      });
+      expect(inCancel.posted[0].ops).toEqual([{ type: 'InsText', text: 'CANCELED' }]);
+
+      // CreateMenu: 1-based selected index, and cancel -> 0
+      const menuSel = runWithResponder('Editor.InsText("SEL:" + Editor.CreateMenu(1, "A,-,B,C"));', (_m, v) => Atomics.store(v, 1, 2));
+      expect(menuSel.events).toEqual(['dialog_menu', 'wait', 'done']);
+      expect(menuSel.posted[0].ops).toEqual([{ type: 'InsText', text: 'SEL:2' }]);
+
+      const menuCancel = runWithResponder('Editor.InsText("SEL:" + Editor.CreateMenu(1, "A,B"));', (_m, v) => Atomics.store(v, 1, 0));
+      expect(menuCancel.posted[0].ops).toEqual([{ type: 'InsText', text: 'SEL:0' }]);
     }
   });
 });
