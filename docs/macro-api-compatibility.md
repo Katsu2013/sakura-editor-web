@@ -1,51 +1,54 @@
 # マクロ API 対応一覧（本家 Ver. 2.4.3 比較）
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`
-- 抽出定義数（英字・`_` 始まり）: **383** 名（同名実装: **144** 名 / **37.6%**、未実装: **239** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **389** 名（同名実装 **144/389 = 37.0%**）。本表は JS 識別子として有効な **383** 名を基準分母としています（前回 `124` 時点では `124/383 = 32.4%`、`124/389 = 31.9%`）。
+- 抽出定義数（英字・`_` 始まり）: **383** 名（同名実装: **164** 名 / **42.8%**、未実装: **219** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **389** 名（同名実装 **164/389 = 42.2%**）。
+- 残件内訳: A/B 候補 **186** 名（従来 A/B **108** + C2 移行 **78**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **8** 名
+- 到達可能上限（C1 を除いた最大同名数）: **358 / 383 名（93.5%）**（C3 も見送り維持時は **350 / 383**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
-- 注記: `ChangeWrapColumn` / `ChangeWrapColm` はアクティブなタイプ別設定の `wrapConfig.wrapColumn` を更新するため、設定保存時は恒久反映されます。`StatusMsg` は既存のステータスバー通知（`showStatusNotification`）をそのまま利用し、一定時間で自動消去されます。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
-- `未実装`: 今後段階的に拡充候補（優先度 A/B）
-- `未対応(C: ...)`: ブラウザ・セキュリティ制約のため見送り（見せかけの成功は返さない）
+- `未実装`: 優先度 A/B 候補
+- `未実装(C2移行: ...)`: ホスト側配線・アプリ内 UI・隔離ストア等で本家と同等動作に代替可能な候補
+- `C1(本当に不可能)`: ブラウザ仕様・OS 制約により再現不可能なもの
+- `C3(方針判断が必要)`: セキュリティ方針・UX 判断を要するもの（未実装維持）
 
 | 本家 API 名 | 機能コード (`F_*`) | 状態 |
 | :--- | :--- | :--- |
-| `FileNew` | `F_FILENEW` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileOpen` | `F_FILEOPEN` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileSave` | `F_FILESAVE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileSaveAll` | `F_FILESAVEALL` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileSaveAsDialog` | `F_FILESAVEAS_DIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileSaveAs` | `F_FILESAVEAS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileClose` | `F_FILECLOSE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileCloseOpen` | `F_FILECLOSE_OPEN` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopen` | `F_FILE_REOPEN` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenSJIS` | `F_FILE_REOPEN_SJIS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenJIS` | `F_FILE_REOPEN_JIS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenEUC` | `F_FILE_REOPEN_EUC` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenLatin1` | `F_FILE_REOPEN_LATIN1` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenUNICODE` | `F_FILE_REOPEN_UNICODE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenUNICODEBE` | `F_FILE_REOPEN_UNICODEBE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenUTF8` | `F_FILE_REOPEN_UTF8` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenCESU8` | `F_FILE_REOPEN_CESU8` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileReopenUTF7` | `F_FILE_REOPEN_UTF7` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `Print` | `F_PRINT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `PrintDialog` | `F_PRINT_DIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `PrintPreview` | `F_PRINT_PREVIEW` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `PrintPageSetup` | `F_PRINT_PAGESETUP` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `OpenHfromtoC` | `F_OPEN_HfromtoC` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `OpenHHpp` | `F_OPEN_HHPP` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `OpenCCpp` | `F_OPEN_CCPP` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `ActivateSQLPLUS` | `F_ACTIVATE_SQLPLUS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `ExecSQLPLUS` | `F_PLSQL_COMPILE_ON_SQLPLUS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `Browse` | `F_BROWSE` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `FileNew` | `F_FILENEW` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileOpen` | `F_FILEOPEN` | C3(方針判断が必要): 任意パスのファイル読込（File System Access/UX・セキュリティ方針要検討） |
+| `FileSave` | `F_FILESAVE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileSaveAll` | `F_FILESAVEALL` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileSaveAsDialog` | `F_FILESAVEAS_DIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileSaveAs` | `F_FILESAVEAS` | C3(方針判断が必要): 任意パスへのファイル書込（セキュリティ方針要検討） |
+| `FileClose` | `F_FILECLOSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileCloseOpen` | `F_FILECLOSE_OPEN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopen` | `F_FILE_REOPEN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenSJIS` | `F_FILE_REOPEN_SJIS` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenJIS` | `F_FILE_REOPEN_JIS` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenEUC` | `F_FILE_REOPEN_EUC` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenLatin1` | `F_FILE_REOPEN_LATIN1` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenUNICODE` | `F_FILE_REOPEN_UNICODE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenUNICODEBE` | `F_FILE_REOPEN_UNICODEBE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenUTF8` | `F_FILE_REOPEN_UTF8` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenCESU8` | `F_FILE_REOPEN_CESU8` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileReopenUTF7` | `F_FILE_REOPEN_UTF7` | C1(本当に不可能): UTF-7は標準API/ライブラリ非対応かつセキュリティ制約 |
+| `Print` | `F_PRINT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `PrintDialog` | `F_PRINT_DIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `PrintPreview` | `F_PRINT_PREVIEW` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `PrintPageSetup` | `F_PRINT_PAGESETUP` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `OpenHfromtoC` | `F_OPEN_HfromtoC` | C3(方針判断が必要): 兄弟ファイルの自動探索・オープン（ブラウザ権限・UX方針要検討） |
+| `OpenHHpp` | `F_OPEN_HHPP` | C3(方針判断が必要): 同名ヘッダー探索・オープン（同上） |
+| `OpenCCpp` | `F_OPEN_CCPP` | C3(方針判断が必要): 同名ソース探索・オープン（同上） |
+| `ActivateSQLPLUS` | `F_ACTIVATE_SQLPLUS` | C1(本当に不可能): 外部プロセス(SQL*Plus)起動・制御はブラウザ仕様上不可 |
+| `ExecSQLPLUS` | `F_PLSQL_COMPILE_ON_SQLPLUS` | C1(本当に不可能): 外部プロセス(SQL*Plus)実行はブラウザ仕様上不可 |
+| `Browse` | `F_BROWSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `ViewMode` | `F_VIEWMODE` | 未実装 |
 | `ReadOnly` | `F_VIEWMODE` | 未実装 |
 | `PropertyFile` | `F_PROPERTY_FILE` | 未実装 |
-| `ExitAllEditors` | `F_EXITALLEDITORS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `ExitAll` | `F_EXITALL` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `ExitAllEditors` | `F_EXITALLEDITORS` | C1(本当に不可能): 他タブ・ブラウザプロセスの強制終了は不可 |
+| `ExitAll` | `F_EXITALL` | C1(本当に不可能): アプリプロセス終了はブラウザ仕様上不可 |
 | `PutFile` | `F_PUTFILE` | 未実装 |
 | `InsFile` | `F_INSFILE` | 未実装 |
 | `Char` | `F_WCHAR` | 実装済み |
@@ -138,23 +141,23 @@
 | `GoModifyLineNext_Sel` | `F_MODIFYLINE_NEXT_SEL` | 未実装 |
 | `GoModifyLinePrev_Sel` | `F_MODIFYLINE_PREV_SEL` | 未実装 |
 | `BeginBoxSelect` | `F_BEGIN_BOX` | 実装済み |
-| `Up_BoxSel` | `F_UP_BOX` | 未実装 |
-| `Down_BoxSel` | `F_DOWN_BOX` | 未実装 |
-| `Left_BoxSel` | `F_LEFT_BOX` | 未実装 |
-| `Right_BoxSel` | `F_RIGHT_BOX` | 未実装 |
-| `Up2_BoxSel` | `F_UP2_BOX` | 未実装 |
-| `Down2_BoxSel` | `F_DOWN2_BOX` | 未実装 |
-| `WordLeft_BoxSel` | `F_WORDLEFT_BOX` | 未実装 |
-| `WordRight_BoxSel` | `F_WORDRIGHT_BOX` | 未実装 |
+| `Up_BoxSel` | `F_UP_BOX` | 実装済み |
+| `Down_BoxSel` | `F_DOWN_BOX` | 実装済み |
+| `Left_BoxSel` | `F_LEFT_BOX` | 実装済み |
+| `Right_BoxSel` | `F_RIGHT_BOX` | 実装済み |
+| `Up2_BoxSel` | `F_UP2_BOX` | 実装済み |
+| `Down2_BoxSel` | `F_DOWN2_BOX` | 実装済み |
+| `WordLeft_BoxSel` | `F_WORDLEFT_BOX` | 実装済み |
+| `WordRight_BoxSel` | `F_WORDRIGHT_BOX` | 実装済み |
 | `GoLogicalLineTop_BoxSel` | `F_GOLOGICALLINETOP_BOX` | 未実装 |
-| `GoLineTop_BoxSel` | `F_GOLINETOP_BOX` | 未実装 |
-| `GoLineEnd_BoxSel` | `F_GOLINEEND_BOX` | 未実装 |
-| `HalfPageUp_BoxSel` | `F_HalfPageUp_BOX` | 未実装 |
-| `HalfPageDown_BoxSel` | `F_HalfPageDown_BOX` | 未実装 |
-| `PageUp_BoxSel` | `F_1PageUp_BOX` | 未実装 |
-| `PageDown_BoxSel` | `F_1PageDown_BOX` | 未実装 |
-| `GoFileTop_BoxSel` | `F_GOFILETOP_BOX` | 未実装 |
-| `GoFileEnd_BoxSel` | `F_GOFILEEND_BOX` | 未実装 |
+| `GoLineTop_BoxSel` | `F_GOLINETOP_BOX` | 実装済み |
+| `GoLineEnd_BoxSel` | `F_GOLINEEND_BOX` | 実装済み |
+| `HalfPageUp_BoxSel` | `F_HalfPageUp_BOX` | 実装済み |
+| `HalfPageDown_BoxSel` | `F_HalfPageDown_BOX` | 実装済み |
+| `PageUp_BoxSel` | `F_1PageUp_BOX` | 実装済み |
+| `PageDown_BoxSel` | `F_1PageDown_BOX` | 実装済み |
+| `GoFileTop_BoxSel` | `F_GOFILETOP_BOX` | 実装済み |
+| `GoFileEnd_BoxSel` | `F_GOFILEEND_BOX` | 実装済み |
 | `Cut` | `F_CUT` | 実装済み |
 | `Copy` | `F_COPY` | 実装済み |
 | `Paste` | `F_PASTE` | 実装済み |
@@ -169,8 +172,8 @@
 | `CopyLinesWithLineNumber` | `F_COPYLINESWITHLINENUMBER` | 実装済み |
 | `CopyColorHtml` | `F_COPY_COLOR_HTML` | 未実装 |
 | `CopyColorHtmlWithLineNumber` | `F_COPY_COLOR_HTML_LINENUMBER` | 未実装 |
-| `CopyPath` | `F_COPYPATH` | 未対応(C: ブラウザ/File System Access APIではOSフルパス非公開・ファイル名のみの部分実装は意味不一致のため見送り) |
-| `CopyDirPath` | `F_COPYDIRPATH` | 未対応(C: ブラウザ/File System Access APIではOS親ディレクトリパス非公開のため見送り) |
+| `CopyPath` | `F_COPYPATH` | C1(本当に不可能): ブラウザ/File System Access APIではOSフルパス非公開 |
+| `CopyDirPath` | `F_COPYDIRPATH` | C1(本当に不可能): ブラウザ/File System Access APIではOS親ディレクトリパス非公開 |
 | `CopyFilename` | `F_COPYFNAME` | 実装済み |
 | `CopyTag` | `F_COPYTAG` | 未実装 |
 | `CopyKeyBindList` | `F_CREATEKEYBINDLIST` | 未実装 |
@@ -213,8 +216,8 @@
 | `ReplaceAll` | `F_REPLACE_ALL` | 実装済み |
 | `SearchClearMark` | `F_SEARCH_CLEARMARK` | 実装済み |
 | `SearchStartPos` | `F_JUMP_SRCHSTARTPOS` | 未実装 |
-| `Grep` | `F_GREP` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `GrepReplace` | `F_GREP_REPLACE` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `Grep` | `F_GREP` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `GrepReplace` | `F_GREP_REPLACE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `Jump` | `F_JUMP` | 実装済み |
 | `Outline` | `F_OUTLINE` | 未実装 |
 | `TagJump` | `F_TAGJUMP` | 未実装 |
@@ -222,12 +225,12 @@
 | `TagMake` | `F_TAGS_MAKE` | 未実装 |
 | `DirectTagJump` | `F_DIRECT_TAGJUMP` | 未実装 |
 | `KeywordTagJump` | `F_TAGJUMP_KEYWORD` | 未実装 |
-| `Compare` | `F_COMPARE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `DiffDialog` | `F_DIFF_DIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `Diff` | `F_DIFF` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `DiffNext` | `F_DIFF_NEXT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `DiffPrev` | `F_DIFF_PREV` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `DiffReset` | `F_DIFF_RESET` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `Compare` | `F_COMPARE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `DiffDialog` | `F_DIFF_DIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `Diff` | `F_DIFF` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `DiffNext` | `F_DIFF_NEXT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `DiffPrev` | `F_DIFF_PREV` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `DiffReset` | `F_DIFF_RESET` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `BracketPair` | `F_BRACKETPAIR` | 実装済み |
 | `BookmarkSet` | `F_BOOKMARK_SET` | 実装済み |
 | `BookmarkNext` | `F_BOOKMARK_NEXT` | 実装済み |
@@ -241,97 +244,97 @@
 | `ChgCharSet` | `F_CHG_CHARSET` | 未実装 |
 | `ChgmodEOL` | `F_CHGMOD_EOL` | 未実装 |
 | `CancelMode` | `F_CANCEL_MODE` | 実装済み |
-| `ExecExternalMacro` | `F_EXECEXTMACRO` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `ExecExternalMacro` | `F_EXECEXTMACRO` | C3(方針判断が必要): 外部マクロの読込・実行（隔離/確認UI方針要検討） |
 | `ShowToolbar` | `F_SHOWTOOLBAR` | 未実装 |
 | `ShowFunckey` | `F_SHOWFUNCKEY` | 未実装 |
 | `ShowTab` | `F_SHOWTAB` | 未実装 |
 | `ShowStatusbar` | `F_SHOWSTATUSBAR` | 未実装 |
 | `ShowMiniMap` | `F_SHOWMINIMAP` | 未実装 |
-| `TypeList` | `F_TYPE_LIST` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `TypeList` | `F_TYPE_LIST` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `ChangeType` | `F_CHANGETYPE` | 未実装 |
-| `OptionType` | `F_OPTION_TYPE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `OptionCommon` | `F_OPTION` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `SelectFont` | `F_FONT` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `OptionType` | `F_OPTION_TYPE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `OptionCommon` | `F_OPTION` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `SelectFont` | `F_FONT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `SetFontSize` | `F_SETFONTSIZE` | 未実装 |
 | `WrapWindowWidth` | `F_WRAPWINDOWWIDTH` | 未実装 |
-| `OptionFavorite` | `F_FAVORITE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `SetMsgQuoteStr` | `F_SET_QUOTESTRING` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `OptionFavorite` | `F_FAVORITE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `SetMsgQuoteStr` | `F_SET_QUOTESTRING` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `TextWrapMethod` | `F_TEXTWRAPMETHOD` | 未実装 |
 | `SelectCountMode` | `F_SELECT_COUNT_MODE` | 未実装 |
-| `ExecCommand` | `F_EXECMD` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `ExecCommandDialog` | `F_EXECMD_DIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `ExecCommand` | `F_EXECMD` | C3(方針判断が必要): 外部コマンド実行（OSシェル非対応・内蔵コマンド限定方針要検討） |
+| `ExecCommandDialog` | `F_EXECMD_DIALOG` | C3(方針判断が必要): 外部コマンドダイアログ起動（セキュリティ方針要検討） |
 | `RMenu` | `F_MENU_RBUTTON` | 未実装 |
-| `CustMenu1` | `F_CUSTMENU_1` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu2` | `F_CUSTMENU_2` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu3` | `F_CUSTMENU_3` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu4` | `F_CUSTMENU_4` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu5` | `F_CUSTMENU_5` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu6` | `F_CUSTMENU_6` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu7` | `F_CUSTMENU_7` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu8` | `F_CUSTMENU_8` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu9` | `F_CUSTMENU_9` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu10` | `F_CUSTMENU_10` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu11` | `F_CUSTMENU_11` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu12` | `F_CUSTMENU_12` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu13` | `F_CUSTMENU_13` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu14` | `F_CUSTMENU_14` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu15` | `F_CUSTMENU_15` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu16` | `F_CUSTMENU_16` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu17` | `F_CUSTMENU_17` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu18` | `F_CUSTMENU_18` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu19` | `F_CUSTMENU_19` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu20` | `F_CUSTMENU_20` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu21` | `F_CUSTMENU_21` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu22` | `F_CUSTMENU_22` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu23` | `F_CUSTMENU_23` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CustMenu24` | `F_CUSTMENU_24` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `CustMenu1` | `F_CUSTMENU_1` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu2` | `F_CUSTMENU_2` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu3` | `F_CUSTMENU_3` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu4` | `F_CUSTMENU_4` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu5` | `F_CUSTMENU_5` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu6` | `F_CUSTMENU_6` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu7` | `F_CUSTMENU_7` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu8` | `F_CUSTMENU_8` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu9` | `F_CUSTMENU_9` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu10` | `F_CUSTMENU_10` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu11` | `F_CUSTMENU_11` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu12` | `F_CUSTMENU_12` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu13` | `F_CUSTMENU_13` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu14` | `F_CUSTMENU_14` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu15` | `F_CUSTMENU_15` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu16` | `F_CUSTMENU_16` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu17` | `F_CUSTMENU_17` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu18` | `F_CUSTMENU_18` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu19` | `F_CUSTMENU_19` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu20` | `F_CUSTMENU_20` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu21` | `F_CUSTMENU_21` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu22` | `F_CUSTMENU_22` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu23` | `F_CUSTMENU_23` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `CustMenu24` | `F_CUSTMENU_24` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `SplitWinV` | `F_SPLIT_V` | 未実装 |
 | `SplitWinH` | `F_SPLIT_H` | 未実装 |
 | `SplitWinVH` | `F_SPLIT_VH` | 未実装 |
-| `WinMaximize` | `F_WINMAXIMIZE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `WinMinimize` | `F_WINMINIMIZE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `WinRestore` | `F_WINRESTORE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `WinClose` | `F_WINCLOSE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `WinCloseAll` | `F_WIN_CLOSEALL` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `WinMaximize` | `F_WINMAXIMIZE` | C1(本当に不可能): OSウィンドウ最大化制御はブラウザ仕様上不可 |
+| `WinMinimize` | `F_WINMINIMIZE` | C1(本当に不可能): OSウィンドウ最小化制御はブラウザ仕様上不可 |
+| `WinRestore` | `F_WINRESTORE` | C1(本当に不可能): OSウィンドウ復元制御はブラウザ仕様上不可 |
+| `WinClose` | `F_WINCLOSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `WinCloseAll` | `F_WIN_CLOSEALL` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `CascadeWin` | `F_CASCADE` | 未実装 |
 | `TileWinV` | `F_TILE_V` | 未実装 |
 | `TileWinH` | `F_TILE_H` | 未実装 |
 | `NextWindow` | `F_NEXTWINDOW` | 未実装 |
 | `PrevWindow` | `F_PREVWINDOW` | 未実装 |
-| `WindowList` | `F_WINLIST` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `MaximizeV` | `F_MAXIMIZE_V` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `MaximizeH` | `F_MAXIMIZE_H` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `MinimizeAll` | `F_MINIMIZE_ALL` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `WindowList` | `F_WINLIST` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `MaximizeV` | `F_MAXIMIZE_V` | C1(本当に不可能): OSウィンドウ縦最大化はブラウザ仕様上不可 |
+| `MaximizeH` | `F_MAXIMIZE_H` | C1(本当に不可能): OSウィンドウ横最大化はブラウザ仕様上不可 |
+| `MinimizeAll` | `F_MINIMIZE_ALL` | C1(本当に不可能): 全OSウィンドウ最小化はブラウザ仕様上不可 |
 | `ReDraw` | `F_REDRAW` | 実装済み |
-| `ActivateWinOutput` | `F_WIN_OUTPUT` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `ActivateWinOutput` | `F_WIN_OUTPUT` | C1(本当に不可能): 外部アウトプットウィンドウ切替は不可 |
 | `TraceOut` | `F_TRACEOUT` | 実装済み |
-| `WindowTopMost` | `F_TOPMOST` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `GroupClose` | `F_GROUPCLOSE` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `WindowTopMost` | `F_TOPMOST` | C1(本当に不可能): 最前面固定はブラウザ仕様上不可 |
+| `GroupClose` | `F_GROUPCLOSE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `NextGroup` | `F_NEXTGROUP` | 未実装 |
 | `PrevGroup` | `F_PREVGROUP` | 未実装 |
-| `TabMoveRight` | `F_TAB_MOVERIGHT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabMoveLeft` | `F_TAB_MOVELEFT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabSeparate` | `F_TAB_SEPARATE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabJointNext` | `F_TAB_JOINTNEXT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabJointPrev` | `F_TAB_JOINTPREV` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabCloseOther` | `F_TAB_CLOSEOTHER` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabCloseLeft` | `F_TAB_CLOSELEFT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `TabCloseRight` | `F_TAB_CLOSERIGHT` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `Complete` | `F_HOKAN` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `TabMoveRight` | `F_TAB_MOVERIGHT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `TabMoveLeft` | `F_TAB_MOVELEFT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `TabSeparate` | `F_TAB_SEPARATE` | C1(本当に不可能): タブの別OSプロセス分離は不可 |
+| `TabJointNext` | `F_TAB_JOINTNEXT` | C1(本当に不可能): 別OSウィンドウとのタブ結合は不可 |
+| `TabJointPrev` | `F_TAB_JOINTPREV` | C1(本当に不可能): 別OSウィンドウとのタブ結合は不可 |
+| `TabCloseOther` | `F_TAB_CLOSEOTHER` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `TabCloseLeft` | `F_TAB_CLOSELEFT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `TabCloseRight` | `F_TAB_CLOSERIGHT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `Complete` | `F_HOKAN` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `ToggleKeyHelpSearch` | `F_TOGGLE_KEY_SEARCH` | 未実装 |
-| `HelpContents` | `F_HELP_CONTENTS` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `HelpSearch` | `F_HELP_SEARCH` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `CommandList` | `F_MENU_ALLFUNC` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `ExtHelp1` | `F_EXTHELP1` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `ExtHtmlHelp` | `F_EXTHTMLHELP` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `HelpContents` | `F_HELP_CONTENTS` | C1(本当に不可能): Win32 .chm ヘルプ表示はブラウザ仕様上不可 |
+| `HelpSearch` | `F_HELP_SEARCH` | C1(本当に不可能): Win32 .chm ヘルプ検索はブラウザ仕様上不可 |
+| `CommandList` | `F_MENU_ALLFUNC` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `ExtHelp1` | `F_EXTHELP1` | C1(本当に不可能): 外部ヘルプ実行ファイル起動は不可 |
+| `ExtHtmlHelp` | `F_EXTHTMLHELP` | C1(本当に不可能): Win32 HTML Help API (.chm) は不可 |
 | `About` | `F_ABOUT` | 未実装 |
 | `StatusMsg` | `F_STATUSMSG` | 実装済み |
-| `MsgBeep` | `F_MSGBEEP` | 未対応(C: 自動再生ポリシー・隔離iframe制約によりWin32ビープ音を再現保証できないため見送り) |
-| `CommitUndoBuffer` | `F_COMMITUNDOBUFFER` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `MsgBeep` | `F_MSGBEEP` | C1(本当に不可能): 自動再生ポリシー・隔離iframe制約でWin32ビープ再現保証不可 |
+| `CommitUndoBuffer` | `F_COMMITUNDOBUFFER` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `AddRefUndoBuffer` | `F_ADDREFUNDOBUFFER` | 未実装 |
 | `SetUndoBuffer` | `F_SETUNDOBUFFER` | 未実装 |
 | `AppendUndoBufferCursor` | `F_APPENDUNDOBUFFERCURSOR` | 未実装 |
-| `ClipboardEmpty` | `F_CLIPBOARDEMPTY` | 未対応(C: 権限のない環境からOSクリップボード消去を確実に保証できないため見送り) |
+| `ClipboardEmpty` | `F_CLIPBOARDEMPTY` | C1(本当に不可能): 権限のない環境からOSクリップボード消去を確実に保証不可 |
 | `SetViewTop` | `F_SETVIEWTOP` | 未実装 |
 | `SetViewLeft` | `F_SETVIEWLEFT` | 未実装 |
 | `GetFilename` | `F_GETFILENAME` | 実装済み |
@@ -355,19 +358,19 @@
 | `IsPossibleRedo` | `F_ISPOSSIBLEREDO` | 実装済み |
 | `ChangeWrapColm` | `F_CHGWRAPCOLUMN` | 実装済み |
 | `ChangeWrapColumn` | `F_CHGWRAPCOLUMN` | 実装済み |
-| `IsCurTypeExt` | `F_ISCURTYPEEXT` | 未実装 |
-| `IsSameTypeExt` | `F_ISSAMETYPEEXT` | 未実装 |
-| `InputBox` | `F_INPUTBOX` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `IsCurTypeExt` | `F_ISCURTYPEEXT` | 実装済み |
+| `IsSameTypeExt` | `F_ISSAMETYPEEXT` | 実装済み |
+| `InputBox` | `F_INPUTBOX` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `MessageBox` | `F_MESSAGEBOX` | 実装済み |
 | `ErrorMsg` | `F_ERRORMSG` | 実装済み |
 | `WarnMsg` | `F_WARNMSG` | 実装済み |
 | `InfoMsg` | `F_INFOMSG` | 実装済み |
 | `OkCancelBox` | `F_OKCANCELBOX` | 未実装 |
 | `YesNoBox` | `F_YESNOBOX` | 未実装 |
-| `CompareVersion` | `F_COMPAREVERSION` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `Sleep` | `F_MACROSLEEP` | 未対応(C: Worker同期待機がCPU消費・5秒タイムアウトと競合するため見送り) |
-| `FileOpenDialog` | `F_FILEOPENDIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `FileSaveDialog` | `F_FILESAVEDIALOG` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `CompareVersion` | `F_COMPAREVERSION` | 実装済み |
+| `Sleep` | `F_MACROSLEEP` | C1(本当に不可能): Worker同期待機はCPU消費・5秒タイムアウトと競合 |
+| `FileOpenDialog` | `F_FILEOPENDIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `FileSaveDialog` | `F_FILESAVEDIALOG` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `FolderDialog` | `F_FOLDERDIALOG` | 未実装 |
 | `GetClipboard` | `F_GETCLIPBOARD` | 実装済み |
 | `SetClipboard` | `F_SETCLIPBOARD` | 実装済み |
@@ -375,17 +378,17 @@
 | `LogicToLayoutLineNum` | `F_LOGICTOLAYOUTLINENUM` | 未実装 |
 | `LineColumnToIndex` | `F_LINECOLUMNTOINDEX` | 実装済み |
 | `LineIndexToColumn` | `F_LINEINDEXTOCOLUMN` | 実装済み |
-| `GetCookie` | `F_GETCOOKIE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `GetCookieDefault` | `F_GETCOOKIEDEFAULT` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `GetCookie` | `F_GETCOOKIE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `GetCookieDefault` | `F_GETCOOKIEDEFAULT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `SetCookie` | `F_SETCOOKIE` | 未実装 |
-| `DeleteCookie` | `F_DELETECOOKIE` | 未対応(C: ブラウザ/セキュリティ制約) |
-| `GetCookieNames` | `F_GETCOOKIENAMES` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `DeleteCookie` | `F_DELETECOOKIE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `GetCookieNames` | `F_GETCOOKIENAMES` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `SetDrawSwitch` | `F_SETDRAWSWITCH` | 未実装 |
 | `GetDrawSwitch` | `F_GETDRAWSWITCH` | 未実装 |
 | `IsShownStatus` | `F_ISSHOWNSTATUS` | 未実装 |
 | `GetStrWidth` | `F_GETSTRWIDTH` | 実装済み |
 | `GetStrLayoutLength` | `F_GETSTRLAYOUTLENGTH` | 実装済み |
-| `GetDefaultCharLength` | `F_GETDEFAULTCHARLENGTH` | 未実装 |
+| `GetDefaultCharLength` | `F_GETDEFAULTCHARLENGTH` | 実装済み |
 | `IsIncludeClipboardFormat` | `F_ISINCLUDECLIPBOARDFORMAT` | 未実装 |
 | `GetClipboardByFormat` | `F_GETCLIPBOARDBYFORMAT` | 未実装 |
 | `SetClipboardByFormat` | `F_SETCLIPBOARDBYFORMAT` | 未実装 |
@@ -393,6 +396,6 @@
 | `IsTextSelectingLock` | `F_ISTEXTSELECTINGLOCK` | 未実装 |
 | `GetViewLines` | `F_GETVIEWLINES` | 実装済み |
 | `GetViewColumns` | `F_GETVIEWCOLUMNS` | 実装済み |
-| `CreateMenu` | `F_CREATEMENU` | 未対応(C: ブラウザ/セキュリティ制約) |
+| `CreateMenu` | `F_CREATEMENU` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `GetViewTop` | `F_GETVIEWTOP` | 実装済み |
 | `ChangeInsertSpace` | `F_CHGINSSPACE` | 未実装 |

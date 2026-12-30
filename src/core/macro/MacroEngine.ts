@@ -60,6 +60,7 @@ export interface MacroContext {
   viewColumns?: number;
   viewTop?: number;
   wrapColumn?: number;
+  typeExtensions?: string;
   onScrollCursorLine?: (mode: 'top' | 'center' | 'bottom') => void;
   onStatusMessage?: (msg: string, flag?: number) => void;
   onChangeWrapColumn?: (col: number) => void;
@@ -106,6 +107,22 @@ export type MacroOp =
   | { type: 'GoPrevParagraph' }
   | { type: 'GoNextParagraph_Sel' }
   | { type: 'GoPrevParagraph_Sel' }
+  | { type: 'Up_BoxSel' }
+  | { type: 'Down_BoxSel' }
+  | { type: 'Left_BoxSel' }
+  | { type: 'Right_BoxSel' }
+  | { type: 'Up2_BoxSel' }
+  | { type: 'Down2_BoxSel' }
+  | { type: 'WordLeft_BoxSel' }
+  | { type: 'WordRight_BoxSel' }
+  | { type: 'GoLineTop_BoxSel' }
+  | { type: 'GoLineEnd_BoxSel' }
+  | { type: 'GoFileTop_BoxSel' }
+  | { type: 'GoFileEnd_BoxSel' }
+  | { type: 'PageUp_BoxSel' }
+  | { type: 'PageDown_BoxSel' }
+  | { type: 'HalfPageUp_BoxSel' }
+  | { type: 'HalfPageDown_BoxSel' }
   | { type: 'Left_Sel' }
   | { type: 'Right_Sel' }
   | { type: 'PageUp' }
@@ -230,6 +247,22 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'GoPrevParagraph',
   'GoNextParagraph_Sel',
   'GoPrevParagraph_Sel',
+  'Up_BoxSel',
+  'Down_BoxSel',
+  'Left_BoxSel',
+  'Right_BoxSel',
+  'Up2_BoxSel',
+  'Down2_BoxSel',
+  'WordLeft_BoxSel',
+  'WordRight_BoxSel',
+  'GoLineTop_BoxSel',
+  'GoLineEnd_BoxSel',
+  'GoFileTop_BoxSel',
+  'GoFileEnd_BoxSel',
+  'PageUp_BoxSel',
+  'PageDown_BoxSel',
+  'HalfPageUp_BoxSel',
+  'HalfPageDown_BoxSel',
   'Left_Sel',
   'Right_Sel',
   'PageUp',
@@ -1426,6 +1459,104 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         updateCursorAndSel({ line: l, column: 0 }, op.type === 'GoPrevParagraph_Sel');
         break;
       }
+      case 'Up_BoxSel':
+      case 'Down_BoxSel':
+      case 'Left_BoxSel':
+      case 'Right_BoxSel':
+      case 'Up2_BoxSel':
+      case 'Down2_BoxSel':
+      case 'WordLeft_BoxSel':
+      case 'WordRight_BoxSel':
+      case 'GoLineTop_BoxSel':
+      case 'GoLineEnd_BoxSel':
+      case 'GoFileTop_BoxSel':
+      case 'GoFileEnd_BoxSel':
+      case 'PageUp_BoxSel':
+      case 'PageDown_BoxSel':
+      case 'HalfPageUp_BoxSel':
+      case 'HalfPageDown_BoxSel': {
+        const curPos = clampPosToCharBoundary(context.cursor);
+        const startAnchor = context.selection ? context.selection.start : curPos;
+        const startBoxCol =
+          context.selection && context.selection.isBoxSelect && context.selection.boxStartCol !== undefined
+            ? context.selection.boxStartCol
+            : TextBuffer.visualColsToCharRange(buffer.getLine(startAnchor.line).slice(0, startAnchor.column), 0, Number.MAX_SAFE_INTEGER, tabSize).endVCol;
+        const maxLine = buffer.getLineCount() - 1;
+        let nextPos: Position = { ...curPos };
+        if (op.type === 'Up_BoxSel') {
+          const l = Math.max(0, curPos.line - 1);
+          nextPos = { line: l, column: Math.min(curPos.column, buffer.getLine(l).length) };
+        } else if (op.type === 'Down_BoxSel') {
+          const l = Math.min(maxLine, curPos.line + 1);
+          nextPos = { line: l, column: Math.min(curPos.column, buffer.getLine(l).length) };
+        } else if (op.type === 'Up2_BoxSel') {
+          const l = Math.max(0, curPos.line - 2);
+          nextPos = { line: l, column: Math.min(curPos.column, buffer.getLine(l).length) };
+        } else if (op.type === 'Down2_BoxSel') {
+          const l = Math.min(maxLine, curPos.line + 2);
+          nextPos = { line: l, column: Math.min(curPos.column, buffer.getLine(l).length) };
+        } else if (op.type === 'Left_BoxSel') {
+          nextPos = curPos.column > 0
+            ? { line: curPos.line, column: curPos.column - prevUtf16CharStep(buffer.getLine(curPos.line), curPos.column) }
+            : curPos.line > 0
+            ? { line: curPos.line - 1, column: buffer.getLine(curPos.line - 1).length }
+            : curPos;
+        } else if (op.type === 'Right_BoxSel') {
+          const lineLen = buffer.getLine(curPos.line).length;
+          nextPos = curPos.column < lineLen
+            ? { line: curPos.line, column: curPos.column + nextUtf16CharStep(buffer.getLine(curPos.line), curPos.column) }
+            : curPos.line < maxLine
+            ? { line: curPos.line + 1, column: 0 }
+            : curPos;
+        } else if (op.type === 'WordLeft_BoxSel') {
+          const lt = buffer.getLine(curPos.line);
+          let col = curPos.column;
+          if (col > 0) {
+            col--;
+            while (col > 0 && !isWordChar(lt[col])) col--;
+            while (col > 0 && isWordChar(lt[col - 1])) col--;
+          }
+          nextPos = { line: curPos.line, column: col };
+        } else if (op.type === 'WordRight_BoxSel') {
+          const lt = buffer.getLine(curPos.line);
+          let col = curPos.column;
+          if (col < lt.length) {
+            col++;
+            while (col < lt.length && isWordChar(lt[col])) col++;
+            while (col < lt.length && !isWordChar(lt[col])) col++;
+          }
+          nextPos = { line: curPos.line, column: col };
+        } else if (op.type === 'GoLineTop_BoxSel') {
+          nextPos = { line: curPos.line, column: 0 };
+        } else if (op.type === 'GoLineEnd_BoxSel') {
+          nextPos = { line: curPos.line, column: buffer.getLine(curPos.line).length };
+        } else if (op.type === 'GoFileTop_BoxSel') {
+          nextPos = { line: 0, column: 0 };
+        } else if (op.type === 'GoFileEnd_BoxSel') {
+          nextPos = { line: maxLine, column: buffer.getLine(maxLine).length };
+        } else if (op.type === 'PageUp_BoxSel' || op.type === 'HalfPageUp_BoxSel') {
+          const delta = op.type === 'PageUp_BoxSel' ? 25 : 12;
+          const l = Math.max(0, curPos.line - delta);
+          nextPos = { line: l, column: Math.min(curPos.column, buffer.getLine(l).length) };
+        } else if (op.type === 'PageDown_BoxSel' || op.type === 'HalfPageDown_BoxSel') {
+          const delta = op.type === 'PageDown_BoxSel' ? 25 : 12;
+          const l = Math.min(maxLine, curPos.line + delta);
+          nextPos = { line: l, column: Math.min(curPos.column, buffer.getLine(l).length) };
+        }
+        const safeNext = clampPosToCharBoundary(nextPos);
+        const endBoxCol = TextBuffer.visualColsToCharRange(buffer.getLine(safeNext.line).slice(0, safeNext.column), 0, Number.MAX_SAFE_INTEGER, tabSize).endVCol;
+        context.selection = {
+          start: startAnchor,
+          end: safeNext,
+          isBoxSelect: true,
+          boxStartCol: startBoxCol,
+          boxEndCol: endBoxCol,
+        };
+        context.cursor = safeNext;
+        selectionDirty = true;
+        cursorDirty = true;
+        break;
+      }
       case 'Down':
       case 'Down_Sel': {
         const nextLine = Math.min(buffer.getLineCount() - 1, context.cursor.line + 1);
@@ -2073,6 +2204,7 @@ export function buildMacroWorkerSource(): string {
     var viewLines = Number(snapshot.viewLines) > 0 ? Math.floor(Number(snapshot.viewLines)) : 0;
     var viewColumns = Number(snapshot.viewColumns) > 0 ? Math.floor(Number(snapshot.viewColumns)) : 0;
     var viewTop = Number(snapshot.viewTop) > 0 ? Math.floor(Number(snapshot.viewTop)) : 0;
+    var typeExtensions = typeof snapshot.typeExtensions === 'string' ? snapshot.typeExtensions : '';
     var eol = lineEnding === 'LF' ? '\\n' : lineEnding === 'CR' ? '\\r' : '\\r\\n';
     var clipboard = typeof snapshot.clipboardText === 'string' ? snapshot.clipboardText : '';
     var ops = [];
@@ -3197,6 +3329,56 @@ export function buildMacroWorkerSource(): string {
       GetStrWidth: function (str, startCol) {
         return TextWidthLocal(String(str === undefined ? '' : str), Math.max(0, Math.floor(Number(startCol) || 0)));
       },
+      CompareVersion: function (a, b) {
+        var pa = String(a === undefined ? '' : a).split('.').map(function (x) { return parseInt(x, 10) || 0; });
+        var pb = String(b === undefined ? '' : b).split('.').map(function (x) { return parseInt(x, 10) || 0; });
+        var n = Math.max(pa.length, pb.length);
+        for (var i = 0; i < n; i++) {
+          var va = pa[i] || 0, vb = pb[i] || 0;
+          if (va !== vb) return va > vb ? 1 : -1;
+        }
+        return 0;
+      },
+      GetDefaultCharLength: function () {
+        return 1;
+      },
+      IsCurTypeExt: function (ext) {
+        var norm = String(ext === undefined ? '' : ext).trim().replace(/^\\./, '').toLowerCase();
+        if (!norm) return 0;
+        var list = typeExtensions
+          ? typeExtensions.split(/[,;\\s]+/).map(function (x) { return x.trim().replace(/^\\./, '').toLowerCase(); }).filter(Boolean)
+          : [];
+        if (list.length > 0) return list.indexOf(norm) >= 0 ? 1 : 0;
+        var dotIdx = fileName.lastIndexOf('.');
+        var curExt = dotIdx >= 0 ? fileName.slice(dotIdx + 1).toLowerCase() : '';
+        return curExt === norm ? 1 : 0;
+      },
+      IsSameTypeExt: function (ext1, ext2) {
+        var n1 = String(ext1 === undefined ? '' : ext1).trim().replace(/^\\./, '').toLowerCase();
+        var n2 = String(ext2 === undefined ? '' : ext2).trim().replace(/^\\./, '').toLowerCase();
+        if (!n1 || !n2) return 0;
+        if (n1 === n2) return 1;
+        var list = typeExtensions
+          ? typeExtensions.split(/[,;\\s]+/).map(function (x) { return x.trim().replace(/^\\./, '').toLowerCase(); }).filter(Boolean)
+          : [];
+        return list.length > 0 && list.indexOf(n1) >= 0 && list.indexOf(n2) >= 0 ? 1 : 0;
+      },
+      Up_BoxSel: function () { pushOp({ type: 'Up_BoxSel' }); },
+      Down_BoxSel: function () { pushOp({ type: 'Down_BoxSel' }); },
+      Left_BoxSel: function () { pushOp({ type: 'Left_BoxSel' }); },
+      Right_BoxSel: function () { pushOp({ type: 'Right_BoxSel' }); },
+      Up2_BoxSel: function () { pushOp({ type: 'Up2_BoxSel' }); },
+      Down2_BoxSel: function () { pushOp({ type: 'Down2_BoxSel' }); },
+      WordLeft_BoxSel: function () { pushOp({ type: 'WordLeft_BoxSel' }); },
+      WordRight_BoxSel: function () { pushOp({ type: 'WordRight_BoxSel' }); },
+      GoLineTop_BoxSel: function () { pushOp({ type: 'GoLineTop_BoxSel' }); },
+      GoLineEnd_BoxSel: function () { pushOp({ type: 'GoLineEnd_BoxSel' }); },
+      GoFileTop_BoxSel: function () { pushOp({ type: 'GoFileTop_BoxSel' }); },
+      GoFileEnd_BoxSel: function () { pushOp({ type: 'GoFileEnd_BoxSel' }); },
+      PageUp_BoxSel: function () { pushOp({ type: 'PageUp_BoxSel' }); },
+      PageDown_BoxSel: function () { pushOp({ type: 'PageDown_BoxSel' }); },
+      HalfPageUp_BoxSel: function () { pushOp({ type: 'HalfPageUp_BoxSel' }); },
+      HalfPageDown_BoxSel: function () { pushOp({ type: 'HalfPageDown_BoxSel' }); },
       GetStrLayoutLength: function (str, startCol) {
         return TextWidthLocal(String(str === undefined ? '' : str), Math.max(0, Math.floor(Number(startCol) || 0)));
       },
@@ -3631,6 +3813,11 @@ export function buildMacroWorkerSource(): string {
     'IndentTab', 'UnindentTab', 'IndentSpace', 'UnindentSpace',
     'Down', 'Up', 'Down2', 'Up2', 'Left', 'Right', 'Down_Sel', 'Up_Sel', 'Down2_Sel', 'Up2_Sel', 'Left_Sel', 'Right_Sel',
     'GoNextParagraph', 'GoPrevParagraph', 'GoNextParagraph_Sel', 'GoPrevParagraph_Sel',
+    'Up_BoxSel', 'Down_BoxSel', 'Left_BoxSel', 'Right_BoxSel', 'Up2_BoxSel', 'Down2_BoxSel',
+    'WordLeft_BoxSel', 'WordRight_BoxSel', 'GoLineTop_BoxSel', 'GoLineEnd_BoxSel',
+    'GoFileTop_BoxSel', 'GoFileEnd_BoxSel', 'PageUp_BoxSel', 'PageDown_BoxSel',
+    'HalfPageUp_BoxSel', 'HalfPageDown_BoxSel',
+    'CompareVersion', 'GetDefaultCharLength', 'IsCurTypeExt', 'IsSameTypeExt',
     'PageUp', 'PageDown', 'PageUp_Sel', 'PageDown_Sel', 'HalfPageUp', 'HalfPageDown', 'HalfPageUp_Sel', 'HalfPageDown_Sel',
     'BracketPair',
     'WordLeft', 'WordRight', 'WordLeft_Sel', 'WordRight_Sel',
@@ -3894,6 +4081,7 @@ export class MacroEngine {
       viewColumns: context.viewColumns ?? 0,
       viewTop: context.viewTop ?? 0,
       wrapColumn: context.wrapColumn ?? 0,
+      typeExtensions: context.typeExtensions ?? '',
       clipboardText: context.clipboardText || '',
     };
   }

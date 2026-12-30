@@ -4304,6 +4304,7 @@ export const App: React.FC = () => {
         viewColumns: activeViewMetricsRef.current.viewColumns,
         viewTop: activeViewMetricsRef.current.viewTop,
         wrapColumn: activeTypeSetting.wrapConfig.wrapColumn,
+        typeExtensions: activeTypeSetting.extensions || '',
         onScrollCursorLine: (mode) => {
           macroScrollSeqRef.current += 1;
           setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode });

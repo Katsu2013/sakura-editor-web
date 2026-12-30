@@ -1937,3 +1937,100 @@ describe('MacroEngine Batch 3 API expansion (20 official A/B APIs)', () => {
     expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '3,3,4' }]);
   });
 });
+
+describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
+  it('supports all 16 *_BoxSel cursor movement commands in replayMacroOps', () => {
+    const buffer = new TextBuffer(Array.from({ length: 40 }, (_, i) => `line${i} wordA wordB`).join('\n'), 'LF');
+    let lastSel: MacroContext['selection'] = null;
+    const ctx: MacroContext = {
+      buffer,
+      cursor: { line: 5, column: 2 },
+      selection: null,
+      tabSize: 4,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: (p) => { ctx.cursor = p; },
+      setSelection: (s) => { ctx.selection = s; lastSel = s; },
+      triggerChange: () => {},
+    };
+
+    replayMacroOps([{ type: 'Down_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(6);
+    expect((lastSel as MacroContext['selection'])?.isBoxSelect).toBe(true);
+
+    replayMacroOps([{ type: 'Up_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(5);
+    replayMacroOps([{ type: 'Down2_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(7);
+    replayMacroOps([{ type: 'Up2_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(5);
+    replayMacroOps([{ type: 'Right_BoxSel' }], ctx);
+    expect(ctx.cursor.column).toBe(3);
+    replayMacroOps([{ type: 'Left_BoxSel' }], ctx);
+    expect(ctx.cursor.column).toBe(2);
+    replayMacroOps([{ type: 'WordRight_BoxSel' }], ctx);
+    expect(ctx.cursor.column).toBeGreaterThan(2);
+    replayMacroOps([{ type: 'WordLeft_BoxSel' }], ctx);
+    expect(ctx.cursor.column).toBe(0);
+    replayMacroOps([{ type: 'GoLineEnd_BoxSel' }], ctx);
+    expect(ctx.cursor.column).toBe(buffer.getLine(5).length);
+    replayMacroOps([{ type: 'GoLineTop_BoxSel' }], ctx);
+    expect(ctx.cursor.column).toBe(0);
+    replayMacroOps([{ type: 'PageDown_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(30);
+    replayMacroOps([{ type: 'PageUp_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(5);
+    replayMacroOps([{ type: 'HalfPageDown_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(17);
+    replayMacroOps([{ type: 'HalfPageUp_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(5);
+    replayMacroOps([{ type: 'GoFileEnd_BoxSel' }], ctx);
+    expect(ctx.cursor.line).toBe(39);
+    replayMacroOps([{ type: 'GoFileTop_BoxSel' }], ctx);
+    expect(ctx.cursor).toEqual({ line: 0, column: 0 });
+    expect((lastSel as MacroContext['selection'])?.isBoxSelect).toBe(true);
+  });
+
+  it('supports CompareVersion, GetDefaultCharLength, IsCurTypeExt, and IsSameTypeExt in worker sandbox', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    const init = new Function('self', workerSrc);
+    init(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var r = [
+            Editor.CompareVersion('2.4.3.7173', '2.4.2.0'),
+            Editor.CompareVersion('2.4.3', '2.4.3.0'),
+            Editor.CompareVersion('1.0', '2.0'),
+            Editor.GetDefaultCharLength(),
+            Editor.IsCurTypeExt('.CPP'),
+            Editor.IsCurTypeExt('txt'),
+            Editor.IsSameTypeExt('c', 'hpp'),
+            Editor.IsSameTypeExt('c', 'txt')
+          ].join(',');
+          Editor.MessageBox(r);
+        `,
+        snapshot: {
+          lines: ['int main() {}'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'main.cpp',
+          typeExtensions: 'c,cpp,h,hpp',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual([{ type: 'MessageBox', text: '1,0,-1,1,1,0,1,0' }]);
+  });
+});
