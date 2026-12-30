@@ -23,8 +23,7 @@ import {
 import type { CharacterEncoding, LineEnding, Position, SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
 import { TextTransform } from './core/transform/TextTransform';
-import { MacroEngine, MacroRecorder, formatSakuraMacroString } from './core/macro/MacroEngine';
-import { SakuraIni } from './core/config/SakuraIni';
+import { MacroRecorder, formatSakuraMacroString } from './core/macro/MacroRecorder';
 import { normalizeShortcutCombo } from './core/config/SakuraFunctionCodes';
 import { SessionStore, type PersistedTabState } from './core/storage/SessionStore';
 import { installDialogDragSupport } from './ui/utils/DialogDragManager';
@@ -983,11 +982,17 @@ export const App: React.FC = () => {
     }
     const dictLines = PlatformService.getDictWords('keyword_help');
     if (dictLines && dictLines.length > 0) {
-      const parsed = SakuraIni.parseKeyHelpFromKhp(dictLines.join('\n'));
-      for (const entry of parsed) {
-        for (const kw of entry.keyword.split(',')) {
-          if (kw.trim()) {
-            map.set(kw.trim().toLowerCase(), { word: kw.trim(), description: entry.description });
+      for (const rawLine of dictLines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('//')) continue;
+        const sepIdx = rawLine.indexOf(' /// ');
+        if (sepIdx > 0) {
+          const left = rawLine.slice(0, sepIdx);
+          const desc = rawLine.slice(sepIdx + 5).replace(/\\n/g, '\n');
+          for (const kw of left.split(',')) {
+            if (kw.trim()) {
+              map.set(kw.trim().toLowerCase(), { word: kw.trim(), description: desc });
+            }
           }
         }
       }
@@ -4241,6 +4246,8 @@ export const App: React.FC = () => {
       showStatusNotification('ビューモード（読み取り専用）のためマクロ編集は実行できません');
       return;
     }
+    // 遅延ロード: マクロ実行時にのみ MacroEngine 本体を読み込む
+    const { MacroEngine } = await import('./core/macro/MacroEngine');
     // 低2: コメント・文字列を除外した上でクリップボード参照 API を含むマクロの場合のみ読み取る
     let clipboardText = '';
     if (MacroEngine.scriptMayReadClipboard(script)) {
@@ -4364,7 +4371,8 @@ export const App: React.FC = () => {
   }, [runMacroScript]);
 
   // sakura.ini エクスポート (現在タイプの完全な INI + 関連 .kwd エクスポート / UTF-8 BOM + CRLF)
-  const handleExportIni = useCallback(() => {
+  const handleExportIni = useCallback(async () => {
+    const { SakuraIni } = await import('./core/config/SakuraIni');
     const typeIndex = typeSettingsList.findIndex((t) => t.id === activeTypeSetting.id);
     const mergedKeywordSets = commonSettings.keyword.sets.map((s) => ({ ...s }));
     try {
@@ -4444,6 +4452,7 @@ export const App: React.FC = () => {
       const file = input.files?.[0];
       if (!file) return;
       if (!checkConfigFileSize(file)) return;
+      const { SakuraIni } = await import('./core/config/SakuraIni');
       const text = await SakuraIni.readConfigFileText(file);
       const imported = SakuraIni.parseTypeSettingFromIni(text, activeTypeSetting);
       if (!imported) {

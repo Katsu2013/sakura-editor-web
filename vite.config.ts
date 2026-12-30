@@ -20,12 +20,6 @@ export default defineConfig({
             return 'vendor-lucide';
           }
           if (
-            normalized.includes('/src/core/config/SakuraIni') ||
-            normalized.includes('/src/core/config/SakuraFunctionCodes')
-          ) {
-            return 'sakura-config-io';
-          }
-          if (
             normalized.includes('/src/core/outline/') ||
             normalized.includes('/src/core/diff/') ||
             normalized.includes('/src/core/print/') ||

@@ -9,7 +9,7 @@ import type { Position, SelectionRange } from '../../core/buffer/types';
 import { SyntaxHighlighter, type SyntaxRule, type DocumentSyntaxStateTracker } from '../../core/syntax/SyntaxHighlighter';
 import type { TypeSettingItem } from '../../core/config/TypeSettingsModel';
 import { BookmarkManager, BracketMatcher } from '../../core/navigation/BookmarkManager';
-import { formatSakuraMacroString } from '../../core/macro/MacroEngine';
+import { formatSakuraMacroString } from '../../core/macro/MacroRecorder';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import {
   UndoIcon,
