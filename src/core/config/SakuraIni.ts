@@ -773,6 +773,7 @@ export class SakuraIni {
    * 外部設定ファイル (Shift_JIS / UTF-8 / UTF-8 BOM / UTF-16) を文字化けせずにデコード
    */
   public static async readConfigFileText(file: File): Promise<string> {
+    await CharEncoding.ensureLoaded();
     const buf = await file.arrayBuffer();
     const bytes = new Uint8Array(buf);
     const decoded = CharEncoding.decode(bytes);

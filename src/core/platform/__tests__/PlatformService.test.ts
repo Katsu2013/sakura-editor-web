@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
+import { CharEncoding } from '../../encoding/CharEncoding';
 import {
   AUTOSAVE_PREFIX,
   AUTOSAVE_V2_PREFIX,
@@ -65,6 +66,9 @@ function installMemoryLocalStorage() {
 }
 
 describe('PlatformService storage retention & limits (S02 + S05 + P22)', () => {
+  beforeAll(async () => {
+    await CharEncoding.ensureLoaded();
+  });
   let ls: ReturnType<typeof installMemoryLocalStorage>;
 
   beforeEach(() => {

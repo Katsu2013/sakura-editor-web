@@ -1,5 +1,15 @@
-import Encoding from 'encoding-japanese';
+import type EncodingType from 'encoding-japanese';
 import type { CharacterEncoding, LineEnding } from '../buffer/types';
+
+let loadedEncoding: typeof EncodingType | null = null;
+let encodingLoadPromise: Promise<typeof EncodingType> | null = null;
+
+function getEncodingLib(): typeof EncodingType {
+  if (!loadedEncoding) {
+    throw new Error('encoding-japanese が未ロードです。先に CharEncoding.ensureLoaded() を await してください。');
+  }
+  return loadedEncoding;
+}
 
 export interface DecodedResult {
   text: string;
@@ -35,6 +45,38 @@ const SINGLE_CHAR_REPRESENTABLE_CACHE: Record<'SJIS' | 'EUCJP' | 'JIS', Map<numb
 };
 
 export class CharEncoding {
+  /**
+   * encoding-japanese をオンデマンドで動的ロードする（多重呼び出しは同一 Promise を共有し、失敗時は次回再試行可能にする）
+   */
+  public static async ensureLoaded(): Promise<void> {
+    if (loadedEncoding) return;
+    if (!encodingLoadPromise) {
+      encodingLoadPromise = import('encoding-japanese')
+        .then((mod) => {
+          loadedEncoding = (mod.default ?? mod) as typeof EncodingType;
+          return loadedEncoding;
+        })
+        .catch((err) => {
+          encodingLoadPromise = null;
+          throw err;
+        });
+    }
+    await encodingLoadPromise;
+  }
+
+  public static isLoaded(): boolean {
+    return loadedEncoding !== null;
+  }
+
+  /**
+   * 初回表示完了後のアイドル時間に先読みする（失敗しても本体に影響させない）
+   */
+  public static prefetch(): void {
+    CharEncoding.ensureLoaded().catch(() => {
+      // 先読み失敗時は実利用時の ensureLoaded() に委ねる
+    });
+  }
+
   /**
    * 本家サクラエディタ Ver. 2.4.3.7173 (HLP000285) 準拠:
    * テキスト内で最初に出現した改行コードを採用し、改行がない場合は既定の CRLF とする
@@ -252,7 +294,8 @@ export class CharEncoding {
       }
     }
 
-    let fromEnc: Encoding.Encoding = 'UTF8';
+    const Encoding = getEncodingLib();
+    let fromEnc: EncodingType.Encoding = 'UTF8';
     switch (encoding) {
       case 'UTF-8-BOM':
       case 'UTF-8':
@@ -301,8 +344,8 @@ export class CharEncoding {
       hasBom = true;
       detectedEncoding = 'UTF-16BE';
     } else {
-      // 2. encoding-japanese で自動判別
-      const enc = Encoding.detect(buffer);
+      // 2. encoding-japanese で自動判別（未ロード時は UTF-8 として TextDecoder フォールバックしないよう ensureLoaded() 前提）
+      const enc = getEncodingLib().detect(buffer);
       switch (enc) {
         case 'SJIS':
           detectedEncoding = 'Shift_JIS';
@@ -370,8 +413,8 @@ export class CharEncoding {
     targetEncoding: CharacterEncoding,
     options?: { bom?: boolean }
   ): Uint8Array {
-    const fromEncoding: Encoding.Encoding = 'UNICODE';
-    let toEncoding: Encoding.Encoding = 'UTF8';
+    const fromEncoding: EncodingType.Encoding = 'UNICODE';
+    let toEncoding: EncodingType.Encoding = 'UTF8';
     let addBom = false;
 
     switch (targetEncoding) {
@@ -480,6 +523,7 @@ export class CharEncoding {
       return result;
     }
 
+    const Encoding = getEncodingLib();
     const unicodeArray = Encoding.stringToCode(text);
     const converted = Encoding.convert(unicodeArray, {
       to: toEncoding,
@@ -509,6 +553,7 @@ export class CharEncoding {
 
     let ok = false;
     try {
+      const Encoding = getEncodingLib();
       const encoded = Encoding.convert([code], { to: toEnc, from: 'UNICODE' });
       if (encoded.length > 0 && !(encoded.length === 1 && encoded[0] === 0x3f)) {
         const roundTrip = Encoding.convert(encoded, { to: 'UNICODE', from: toEnc });

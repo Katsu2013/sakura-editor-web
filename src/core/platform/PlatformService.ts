@@ -418,12 +418,13 @@ export class PlatformService {
         }
 
         const reader = new FileReader();
-        reader.onload = (event) => {
+        reader.onload = async (event) => {
           const arrayBuf = event.target?.result as ArrayBuffer;
           if (!arrayBuf) {
             finish(null);
             return;
           }
+          await CharEncoding.ensureLoaded();
           const rawBytes = new Uint8Array(arrayBuf);
           const decoded = CharEncoding.decode(rawBytes);
           finish({

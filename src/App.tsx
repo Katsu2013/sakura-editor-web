@@ -1607,7 +1607,8 @@ export const App: React.FC = () => {
         if (!confirmEditorFileSize(file)) return;
         const arrayBuf = await file.arrayBuffer();
         const rawBytes = new Uint8Array(arrayBuf);
-        const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+        await CharEncoding.ensureLoaded();
+    const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
         const newId = `tab-${Date.now()}`;
         const detectedTypeId = detectTypeFromFilename(file.name, decoded.text);
         const buf = new TextBuffer(decoded.text, decoded.lineEnding);
@@ -1665,7 +1666,8 @@ export const App: React.FC = () => {
         if (!confirmEditorFileSize(file)) return;
         const arrayBuf = await file.arrayBuffer();
         const rawBytes = new Uint8Array(arrayBuf);
-        const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+        await CharEncoding.ensureLoaded();
+    const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
         const newId = `tab-${Date.now()}`;
         const detectedTypeId = detectTypeFromFilename(file.name, decoded.text);
         const buf = new TextBuffer(decoded.text, decoded.lineEnding);
@@ -2214,7 +2216,8 @@ export const App: React.FC = () => {
               continue;
             }
           }
-          const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+          await CharEncoding.ensureLoaded();
+    const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
           const newId = `tab-${Date.now()}-${i}`;
           const detectedTypeId = detectTypeFromFilename(file.name, decoded.text);
           const newDoc: TabDoc = {
@@ -2641,7 +2644,8 @@ export const App: React.FC = () => {
         : snapshotBuffer.getText();
 
       // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字を事前検知して警告
-      const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
+      await CharEncoding.ensureLoaded();
+    const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
       if (!lossCheck.lossless) {
         const sampleChar = lossCheck.firstLossyChar || '?';
         const proceed = window.confirm(
@@ -2991,7 +2995,8 @@ export const App: React.FC = () => {
             return;
           }
         }
-        const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+        await CharEncoding.ensureLoaded();
+    const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
 
         const newId = `tab-${Date.now()}`;
         const detectedTypeId = detectTypeFromFilename(file.name, decoded.text);
@@ -3027,7 +3032,8 @@ export const App: React.FC = () => {
               return;
             }
           }
-          const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+          await CharEncoding.ensureLoaded();
+    const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
           const newId = `tab-${Date.now()}`;
           const detectedTypeId = detectTypeFromFilename(file.name, decoded.text);
           const newDoc: TabDoc = {
@@ -3098,6 +3104,7 @@ export const App: React.FC = () => {
       }
       return;
     }
+    await CharEncoding.ensureLoaded();
     const decoded = CharEncoding.decodeWithEncoding(bytes, enc);
     currentDoc.buffer.setText(decoded.text);
     currentDoc.buffer.setDefaultLineEnding(decoded.lineEnding);
@@ -3140,7 +3147,8 @@ export const App: React.FC = () => {
               return;
             }
           }
-          const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+          await CharEncoding.ensureLoaded();
+    const decoded = CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
 
           const newId = `tab-${Date.now()}`;
           const detectedTypeId = detectTypeFromFilename(file.name, decoded.text);
@@ -4185,6 +4193,7 @@ export const App: React.FC = () => {
       }
       return;
     }
+    await CharEncoding.ensureLoaded();
     const decoded = CharEncoding.decodeWithEncoding(bytes, currentDoc.encoding);
     pushUndoState();
     currentDoc.buffer.setText(decoded.text);
@@ -4239,6 +4248,24 @@ export const App: React.FC = () => {
     },
     []
   );
+
+  // 初回表示完了後のアイドル時間に encoding-japanese チャンクを先読みする（失敗しても本体に影響させない）
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => CharEncoding.prefetch(), { timeout: 3000 });
+      return () => {
+        if (typeof win.cancelIdleCallback === 'function') {
+          win.cancelIdleCallback(idleId);
+        }
+      };
+    }
+    const timerId = window.setTimeout(() => CharEncoding.prefetch(), 1500);
+    return () => window.clearTimeout(timerId);
+  }, []);
 
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
   const runMacroScript = useCallback(async (script: string) => {
@@ -4331,6 +4358,7 @@ export const App: React.FC = () => {
       if (!checkConfigFileSize(file)) return;
       try {
         const buf = await file.arrayBuffer();
+        await CharEncoding.ensureLoaded();
         const decoded = CharEncoding.decode(new Uint8Array(buf));
         setLastMacroScript(decoded.text);
         showStatusNotification(`キーマクロ「${file.name}」(${CharEncoding.getEncodingLabel(decoded.encoding)}) を読み込みました (Ctrl+Shift+L で実行)`);

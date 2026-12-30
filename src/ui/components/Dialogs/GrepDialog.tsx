@@ -301,6 +301,7 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
             summary.skippedFileCount++;
             continue;
           }
+          await CharEncoding.ensureLoaded();
           const decoded = CharEncoding.decode(rawBytes);
 
           if (isReplaceMode) {

@@ -1,7 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { CharEncoding } from '../CharEncoding';
 
 describe('CharEncoding', () => {
+  beforeAll(async () => {
+    await CharEncoding.ensureLoaded();
+  });
   const testText = 'サクラエディタ Web版 (CRLF)\r\n日本語 Shift_JIS & UTF-8';
 
   it('correctly encodes and decodes Shift_JIS', () => {

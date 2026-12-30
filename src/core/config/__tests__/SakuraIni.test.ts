@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
+import { CharEncoding } from '../../encoding/CharEncoding';
 import { SakuraIni, cssHexToSakuraBgr, sakuraBgrToCssHex } from '../SakuraIni';
 import { DEFAULT_TYPE_SETTINGS } from '../TypeSettingsModel';
 import { DEFAULT_COMMON_SETTINGS } from '../CommonSettingsModel';
@@ -13,6 +14,10 @@ import {
 } from '../SakuraFunctionCodes';
 
 describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
+  beforeAll(async () => {
+    await CharEncoding.ensureLoaded();
+  });
+
   it('converts between CSS #RRGGBB and Win32 COLORREF BBGGRR accurately', () => {
     expect(cssHexToSakuraBgr('#0000ff', '#000000')).toBe('ff0000'); // 青
     expect(cssHexToSakuraBgr('#ff0000', '#000000')).toBe('0000ff'); // 赤

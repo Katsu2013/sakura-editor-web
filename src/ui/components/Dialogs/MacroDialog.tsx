@@ -49,6 +49,7 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
       return;
     }
     try {
+      await CharEncoding.ensureLoaded();
       const arrayBuf = await file.arrayBuffer();
       const decoded = CharEncoding.decode(new Uint8Array(arrayBuf));
       setScript(decoded.text);
@@ -64,7 +65,8 @@ export const MacroDialog: React.FC<MacroDialogProps> = ({
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
+    await CharEncoding.ensureLoaded();
     const eol = macroLineEnding === 'LF' ? '\n' : macroLineEnding === 'CR' ? '\r' : '\r\n';
     const normalized = script.replace(/\r\n|\r|\n/g, eol);
     let targetEncoding: CharacterEncoding = macroEncoding;
