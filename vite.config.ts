@@ -20,18 +20,6 @@ export default defineConfig({
             return 'vendor-lucide';
           }
           if (
-            normalized.includes('/src/ui/components/Dialogs/CommonSettingDialog') ||
-            normalized.includes('/src/ui/components/Dialogs/TypeSettingDialog')
-          ) {
-            return 'sakura-settings-dialogs';
-          }
-          if (normalized.includes('/src/ui/components/Dialogs/')) {
-            return 'sakura-dialogs';
-          }
-          if (normalized.includes('/src/core/macro/')) {
-            return 'sakura-macro';
-          }
-          if (
             normalized.includes('/src/core/config/SakuraIni') ||
             normalized.includes('/src/core/config/SakuraFunctionCodes')
           ) {

@@ -34,31 +34,38 @@ import { ToolBar } from './ui/components/ToolBar';
 import { TabBar } from './ui/components/TabBar';
 import { StatusBar } from './ui/components/StatusBar';
 import { EditorView } from './ui/components/EditorView';
-import { TypeSettingDialog, type TypeSettingTabKey } from './ui/components/Dialogs/TypeSettingDialog';
-import { TypeListDialog } from './ui/components/Dialogs/TypeListDialog';
+import type { TypeSettingTabKey } from './ui/components/Dialogs/TypeSettingDialog';
 import { DEFAULT_TYPE_SETTINGS, type TypeSettingItem } from './core/config/TypeSettingsModel';
-import { CommonSettingDialog, type CommonTabKey } from './ui/components/Dialogs/CommonSettingDialog';
+import type { CommonTabKey } from './ui/components/Dialogs/CommonSettingDialog';
 import { PrintDocument } from './ui/components/PrintDocument';
 import { type PageSetupSettings, DEFAULT_PAGE_SETUP_SETTINGS } from './core/print/PrintEngine';
-import { SaveConfirmDialog } from './ui/components/Dialogs/SaveConfirmDialog';
-import { SaveAsDialog, type SaveAsParams } from './ui/components/Dialogs/SaveAsDialog';
-import { AutoSaveRecoveryDialog, type AutoSaveItem } from './ui/components/Dialogs/AutoSaveRecoveryDialog';
-import { SearchDialog, type ReplaceExtraOptions } from './ui/components/Dialogs/SearchDialog';
-import { GrepDialog, type GrepExecuteParams, type GrepFolderSummary, type GrepResultItem } from './ui/components/Dialogs/GrepDialog';
-import { EncodingDialog } from './ui/components/Dialogs/EncodingDialog';
-import { AboutDialog } from './ui/components/Dialogs/AboutDialog';
-import { DiffDialog } from './ui/components/Dialogs/DiffDialog';
-import { JumpDialog } from './ui/components/Dialogs/JumpDialog';
-import { NumberingDialog } from './ui/components/Dialogs/NumberingDialog';
-import { MacroDialog } from './ui/components/Dialogs/MacroDialog';
-import { OutlineDialog } from './ui/components/Dialogs/OutlineDialog';
-import { FilePropertyDialog } from './ui/components/Dialogs/FilePropertyDialog';
-import { PageSetupDialog } from './ui/components/Dialogs/PageSetupDialog';
-import { ExternalToolDialog } from './ui/components/Dialogs/ExternalToolDialog';
-import { PrintPreviewDialog } from './ui/components/Dialogs/PrintPreviewDialog';
-import { CommandListDialog } from './ui/components/Dialogs/CommandListDialog';
-import { FontDialog } from './ui/components/Dialogs/FontDialog';
-import { HtmlPreviewDialog } from './ui/components/Dialogs/HtmlPreviewDialog';
+import type { SaveAsParams } from './ui/components/Dialogs/SaveAsDialog';
+import type { AutoSaveItem } from './ui/components/Dialogs/AutoSaveRecoveryDialog';
+import type { ReplaceExtraOptions } from './ui/components/Dialogs/SearchDialog';
+import type { GrepExecuteParams, GrepFolderSummary, GrepResultItem } from './ui/components/Dialogs/GrepDialog';
+
+const TypeSettingDialog = React.lazy(() => import('./ui/components/Dialogs/TypeSettingDialog').then((m) => ({ default: m.TypeSettingDialog })));
+const TypeListDialog = React.lazy(() => import('./ui/components/Dialogs/TypeListDialog').then((m) => ({ default: m.TypeListDialog })));
+const CommonSettingDialog = React.lazy(() => import('./ui/components/Dialogs/CommonSettingDialog').then((m) => ({ default: m.CommonSettingDialog })));
+const SaveConfirmDialog = React.lazy(() => import('./ui/components/Dialogs/SaveConfirmDialog').then((m) => ({ default: m.SaveConfirmDialog })));
+const SaveAsDialog = React.lazy(() => import('./ui/components/Dialogs/SaveAsDialog').then((m) => ({ default: m.SaveAsDialog })));
+const AutoSaveRecoveryDialog = React.lazy(() => import('./ui/components/Dialogs/AutoSaveRecoveryDialog').then((m) => ({ default: m.AutoSaveRecoveryDialog })));
+const SearchDialog = React.lazy(() => import('./ui/components/Dialogs/SearchDialog').then((m) => ({ default: m.SearchDialog })));
+const GrepDialog = React.lazy(() => import('./ui/components/Dialogs/GrepDialog').then((m) => ({ default: m.GrepDialog })));
+const EncodingDialog = React.lazy(() => import('./ui/components/Dialogs/EncodingDialog').then((m) => ({ default: m.EncodingDialog })));
+const AboutDialog = React.lazy(() => import('./ui/components/Dialogs/AboutDialog').then((m) => ({ default: m.AboutDialog })));
+const DiffDialog = React.lazy(() => import('./ui/components/Dialogs/DiffDialog').then((m) => ({ default: m.DiffDialog })));
+const JumpDialog = React.lazy(() => import('./ui/components/Dialogs/JumpDialog').then((m) => ({ default: m.JumpDialog })));
+const NumberingDialog = React.lazy(() => import('./ui/components/Dialogs/NumberingDialog').then((m) => ({ default: m.NumberingDialog })));
+const MacroDialog = React.lazy(() => import('./ui/components/Dialogs/MacroDialog').then((m) => ({ default: m.MacroDialog })));
+const OutlineDialog = React.lazy(() => import('./ui/components/Dialogs/OutlineDialog').then((m) => ({ default: m.OutlineDialog })));
+const FilePropertyDialog = React.lazy(() => import('./ui/components/Dialogs/FilePropertyDialog').then((m) => ({ default: m.FilePropertyDialog })));
+const PageSetupDialog = React.lazy(() => import('./ui/components/Dialogs/PageSetupDialog').then((m) => ({ default: m.PageSetupDialog })));
+const ExternalToolDialog = React.lazy(() => import('./ui/components/Dialogs/ExternalToolDialog').then((m) => ({ default: m.ExternalToolDialog })));
+const PrintPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/PrintPreviewDialog').then((m) => ({ default: m.PrintPreviewDialog })));
+const CommandListDialog = React.lazy(() => import('./ui/components/Dialogs/CommandListDialog').then((m) => ({ default: m.CommandListDialog })));
+const FontDialog = React.lazy(() => import('./ui/components/Dialogs/FontDialog').then((m) => ({ default: m.FontDialog })));
+const HtmlPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/HtmlPreviewDialog').then((m) => ({ default: m.HtmlPreviewDialog })));
 import { FileHandleStore } from './core/platform/FileHandleStore';
 import { IncrementalSearchBar } from './ui/components/IncrementalSearchBar';
 import { FileTreePanel } from './ui/components/FileTreePanel';
@@ -169,7 +176,7 @@ import {
   LfIcon,
   CrIcon,
 } from './ui/components/Icons/SakuraIcons';
-import { HistoryManagementDialog } from './ui/components/Dialogs/HistoryManagementDialog';
+const HistoryManagementDialog = React.lazy(() => import('./ui/components/Dialogs/HistoryManagementDialog').then((m) => ({ default: m.HistoryManagementDialog })));
 import { MiniMapPanel } from './ui/components/MiniMapPanel';
 import './ui/styles/sakura-theme.css';
 
@@ -6855,7 +6862,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* ダイアログ群 (静的インポート・ErrorBoundary 保護) */}
+      {/* ダイアログ群 (React.lazy 遅延読み込み + Suspense + ErrorBoundary 保護) */}
       <DialogErrorBoundary
         onReset={() => {
           setIsSearchOpen(false);
@@ -6883,6 +6890,8 @@ export const App: React.FC = () => {
           restoreEditorFocus();
         }}
       >
+        <React.Suspense fallback={null}>
+        {isSearchOpen && (
         <SearchDialog
           isOpen={isSearchOpen}
           isReplaceMode={isReplaceMode}
@@ -6900,6 +6909,7 @@ export const App: React.FC = () => {
           onReplaceAll={handleReplaceAll}
           onMarkAll={handleMarkAll}
         />
+        )}
 
         {isTypeListOpen && (
             <TypeListDialog
@@ -7321,6 +7331,7 @@ export const App: React.FC = () => {
               onClose={() => { setIsBrowsePreviewOpen(false); restoreEditorFocus(); }}
             />
           )}
+      </React.Suspense>
       </DialogErrorBoundary>
 
       <PrintDocument
@@ -7334,26 +7345,38 @@ export const App: React.FC = () => {
         enabled={isPrinting}
       />
 
-      {saveConfirmState && (
-        <SaveConfirmDialog
-          isOpen={true}
-          title={saveConfirmState.title}
-          onYes={saveConfirmState.onYes}
-          onNo={saveConfirmState.onNo}
-          onCancel={saveConfirmState.onCancel}
-        />
-      )}
-
-      <AutoSaveRecoveryDialog
-        isOpen={isRecoveryOpen}
-        items={recoveryItems}
-        onRecover={handleRecoverAutoSave}
-        onDiscard={handleDiscardAutoSave}
-        onCancel={() => {
+      <DialogErrorBoundary
+        onReset={() => {
+          setSaveConfirmState(null);
           setIsRecoveryOpen(false);
           restoreEditorFocus();
         }}
-      />
+      >
+        <React.Suspense fallback={null}>
+          {saveConfirmState && (
+            <SaveConfirmDialog
+              isOpen={true}
+              title={saveConfirmState.title}
+              onYes={saveConfirmState.onYes}
+              onNo={saveConfirmState.onNo}
+              onCancel={saveConfirmState.onCancel}
+            />
+          )}
+
+          {isRecoveryOpen && (
+            <AutoSaveRecoveryDialog
+              isOpen={isRecoveryOpen}
+              items={recoveryItems}
+              onRecover={handleRecoverAutoSave}
+              onDiscard={handleDiscardAutoSave}
+              onCancel={() => {
+                setIsRecoveryOpen(false);
+                restoreEditorFocus();
+              }}
+            />
+          )}
+        </React.Suspense>
+      </DialogErrorBoundary>
 
       {/* ファイルドラッグ＆ドロップ時の視覚的ガイドオーバーレイ */}
       {isDraggingOver && (

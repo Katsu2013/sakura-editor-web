@@ -54,7 +54,7 @@
 
 ### 2.5 ダイアログの state 同期・静的インポート
 - ダイアログコンポーネント（`src/ui/components/Dialogs/*.tsx`）は、ダイアログを開いた際（`isOpen`）および対象タブの props（文字コード、改行コード、タイプ別設定など）が変化した際に、内部 state を必ず再同期する。タブ切替後に別ファイルの古い値が残らないようにする。
-- ダイアログは `React.lazy` にせず静的インポートする（GitHub Pages 等のチャンク解決失敗による無反応を防止）。
+- ダイアログは `React.lazy` + `<React.Suspense fallback={null}>` + `<DialogErrorBoundary>` で遅延読み込みする（条件付きマウント `{is*Open && (...)}` を徹底し、チャンク読み込み失敗時はエラーUIから復帰可能にする）。
 
 ### 2.6 React Refs と OxLint / React Compiler 規約
 - `src/ui/components/EditorView.tsx` の `bridgeHandlersRef` など、最新 props / コールバックを `useRef` 経由で参照する場合は、**レンダー本体ではなく `useEffect` 内で `ref.current` を更新する**（`react(refs)` 警告回避）。
