@@ -2289,4 +2289,165 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     };
     expect(() => replayMacroOps(expectedOps as MacroOp[], unwiredCtx)).not.toThrow();
   });
+
+  it('supports Cookie APIs (GetCookie/GetCookieDefault/SetCookie/DeleteCookie/GetCookieNames) with limits and isolated persistence', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var results = [
+            Editor.GetCookie('window', 'missing'),
+            Editor.GetCookieDefault('window', 'missing', 'fallback'),
+            Editor.SetCookie('window', 'foo', 'bar'),
+            Editor.SetCookie('window', 'baz_1', 'qux'),
+            Editor.GetCookie('window', 'foo'),
+            Editor.GetCookieNames('window'),
+            Editor.SetCookie('invalid', 'foo', 'bar'),
+            Editor.SetCookie('window', 'bad-key!', 'bar'),
+            Editor.SetCookie('window', 'too_big', 'x'.repeat(5000)),
+            Editor.DeleteCookie('window', 'foo'),
+            Editor.GetCookie('window', 'foo'),
+            Editor.DeleteCookie('window', 'foo'),
+            Editor.GetCookieNames('window'),
+            Editor.GetCookie('document', 'docKey')
+          ];
+          Editor.MessageBox(JSON.stringify(results));
+        `,
+        snapshot: {
+          lines: ['hello'],
+          cursor: { line: 0, column: 0 },
+          selection: null,
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          macroCookies: { window: {}, document: { docKey: 'docVal' } },
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual([
+      { type: 'SetCookie', scope: 'window', key: 'foo', value: 'bar' },
+      { type: 'SetCookie', scope: 'window', key: 'baz_1', value: 'qux' },
+      { type: 'DeleteCookie', scope: 'window', key: 'foo' },
+      {
+        type: 'MessageBox',
+        text: JSON.stringify([
+          '', 'fallback', 1, 1, 'bar', 'foo,baz_1', 0, 0, 0, 1, '', 0, 'baz_1', 'docVal',
+        ]),
+      },
+    ]);
+  });
+
+  it('supports Layout/Logic line conversion, GetLineAttribute, IsShownStatus, DrawSwitch, and ChangeInsertSpace', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
+    const fakeSelf = {
+      postMessage: (msg: { ok: boolean; error?: string; ops?: unknown[] }) => posted.push(msg),
+      onmessage: null as null | ((ev: { data: Record<string, unknown> }) => void),
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    fakeSelf.onmessage!({
+      data: {
+        script: `
+          var results = [
+            Editor.LogicToLayoutLineNum(1, 1),
+            Editor.LogicToLayoutLineNum(2, 1),
+            Editor.LogicToLayoutLineNum(2, 12),
+            Editor.LayoutToLogicLineNum(1),
+            Editor.LayoutToLogicLineNum(2),
+            Editor.LayoutToLogicLineNum(3),
+            Editor.LayoutToLogicLineNum(99),
+            Editor.GetLineAttribute(1, 0),
+            Editor.GetLineAttribute(2, 0),
+            Editor.GetLineAttribute(2, 2),
+            Editor.GetLineAttribute(0, 2),
+            Editor.IsShownStatus(),
+            Editor.GetDrawSwitch(),
+            Editor.SetDrawSwitch(0),
+            Editor.GetDrawSwitch(),
+            Editor.SetDrawSwitch(1),
+            Editor.ChangeInsertSpace(1),
+            Editor.ChangeInsertSpace(-1)
+          ];
+          Editor.MessageBox(JSON.stringify(results));
+        `,
+        snapshot: {
+          lines: ['short', '123456789012345', 'end'],
+          cursor: { line: 1, column: 0 },
+          selection: null,
+          bookmarks: [1],
+          modifiedLines: [1],
+          fileName: 'test.txt',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          tabSize: 4,
+          wrapColumn: 10,
+          isShownStatus: true,
+          insertSpacesForTab: false,
+          clipboardText: '',
+        },
+        limits: { maxOps: 100, maxInsertCharsPerOp: 1000, maxTotalInsertChars: 10000 },
+      },
+    });
+
+    expect(posted[0].ok).toBe(true);
+    expect(posted[0].ops).toEqual([
+      { type: 'SetDrawSwitch', flag: 0 },
+      { type: 'SetDrawSwitch', flag: 1 },
+      { type: 'ChangeInsertSpace', mode: 1 },
+      {
+        type: 'MessageBox',
+        text: JSON.stringify([
+          1, 2, 3, 1, 2, 2, 0,
+          0, 1, 1, 1,
+          1,
+          1, 1, 0, 0,
+          0, 1,
+        ]),
+      },
+    ]);
+
+    // Host replay invokes callbacks properly
+    const setDraw = vi.fn();
+    const setInsSpace = vi.fn();
+    const setCookie = vi.fn();
+    const delCookie = vi.fn();
+    replayMacroOps(
+      [
+        { type: 'SetCookie', scope: 'window', key: 'k', value: 'v' },
+        { type: 'DeleteCookie', scope: 'window', key: 'k' },
+        { type: 'SetDrawSwitch', flag: 0 },
+        { type: 'ChangeInsertSpace', mode: 1 },
+      ],
+      {
+        buffer: new TextBuffer('hello', 'LF'),
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        setCursor: vi.fn(),
+        setSelection: vi.fn(),
+        triggerChange: vi.fn(),
+        onSetCookie: setCookie,
+        onDeleteCookie: delCookie,
+        onSetDrawSwitch: setDraw,
+        onChangeInsertSpace: setInsSpace,
+      }
+    );
+    expect(setCookie).toHaveBeenCalledWith('window', 'k', 'v');
+    expect(delCookie).toHaveBeenCalledWith('window', 'k');
+    expect(setDraw).toHaveBeenCalledWith(false);
+    expect(setInsSpace).toHaveBeenCalledWith(true);
+  });
 });

@@ -4613,7 +4613,8 @@ export const App: React.FC = () => {
       return;
     }
     // 遅延ロード: マクロ実行時にのみ MacroEngine 本体を読み込む
-    const { MacroEngine } = await import('./core/macro/MacroEngine');
+    const { MacroEngine, loadMacroCookies, saveMacroCookies } = await import('./core/macro/MacroEngine');
+    const cookieStore = loadMacroCookies();
     // 低2: コメント・文字列を除外した上でクリップボード参照 API を含むマクロの場合のみ読み取る
     let clipboardText = '';
     if (MacroEngine.scriptMayReadClipboard(script)) {
@@ -4644,6 +4645,27 @@ export const App: React.FC = () => {
         viewTop: activeViewMetricsRef.current.viewTop,
         wrapColumn: activeTypeSetting.wrapConfig.wrapColumn,
         typeExtensions: activeTypeSetting.extensions || '',
+        isShownStatus: commonSettings.statusbar.showStatusbar,
+        insertSpacesForTab: Boolean(activeTypeSetting.insertSpacesForTab),
+        onChangeInsertSpace: (insertSpace) => {
+          const targetId = activeTypeSetting.id;
+          setTypeSettingsList((prev) =>
+            prev.map((item) =>
+              item.id === targetId
+                ? { ...item, insertSpacesForTab: insertSpace }
+                : item
+            )
+          );
+        },
+        macroCookies: cookieStore,
+        onSetCookie: (scope, key, value) => {
+          cookieStore[scope][key] = value;
+          saveMacroCookies(cookieStore);
+        },
+        onDeleteCookie: (scope, key) => {
+          delete cookieStore[scope][key];
+          saveMacroCookies(cookieStore);
+        },
         onScrollCursorLine: (mode) => {
           macroScrollSeqRef.current += 1;
           setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode });
@@ -4694,7 +4716,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       alert(`マクロ実行エラー: ${err.message}`);
     }
-  }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, showStatusNotification]);
+  }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, commonSettings.statusbar.showStatusbar, showStatusNotification]);
 
   // キーマクロの直接読み込み (ツール -> キーマクロの読み込み / Ctrl+Shift+L で即実行可能)
   const handleLoadKeyMacroFile = useCallback(() => {

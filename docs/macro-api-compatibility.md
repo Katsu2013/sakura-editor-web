@@ -2,9 +2,9 @@
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
 - 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **223** 名 / **58.8%**、未実装: **156** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **223/385 = 57.9%**）。
-- 残件内訳: A/B 候補 **125** 名（従来 A/B **83** + C2 移行 **42**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **235** 名 / **62.0%**、未実装: **144** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **235/385 = 61.0%**）。
+- 残件内訳: A/B 候補 **113** 名（従来 A/B **75** + C2 移行 **38**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
 - 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
@@ -16,7 +16,10 @@
   - **`ViewMode` / `ReadOnly`**: 本家 `CSMacroMgr.cpp` L79–80 のとおり双方とも `F_VIEWMODE` のトグル動作。ビューモード中は編集コマンド・マクロ編集を停止する。
   - **`Grep` / `GrepReplace` / `Diff`**: ブラウザ制約によりユーザー選択なしの任意パス直接走査／直接比較は不可のため、いずれも既存ダイアログを開く（`Grep` / `GrepReplace` は `pattern` 引数があれば検索欄に初期入力。`GrepReplace` は既存の確認ガードを通過）。
   - **`TagJump` / `DirectTagJump` / `KeywordTagJump` / `TagJumpBack`**: 既存の `tags` タブ横断ジャンプ・履歴スタックを使用。履歴空・未ヒット時は本文やカーソルを変えず通知する。
-  - **`SearchStartPos` / `BookmarkView` / `BookmarkPattern` / `FuncListNext` / `FuncListPrev`**: 直前の検索開始位置 (`searchOriginPos`)、ブックマーク行抽出・パターン登録（`SearchEngine.findAll` 経由・ReDoS 対策適用）、アウトライン前後ジャンプ（末尾/先頭で循環）に配線。
+  - **`SearchStartPos` / `BookmarkView` / `BookmarkPattern` / `FuncListNext` / `FuncListPrev`**: 直前の検索開始位置 (`searchOriginPos`)、ブックマーク行抽出・パターン登録（`SearchEngine.findAllInLine` 経由・ReDoS 対策適用）、アウトライン前後ジャンプ（末尾/先頭で循環）に配線。
+  - **Cookie 系（5 API）**: `sakura_macro_cookies_v1` に名前空間分離して永続化（上限: スコープあたり 100 件・値 4,096 文字・合計 65,536 文字）。キーは `[0-9A-Za-z_]+`、`GetCookieNames` はカンマ区切り。同一マクロ内で `SetCookie` / `DeleteCookie` した結果は即座に `GetCookie` へ反映される。
+  - **取得・状態系（7 API）**: `LayoutToLogicLineNum` / `LogicToLayoutLineNum`（折り返し桁ベース・1 始まり・範囲外 `0`）、`GetLineAttribute`（`attrType=0/1`: 変更行 `0/1`、`attrType=2`: ブックマーク `0/1`、未対応ビットは推測せず `0`）、`IsShownStatus`、`SetDrawSwitch` / `GetDrawSwitch`（終了・異常終了時に `finally` で描画復帰）、`ChangeInsertSpace`（`insertSpacesForTab` を実更新）。`IsTextSelectingLock` は選択ロック機能自体が未実装のため固定値 `0` を返さず見送り。
+  - **ダイアログ入力系（7 API 見送り）**: `InputBox` / `OkCancelBox` / `YesNoBox` / `GetSaveFilename` / `FileOpenDialog` / `FileSaveDialog` / `FolderDialog` は、現行の同期 Worker（`sandbox="allow-scripts"` iframe + `new Function`）から UI ダイアログの戻り値をスクリプト途中へ同期返却できないため（`SharedArrayBuffer` は COOP/COEP ヘッダー必須）、見せかけの固定値を返さず見送り。さらにファイル/フォルダダイアログ系は OS フルパスも非公開。
 
 ## 凡例
 - `実装済み`: `src/core/macro/MacroEngine.ts` に同名ハンドラが存在
@@ -381,28 +384,28 @@
 | `FolderDialog` | `F_FOLDERDIALOG` | 未実装 |
 | `GetClipboard` | `F_GETCLIPBOARD` | 実装済み |
 | `SetClipboard` | `F_SETCLIPBOARD` | 実装済み |
-| `LayoutToLogicLineNum` | `F_LAYOUTTOLOGICLINENUM` | 未実装 |
-| `LogicToLayoutLineNum` | `F_LOGICTOLAYOUTLINENUM` | 未実装 |
+| `LayoutToLogicLineNum` | `F_LAYOUTTOLOGICLINENUM` | 実装済み |
+| `LogicToLayoutLineNum` | `F_LOGICTOLAYOUTLINENUM` | 実装済み |
 | `LineColumnToIndex` | `F_LINECOLUMNTOINDEX` | 実装済み |
 | `LineIndexToColumn` | `F_LINEINDEXTOCOLUMN` | 実装済み |
-| `GetCookie` | `F_GETCOOKIE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `GetCookieDefault` | `F_GETCOOKIEDEFAULT` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `SetCookie` | `F_SETCOOKIE` | 未実装 |
-| `DeleteCookie` | `F_DELETECOOKIE` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `GetCookieNames` | `F_GETCOOKIENAMES` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
-| `SetDrawSwitch` | `F_SETDRAWSWITCH` | 未実装 |
-| `GetDrawSwitch` | `F_GETDRAWSWITCH` | 未実装 |
-| `IsShownStatus` | `F_ISSHOWNSTATUS` | 未実装 |
+| `GetCookie` | `F_GETCOOKIE` | 実装済み |
+| `GetCookieDefault` | `F_GETCOOKIEDEFAULT` | 実装済み |
+| `SetCookie` | `F_SETCOOKIE` | 実装済み |
+| `DeleteCookie` | `F_DELETECOOKIE` | 実装済み |
+| `GetCookieNames` | `F_GETCOOKIENAMES` | 実装済み |
+| `SetDrawSwitch` | `F_SETDRAWSWITCH` | 実装済み |
+| `GetDrawSwitch` | `F_GETDRAWSWITCH` | 実装済み |
+| `IsShownStatus` | `F_ISSHOWNSTATUS` | 実装済み |
 | `GetStrWidth` | `F_GETSTRWIDTH` | 実装済み |
 | `GetStrLayoutLength` | `F_GETSTRLAYOUTLENGTH` | 実装済み |
 | `GetDefaultCharLength` | `F_GETDEFAULTCHARLENGTH` | 実装済み |
 | `IsIncludeClipboardFormat` | `F_ISINCLUDECLIPBOARDFORMAT` | 未実装 |
 | `GetClipboardByFormat` | `F_GETCLIPBOARDBYFORMAT` | 未実装 |
 | `SetClipboardByFormat` | `F_SETCLIPBOARDBYFORMAT` | 未実装 |
-| `GetLineAttribute` | `F_GETLINEATTRIBUTE` | 未実装 |
+| `GetLineAttribute` | `F_GETLINEATTRIBUTE` | 実装済み |
 | `IsTextSelectingLock` | `F_ISTEXTSELECTINGLOCK` | 未実装 |
 | `GetViewLines` | `F_GETVIEWLINES` | 実装済み |
 | `GetViewColumns` | `F_GETVIEWCOLUMNS` | 実装済み |
 | `CreateMenu` | `F_CREATEMENU` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
 | `GetViewTop` | `F_GETVIEWTOP` | 実装済み |
-| `ChangeInsertSpace` | `F_CHGINSSPACE` | 未実装 |
+| `ChangeInsertSpace` | `F_CHGINSSPACE` | 実装済み |

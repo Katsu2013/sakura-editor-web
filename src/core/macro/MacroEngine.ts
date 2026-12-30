@@ -103,6 +103,57 @@ export type MacroSearchAction =
   | { type: 'FuncListNext' }
   | { type: 'FuncListPrev' };
 
+export const MACRO_COOKIE_STORAGE_KEY = 'sakura_macro_cookies_v1';
+export const MAX_MACRO_COOKIES_PER_SCOPE = 100;
+export const MAX_MACRO_COOKIE_VALUE_LENGTH = 4096;
+export const MAX_MACRO_COOKIE_TOTAL_LENGTH = 65536;
+export type MacroCookieScope = 'window' | 'document';
+export interface MacroCookieStore {
+  window: Record<string, string>;
+  document: Record<string, string>;
+}
+
+const VALID_COOKIE_KEY_RE = /^[0-9A-Za-z_]+$/;
+
+export function isValidMacroCookieKey(key: string): boolean {
+  return key.length > 0 && key.length <= 128 && VALID_COOKIE_KEY_RE.test(key);
+}
+
+export function loadMacroCookies(): MacroCookieStore {
+  const empty: MacroCookieStore = { window: {}, document: {} };
+  try {
+    if (typeof localStorage === 'undefined') return empty;
+    const raw = localStorage.getItem(MACRO_COOKIE_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<MacroCookieStore>;
+    const sanitize = (obj: unknown): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!obj || typeof obj !== 'object') return out;
+      let count = 0;
+      for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+        if (count >= MAX_MACRO_COOKIES_PER_SCOPE) break;
+        if (isValidMacroCookieKey(k) && typeof v === 'string' && v.length <= MAX_MACRO_COOKIE_VALUE_LENGTH) {
+          out[k] = v;
+          count++;
+        }
+      }
+      return out;
+    };
+    return { window: sanitize(parsed.window), document: sanitize(parsed.document) };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveMacroCookies(store: MacroCookieStore): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(MACRO_COOKIE_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ストレージ上限・無効環境では例外で落とさない
+  }
+}
+
 export interface MacroContext {
   buffer: TextBuffer;
   cursor: Position;
@@ -133,6 +184,13 @@ export interface MacroContext {
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
   onFileAction?: (action: MacroFileAction) => void;
   onSearchAction?: (action: MacroSearchAction) => void;
+  isShownStatus?: boolean;
+  insertSpacesForTab?: boolean;
+  onChangeInsertSpace?: (insertSpace: boolean) => void;
+  macroCookies?: MacroCookieStore;
+  onSetCookie?: (scope: MacroCookieScope, key: string, value: string) => void;
+  onDeleteCookie?: (scope: MacroCookieScope, key: string) => void;
+  onSetDrawSwitch?: (enabled: boolean) => void;
 }
 
 export interface MacroExecutionOptions {
@@ -291,6 +349,10 @@ export type MacroOp =
   | { type: 'BookmarkPattern'; pattern?: string; option?: number }
   | { type: 'FuncListNext' }
   | { type: 'FuncListPrev' }
+  | { type: 'SetCookie'; scope: MacroCookieScope; key: string; value: string }
+  | { type: 'DeleteCookie'; scope: MacroCookieScope; key: string }
+  | { type: 'SetDrawSwitch'; flag: number }
+  | { type: 'ChangeInsertSpace'; mode: number }
   | { type: 'Copy' }
   | { type: 'CopyCRLF' }
   | { type: 'CopyAddCRLF' }
@@ -887,6 +949,25 @@ export function validateMacroOps(
       const pattern = typeof op.pattern === 'string' ? op.pattern.slice(0, 1000) : undefined;
       const option = typeof op.option === 'number' && Number.isFinite(op.option) ? Math.floor(op.option) : undefined;
       validated.push({ type: 'BookmarkPattern', pattern, option });
+    } else if (type === 'SetCookie') {
+      const scope = op.scope === 'window' || op.scope === 'document' ? op.scope : null;
+      const key = typeof op.key === 'string' ? op.key : '';
+      const value = typeof op.value === 'string' ? op.value : '';
+      if (scope && isValidMacroCookieKey(key) && value.length <= MAX_MACRO_COOKIE_VALUE_LENGTH) {
+        validated.push({ type: 'SetCookie', scope, key, value });
+      }
+    } else if (type === 'DeleteCookie') {
+      const scope = op.scope === 'window' || op.scope === 'document' ? op.scope : null;
+      const key = typeof op.key === 'string' ? op.key : '';
+      if (scope && isValidMacroCookieKey(key)) {
+        validated.push({ type: 'DeleteCookie', scope, key });
+      }
+    } else if (type === 'SetDrawSwitch') {
+      const flag = typeof op.flag === 'number' && Number.isFinite(op.flag) ? (op.flag ? 1 : 0) : 1;
+      validated.push({ type: 'SetDrawSwitch', flag });
+    } else if (type === 'ChangeInsertSpace') {
+      const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : -1;
+      validated.push({ type: 'ChangeInsertSpace', mode });
     } else if (type === 'GoLineTop' || type === 'GoLineTop_Sel') {
       const opt = typeof op.opt === 'number' && Number.isFinite(op.opt) ? Math.floor(op.opt) : undefined;
       validated.push({ type, opt });
@@ -2065,6 +2146,24 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
         context.onSearchAction?.(op);
         break;
       }
+      case 'SetCookie': {
+        context.onSetCookie?.(op.scope, op.key, op.value);
+        break;
+      }
+      case 'DeleteCookie': {
+        context.onDeleteCookie?.(op.scope, op.key);
+        break;
+      }
+      case 'SetDrawSwitch': {
+        context.onSetDrawSwitch?.(op.flag !== 0);
+        break;
+      }
+      case 'ChangeInsertSpace': {
+        if (op.mode === 0 || op.mode === 1) {
+          context.onChangeInsertSpace?.(op.mode === 1);
+        }
+        break;
+      }
       case 'CancelMode': {
         if (context.selection) {
           context.selection = null;
@@ -2483,6 +2582,56 @@ export function buildMacroWorkerSource(): string {
     var viewColumns = Number(snapshot.viewColumns) > 0 ? Math.floor(Number(snapshot.viewColumns)) : 0;
     var viewTop = Number(snapshot.viewTop) > 0 ? Math.floor(Number(snapshot.viewTop)) : 0;
     var typeExtensions = typeof snapshot.typeExtensions === 'string' ? snapshot.typeExtensions : '';
+    var isShownStatus = Boolean(snapshot.isShownStatus);
+    var insertSpacesForTab = Boolean(snapshot.insertSpacesForTab);
+    var drawSwitch = 1;
+    var modifiedLines = new Set(Array.isArray(snapshot.modifiedLines) ? snapshot.modifiedLines : []);
+    var cookies = {
+      window: Object.assign({}, (snapshot.macroCookies && snapshot.macroCookies.window) || {}),
+      document: Object.assign({}, (snapshot.macroCookies && snapshot.macroCookies.document) || {})
+    };
+    var cookieKeyRe = /^[0-9A-Za-z_]+$/;
+    function isValidCookieScopeLocal(s) { return s === 'window' || s === 'document'; }
+    function isValidCookieKeyLocal(k) { return typeof k === 'string' && k.length > 0 && k.length <= 128 && cookieKeyRe.test(k); }
+    function totalCookieLenLocal() {
+      var total = 0;
+      ['window', 'document'].forEach(function (sc) {
+        var bucket = cookies[sc];
+        Object.keys(bucket).forEach(function (k) { total += k.length + bucket[k].length; });
+      });
+      return total;
+    }
+    function wrappedRowCountLocal(text) {
+      if (wrapColumn <= 0) return 1;
+      var col = 0;
+      var rows = 1;
+      for (var i = 0; i < text.length; i++) {
+        var code = text.charCodeAt(i);
+        var w = code === 9 ? (tabSize - (col % tabSize)) : ((code >= 0x80) ? 2 : 1);
+        if (col > 0 && col + w > wrapColumn) {
+          rows++;
+          col = 0;
+        }
+        col += w;
+      }
+      return rows;
+    }
+    function layoutRowOffsetForColLocal(text, targetCol0) {
+      if (wrapColumn <= 0 || targetCol0 <= 0) return 0;
+      var col = 0;
+      var row = 0;
+      var limit = Math.min(targetCol0, text.length);
+      for (var i = 0; i < limit; i++) {
+        var code = text.charCodeAt(i);
+        var w = code === 9 ? (tabSize - (col % tabSize)) : ((code >= 0x80) ? 2 : 1);
+        if (col > 0 && col + w > wrapColumn) {
+          row++;
+          col = 0;
+        }
+        col += w;
+      }
+      return row;
+    }
     var eol = lineEnding === 'LF' ? '\\n' : lineEnding === 'CR' ? '\\r' : '\\r\\n';
     var clipboard = typeof snapshot.clipboardText === 'string' ? snapshot.clipboardText : '';
     var ops = [];
@@ -3904,6 +4053,103 @@ export function buildMacroWorkerSource(): string {
       FuncListPrev: function () {
         pushOp({ type: 'FuncListPrev' });
       },
+      GetCookie: function (scope, key) {
+        var sc = String(scope === undefined ? '' : scope);
+        var k = String(key === undefined ? '' : key);
+        if (!isValidCookieScopeLocal(sc) || !isValidCookieKeyLocal(k)) return '';
+        return Object.prototype.hasOwnProperty.call(cookies[sc], k) ? cookies[sc][k] : '';
+      },
+      GetCookieDefault: function (scope, key, defaultVal) {
+        var sc = String(scope === undefined ? '' : scope);
+        var k = String(key === undefined ? '' : key);
+        var def = defaultVal === undefined ? '' : String(defaultVal);
+        if (!isValidCookieScopeLocal(sc) || !isValidCookieKeyLocal(k)) return def;
+        return Object.prototype.hasOwnProperty.call(cookies[sc], k) ? cookies[sc][k] : def;
+      },
+      SetCookie: function (scope, key, value) {
+        var sc = String(scope === undefined ? '' : scope);
+        var k = String(key === undefined ? '' : key);
+        var v = String(value === undefined ? '' : value);
+        if (!isValidCookieScopeLocal(sc) || !isValidCookieKeyLocal(k)) return 0;
+        if (v.length > ${MAX_MACRO_COOKIE_VALUE_LENGTH}) return 0;
+        var bucket = cookies[sc];
+        var exists = Object.prototype.hasOwnProperty.call(bucket, k);
+        if (!exists && Object.keys(bucket).length >= ${MAX_MACRO_COOKIES_PER_SCOPE}) return 0;
+        var oldLen = exists ? (k.length + bucket[k].length) : 0;
+        if (totalCookieLenLocal() - oldLen + k.length + v.length > ${MAX_MACRO_COOKIE_TOTAL_LENGTH}) return 0;
+        bucket[k] = v;
+        pushOp({ type: 'SetCookie', scope: sc, key: k, value: v });
+        return 1;
+      },
+      DeleteCookie: function (scope, key) {
+        var sc = String(scope === undefined ? '' : scope);
+        var k = String(key === undefined ? '' : key);
+        if (!isValidCookieScopeLocal(sc) || !isValidCookieKeyLocal(k)) return 0;
+        var bucket = cookies[sc];
+        if (!Object.prototype.hasOwnProperty.call(bucket, k)) return 0;
+        delete bucket[k];
+        pushOp({ type: 'DeleteCookie', scope: sc, key: k });
+        return 1;
+      },
+      GetCookieNames: function (scope) {
+        var sc = String(scope === undefined ? '' : scope);
+        if (!isValidCookieScopeLocal(sc)) return '';
+        return Object.keys(cookies[sc]).join(',');
+      },
+      LayoutToLogicLineNum: function (layoutLine) {
+        var target = Math.floor(Number(layoutLine));
+        if (!Number.isFinite(target) || target < 1) return 0;
+        var acc = 0;
+        for (var i = 0; i < lines.length; i++) {
+          var r = wrappedRowCountLocal(lines[i]);
+          if (target <= acc + r) return i + 1;
+          acc += r;
+        }
+        return 0;
+      },
+      LogicToLayoutLineNum: function (logicLine, logicCol) {
+        var line1 = Math.floor(Number(logicLine));
+        if (!Number.isFinite(line1) || line1 < 1 || line1 > lines.length) return 0;
+        var acc = 1;
+        for (var i = 0; i < line1 - 1; i++) {
+          acc += wrappedRowCountLocal(lines[i]);
+        }
+        var col1 = logicCol === undefined ? 1 : Math.floor(Number(logicCol));
+        if (Number.isFinite(col1) && col1 > 1) {
+          acc += layoutRowOffsetForColLocal(lines[line1 - 1], col1 - 1);
+        }
+        return acc;
+      },
+      GetLineAttribute: function (lineNum, attrType) {
+        var rawLine = Math.floor(Number(lineNum));
+        var idx = !Number.isFinite(rawLine) || rawLine === 0 ? cursor.line : rawLine - 1;
+        if (idx < 0 || idx >= lines.length) return 0;
+        var attr = attrType === undefined ? 0 : Math.floor(Number(attrType));
+        if (attr === 0 || attr === 1) return modifiedLines.has(idx) ? 1 : 0;
+        if (attr === 2) return bookmarks.has(idx) ? 1 : 0;
+        return 0;
+      },
+      IsShownStatus: function () {
+        return isShownStatus ? 1 : 0;
+      },
+      SetDrawSwitch: function (flag) {
+        var prev = drawSwitch;
+        drawSwitch = flag ? 1 : 0;
+        pushOp({ type: 'SetDrawSwitch', flag: drawSwitch });
+        return prev;
+      },
+      GetDrawSwitch: function () {
+        return drawSwitch;
+      },
+      ChangeInsertSpace: function (mode) {
+        var prev = insertSpacesForTab ? 1 : 0;
+        var m = Math.floor(Number(mode));
+        if (m === 0 || m === 1) {
+          insertSpacesForTab = m === 1;
+          pushOp({ type: 'ChangeInsertSpace', mode: m });
+        }
+        return prev;
+      },
       StatusMsg: function (msg, flag) {
         pushOp({
           type: 'StatusMsg',
@@ -4324,6 +4570,9 @@ export function buildMacroWorkerSource(): string {
     'TagJump', 'TagJumpBack', 'DirectTagJump', 'KeywordTagJump',
     'Compare', 'DiffDialog', 'Diff', 'DiffNext', 'DiffPrev', 'DiffReset',
     'BookmarkView', 'BookmarkPattern', 'FuncListNext', 'FuncListPrev',
+    'GetCookie', 'GetCookieDefault', 'SetCookie', 'DeleteCookie', 'GetCookieNames',
+    'LayoutToLogicLineNum', 'LogicToLayoutLineNum', 'GetLineAttribute',
+    'IsShownStatus', 'SetDrawSwitch', 'GetDrawSwitch', 'ChangeInsertSpace',
     'Copy', 'CopyCRLF', 'CopyAddCRLF', 'CopyLines', 'CopyLinesAsPassage', 'CopyLinesWithLineNumber', 'CopyFilename', 'CopyLine', 'Cut', 'Paste', 'GetClipboard', 'SetClipboard',
     'AddTail', 'InsertDate', 'InsertTime',
     'SearchNext', 'SearchPrev', 'Replace', 'ReplaceAll', 'SearchClearMark',
@@ -4520,7 +4769,11 @@ export class MacroEngine {
     const safeOps = parseSafeCommandMacro(scriptText);
     if (safeOps !== null) {
       const validated = validateMacroOps(safeOps, maxOps, maxTextPerOp, maxTotalInsertedChars);
-      replayMacroOps(validated, context);
+      try {
+        replayMacroOps(validated, context);
+      } finally {
+        context.onSetDrawSwitch?.(true);
+      }
       return;
     }
 
@@ -4535,7 +4788,11 @@ export class MacroEngine {
       maxTotalInsertedChars
     );
     const validated = validateMacroOps(ops, maxOps, maxTextPerOp, maxTotalInsertedChars);
-    replayMacroOps(validated, context);
+    try {
+      replayMacroOps(validated, context);
+    } finally {
+      context.onSetDrawSwitch?.(true);
+    }
   }
 
   /**
@@ -4578,6 +4835,17 @@ export class MacroEngine {
       viewTop: context.viewTop ?? 0,
       wrapColumn: context.wrapColumn ?? 0,
       typeExtensions: context.typeExtensions ?? '',
+      isShownStatus: Boolean(context.isShownStatus),
+      insertSpacesForTab: Boolean(context.insertSpacesForTab),
+      modifiedLines: (() => {
+        const out: number[] = [];
+        const cnt = context.buffer.getLineCount();
+        for (let i = 0; i < cnt; i++) {
+          if (context.buffer.isLineModified(i)) out.push(i);
+        }
+        return out;
+      })(),
+      macroCookies: context.macroCookies ?? { window: {}, document: {} },
       clipboardText: context.clipboardText || '',
     };
   }
