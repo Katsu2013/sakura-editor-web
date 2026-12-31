@@ -2644,6 +2644,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </div>
                     </div>
                   </fieldset>
+                  <div style={{ fontSize: '10px', color: '#64748b', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '5px 8px' }}>
+                    ※ブラウザ版: OS レベルのファイル排他ロック・複数プロセス間制御・OS 履歴復元（カーソル位置／ブックマーク）・MIME ヘッダーデコード等はブラウザ制約により未対応のため、タブ単位の読込監視・IndexedDB セッション永続化で代替しています。
+                  </div>
                 </div>
               )}
 
@@ -2724,6 +2727,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </label>
                     </div>
                   </fieldset>
+                  <div style={{ fontSize: '10px', color: '#64748b', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '5px 8px' }}>
+                    ※ブラウザ版: OS のフルパス（%DeskTop%¥・%Personal%¥ 等）を取得できないため、本家の「長いパスの省略表示」「ファイル名の簡易表示置換表」は未対応です。
+                  </div>
                 </div>
               )}
 
@@ -3243,6 +3249,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                               エクスポート(.key)...
                             </button>
                           </div>
+                          <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px' }}>
+                            ※ブラウザ版: マウスボタン・ホイール操作（ダブルクリック・右クリック・中クリック・ホイール上下左右等）はブラウザ／Canvas 標準操作として固定のため、本家のマウス・ホイール割り当ては未対応です。
+                          </div>
                         </div>
                       </fieldset>
                     </div>
@@ -3380,6 +3389,50 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         }}
                       >
                         セパレータ(S)
+                      </button>
+                      <button
+                        type="button"
+                        className="sakura-dialog-btn"
+                        disabled={custMenuSelectedIdx <= 0}
+                        onClick={() => {
+                          const currentItems = [...(data.custMenu.menus[custMenuId] || [])];
+                          if (custMenuSelectedIdx <= 0 || custMenuSelectedIdx >= currentItems.length) return;
+                          const tmp = currentItems[custMenuSelectedIdx - 1];
+                          currentItems[custMenuSelectedIdx - 1] = currentItems[custMenuSelectedIdx];
+                          currentItems[custMenuSelectedIdx] = tmp;
+                          setData({
+                            ...data,
+                            custMenu: {
+                              ...data.custMenu,
+                              menus: { ...data.custMenu.menus, [custMenuId]: currentItems },
+                            },
+                          });
+                          setCustMenuSelectedIdx(custMenuSelectedIdx - 1);
+                        }}
+                      >
+                        ↑(U)
+                      </button>
+                      <button
+                        type="button"
+                        className="sakura-dialog-btn"
+                        disabled={custMenuSelectedIdx >= (data.custMenu.menus[custMenuId] || []).length - 1}
+                        onClick={() => {
+                          const currentItems = [...(data.custMenu.menus[custMenuId] || [])];
+                          if (custMenuSelectedIdx < 0 || custMenuSelectedIdx >= currentItems.length - 1) return;
+                          const tmp = currentItems[custMenuSelectedIdx + 1];
+                          currentItems[custMenuSelectedIdx + 1] = currentItems[custMenuSelectedIdx];
+                          currentItems[custMenuSelectedIdx] = tmp;
+                          setData({
+                            ...data,
+                            custMenu: {
+                              ...data.custMenu,
+                              menus: { ...data.custMenu.menus, [custMenuId]: currentItems },
+                            },
+                          });
+                          setCustMenuSelectedIdx(custMenuSelectedIdx + 1);
+                        }}
+                      >
+                        ↓(O)
                       </button>
                     </div>
 
@@ -3905,6 +3958,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </div>
                     </div>
                   </fieldset>
+                  <div style={{ fontSize: '10px', color: '#64748b', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '5px 8px' }}>
+                    ※ブラウザ版: 本家の「外部ヘルプ（.hlp / .chm）」「外部HTMLヘルプ」「migemo 設定（DLL / 辞書）」「ビューアを複数起動しない」「キーワードヘルプ専用フォント」はブラウザ制約により未対応のため、設定欄は設けていません。
+                  </div>
                 </div>
               )}
 

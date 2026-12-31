@@ -287,4 +287,90 @@ describe('UI: CommonSettingDialog', () => {
     expect(onSave.mock.calls[0][0].macros[0].autoExecOnOpen).toBe(true);
     expect(onSave.mock.calls[0][0].macros[0].autoExecOnTypeChange).toBe(true);
   });
+
+  it('supports reordering on custmenu and displays honest browser-constraint notes on helper, fname, file, and keybind', () => {
+    const onSave = vi.fn();
+    const base = makeSettings();
+    base.custMenu = {
+      currentMenuId: 1,
+      menus: {
+        1: [
+          { id: 'undo', name: '元に戻す(U)' },
+          { id: 'redo', name: 'やり直し(R)' },
+        ],
+      },
+    };
+
+    const { rerender, container } = render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="custmenu"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+
+    // 1件目を選択して ↓(O) で入れ替え -> OK で順序反映
+    fireEvent.click(screen.getByRole('button', { name: '↓(O)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].custMenu.menus[1].map((i: { id: string }) => i.id)).toEqual([
+      'redo',
+      'undo',
+    ]);
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="helper"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toContain('migemo');
+    expect(container.textContent).toContain('未対応');
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="fname"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toContain('簡易表示置換表');
+    expect(container.textContent).toContain('未対応');
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="file"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toContain('排他ロック');
+    expect(container.textContent).toContain('未対応');
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="keybind"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toContain('マウス・ホイール割り当て');
+    expect(container.textContent).toContain('未対応');
+  });
 });
