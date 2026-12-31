@@ -2,12 +2,15 @@ import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_PAGE_SETUP_SETTINGS,
   calculatePrintPages,
+  fontHeightTenthMmToPt,
   formatHeaderFooter,
   getCharWidth,
   getLineWidth,
   getLinesPerPage,
+  getPrintGridMetrics,
   getWrapColumn,
   parseHeaderFooterSections,
+  resolveHeaderFooterSections,
   wrapLineByWidth,
 } from '../PrintEngine';
 import { getCharWidth as layoutGetCharWidth } from '../../layout/LayoutEngine';
@@ -127,5 +130,44 @@ describe('PrintEngine (C14 + C36)', () => {
     // A '\t' carried over by head-kinsoku must expand to full tab width at col 0 of next line
     const wrapped = wrapLineByWidth('AA\t。', 5, 4);
     expect(wrapped).toEqual(['AA', '    。']);
+  });
+
+  it('matches v2.4.3 default grid metrics (150 cols x 82 lines at 24/10mm, 30%, A4) and header/footer enable toggles', () => {
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.marginTop).toBe(10);
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.marginBottom).toBe(20);
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.marginLeft).toBe(20);
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.marginRight).toBe(10);
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.showLineNumbers).toBe(false);
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.headerEnabled).toBe(false);
+    expect(DEFAULT_PAGE_SETUP_SETTINGS.footerEnabled).toBe(false);
+    expect(fontHeightTenthMmToPt(24).toFixed(1)).toBe('6.8');
+
+    const metrics = getPrintGridMetrics(DEFAULT_PAGE_SETUP_SETTINGS);
+    expect(metrics.charsPerLine).toBe(150);
+    expect(metrics.linesPerPage).toBe(82);
+
+    // Multi-column reduces chars per line
+    const twoCol = getPrintGridMetrics({ ...DEFAULT_PAGE_SETUP_SETTINGS, columns: 2, columnGapMm: 7 });
+    expect(twoCol.charsPerLine).toBeLessThan(metrics.charsPerLine);
+
+    // Disabled header/footer return empty sections
+    expect(resolveHeaderFooterSections(DEFAULT_PAGE_SETUP_SETTINGS, 'header', 1, 2, 'memo.txt')).toEqual({
+      left: '',
+      center: '',
+      right: '',
+    });
+    expect(
+      resolveHeaderFooterSections(
+        { ...DEFAULT_PAGE_SETUP_SETTINGS, headerEnabled: true, footerEnabled: true },
+        'footer',
+        2,
+        5,
+        'memo.txt'
+      )
+    ).toEqual({
+      left: '',
+      center: '- 2 -',
+      right: '',
+    });
   });
 });

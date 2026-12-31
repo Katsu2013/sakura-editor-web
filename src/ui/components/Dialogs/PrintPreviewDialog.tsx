@@ -1,11 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import type { TextBuffer } from '../../../core/buffer/TextBuffer';
-import { PrintIcon, CloseIcon } from '../Icons/SakuraIcons';
+import { PrintIcon } from '../Icons/SakuraIcons';
 import {
   type PageSetupSettings,
   DEFAULT_PAGE_SETUP_SETTINGS,
+  PAPER_LABELS,
   calculatePrintPages,
-  parseHeaderFooterSections,
+  resolveHeaderFooterSections,
+  resolvePrintFontSizePt,
 } from '../../../core/print/PrintEngine';
 
 interface PrintPreviewDialogProps {
@@ -19,6 +21,7 @@ interface PrintPreviewDialogProps {
   fontSize?: number;
   tabSize?: number;
   onRequestPrint?: () => void;
+  onOpenPageSetup?: () => void;
 }
 
 export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
@@ -32,21 +35,26 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   fontSize = 12,
   tabSize = 4,
   onRequestPrint,
+  onOpenPageSetup,
 }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const [isTwoPage, setIsTwoPage] = useState(false);
-  const [zoom, setZoom] = useState<number>(100);
+  const [zoom, setZoom] = useState<number>(80);
+  const [isPageJumpOpen, setIsPageJumpOpen] = useState(false);
+  const [pageJumpInput, setPageJumpInput] = useState('1');
 
-  // 全行の折り返し展開とページ分割 (PrintEngine と同一ロジック・フォント寸法/TAB幅・版数追従)
+  const effectiveFontSizePt =
+    pageSetup.fontHeightTenthMm !== undefined ? resolvePrintFontSizePt(pageSetup) : fontSize;
+
   const bufferVersion = buffer.getVersion();
   const pages = useMemo(() => {
     if (!isOpen) return [[]];
     void bufferVersion;
     return calculatePrintPages(buffer.getText(), pageSetup, wrapColumn, {
-      fontSizePt: fontSize,
+      fontSizePt: effectiveFontSizePt,
       tabSize,
     });
-  }, [isOpen, buffer, bufferVersion, pageSetup, wrapColumn, fontSize, tabSize]);
+  }, [isOpen, buffer, bufferVersion, pageSetup, wrapColumn, effectiveFontSizePt, tabSize]);
 
   if (!isOpen) return null;
 
@@ -64,11 +72,14 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   const isLandscape = pageSetup.orientation === 'landscape';
   const pageWidthPx = isLandscape ? 960 : 680;
   const pageMinHeightPx = isLandscape ? 680 : 960;
+  const paperLabel = `${PAPER_LABELS[pageSetup.paperSize] || pageSetup.paperSize} ${isLandscape ? '横' : '縦'}`;
 
   const renderSinglePage = (pageIndex: number) => {
     const pageLines = pages[pageIndex] || [];
-    const headerSec = parseHeaderFooterSections(pageSetup.headerText, pageIndex + 1, totalPages, title, 'left');
-    const footerSec = parseHeaderFooterSections(pageSetup.footerText, pageIndex + 1, totalPages, title, 'center');
+    const headerSec = resolveHeaderFooterSections(pageSetup, 'header', pageIndex + 1, totalPages, title);
+    const footerSec = resolveHeaderFooterSections(pageSetup, 'footer', pageIndex + 1, totalPages, title);
+    const hasHeader = Boolean(headerSec.left || headerSec.center || headerSec.right);
+    const hasFooter = Boolean(footerSec.left || footerSec.center || footerSec.right);
 
     return (
       <div
@@ -78,60 +89,67 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           minHeight: `${pageMinHeightPx}px`,
           backgroundColor: '#ffffff',
           boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
-          margin: '16px auto',
-          paddingTop: `${Math.max(20, pageSetup.marginTop * 1.5)}px`,
-          paddingBottom: `${Math.max(20, pageSetup.marginBottom * 1.5)}px`,
-          paddingLeft: `${Math.max(20, pageSetup.marginLeft * 1.5)}px`,
-          paddingRight: `${Math.max(20, pageSetup.marginRight * 1.5)}px`,
+          margin: '12px auto',
+          paddingTop: `${Math.max(16, pageSetup.marginTop * 1.5)}px`,
+          paddingBottom: `${Math.max(16, pageSetup.marginBottom * 1.5)}px`,
+          paddingLeft: `${Math.max(16, pageSetup.marginLeft * 1.5)}px`,
+          paddingRight: `${Math.max(16, pageSetup.marginRight * 1.5)}px`,
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
           transform: `scale(${zoom / 100})`,
           transformOrigin: 'top center',
           fontFamily,
-          fontSize: `${fontSize}px`,
-          lineHeight: '1.45',
+          fontSize: `${effectiveFontSizePt}pt`,
+          lineHeight: 1 + (pageSetup.lineSpacingPercent ?? 30) / 100,
           color: '#000000',
         }}
       >
-        {/* ヘッダー */}
+        {hasHeader && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: '11px',
+              color: '#333333',
+              paddingBottom: '4px',
+              marginBottom: '6px',
+              fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
+            }}
+          >
+            <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {headerSec.left}
+            </span>
+            <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {headerSec.center}
+            </span>
+            <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {headerSec.right}
+            </span>
+          </div>
+        )}
+
+        {/* 本文エリア（本家実機どおり黒枠付き） */}
         <div
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            fontSize: '11px',
-            color: '#333333',
-            borderBottom: '1px solid #999999',
-            paddingBottom: '4px',
-            marginBottom: '16px',
-            fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
+            flex: 1,
+            border: '1px solid #000000',
+            padding: '4px 6px',
+            whiteSpace: 'pre',
+            overflow: 'hidden',
           }}
         >
-          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {headerSec.left}
-          </span>
-          <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {headerSec.center}
-          </span>
-          <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {headerSec.right}
-          </span>
-        </div>
-
-        {/* 本文エリア */}
-        <div style={{ flex: 1, whiteSpace: 'pre', overflow: 'hidden' }}>
           {pageLines.map((item, idx) => (
-            <div key={idx} style={{ display: 'flex', height: '17px', lineHeight: '17px' }}>
+            <div key={idx} style={{ display: 'flex' }}>
               {pageSetup.showLineNumbers && (
                 <span
                   style={{
                     width: '45px',
                     textAlign: 'right',
-                    paddingRight: '12px',
+                    paddingRight: '10px',
                     color: '#666666',
                     userSelect: 'none',
-                    fontSize: '11px',
                     flexShrink: 0,
                   }}
                 >
@@ -143,30 +161,30 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           ))}
         </div>
 
-        {/* フッター */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            fontSize: '11px',
-            color: '#333333',
-            borderTop: '1px solid #999999',
-            paddingTop: '6px',
-            marginTop: '16px',
-            fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
-          }}
-        >
-          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {footerSec.left}
-          </span>
-          <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {footerSec.center}
-          </span>
-          <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {footerSec.right}
-          </span>
-        </div>
+        {hasFooter && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: '11px',
+              color: '#333333',
+              paddingTop: '6px',
+              marginTop: '6px',
+              fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
+            }}
+          >
+            <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {footerSec.left}
+            </span>
+            <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {footerSec.center}
+            </span>
+            <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {footerSec.right}
+            </span>
+          </div>
+        )}
       </div>
     );
   };
@@ -174,6 +192,9 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   return (
     <div
       className="sakura-preview-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="印刷プレビュー"
       style={{
         position: 'fixed',
         top: 0,
@@ -187,94 +208,140 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
         userSelect: 'none',
       }}
     >
-      {/* クラシック Win32 プレビュー ツールバー */}
+      {/* 本家 v2.4.3 準拠 2段ツールバー */}
       <div
         style={{
-          height: '36px',
           backgroundColor: '#ece9d8',
           borderBottom: '2px solid #999999',
           display: 'flex',
-          alignItems: 'center',
-          padding: '0 8px',
-          gap: '8px',
+          flexDirection: 'column',
+          padding: '4px 8px',
+          gap: '4px',
           fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
           fontSize: '12px',
         }}
       >
-        <button
-          onClick={handlePrint}
-          className="sakura-dialog-btn primary"
-          style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 'bold' }}
-        >
-          <PrintIcon size={14} />
-          印刷(P)...
-        </button>
+        {/* 1段目 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <button
+            onClick={handlePrint}
+            className="sakura-dialog-btn primary"
+            style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 'bold', minWidth: '86px', justifyContent: 'center' }}
+          >
+            <PrintIcon size={14} />
+            印刷(P)...
+          </button>
 
-        <div style={{ width: '1px', height: '22px', backgroundColor: '#a0a0a0', margin: '0 2px' }} />
-
-        <button
-          disabled={safeCurrentPage <= 1}
-          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-          className="sakura-dialog-btn"
-        >
-          前のページ(B)
-        </button>
-        <button
-          disabled={safeCurrentPage >= totalPages}
-          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-          className="sakura-dialog-btn"
-        >
-          次のページ(N)
-        </button>
-
-        <span style={{ fontSize: '12px', margin: '0 6px', color: '#000000' }}>
-          ページ: <strong>{safeCurrentPage}</strong> / {totalPages}
-        </span>
-
-        <div style={{ width: '1px', height: '22px', backgroundColor: '#a0a0a0', margin: '0 2px' }} />
-
-        <button
-          onClick={() => setIsTwoPage((p) => !p)}
-          className={`sakura-dialog-btn ${isTwoPage ? 'active' : ''}`}
-        >
-          {isTwoPage ? '1ページ表示(1)' : '2ページ表示(2)'}
-        </button>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <span>ズーム:</span>
-          <select
-            value={zoom}
-            onChange={(e) => setZoom(Number(e.target.value))}
-            style={{
-              padding: '2px 4px',
-              fontSize: '12px',
-              border: '1px solid #7f9db9',
-              backgroundColor: '#ffffff',
+          <button
+            disabled={safeCurrentPage <= 1}
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            className="sakura-dialog-btn"
+          >
+            前(V)
+          </button>
+          <button
+            disabled={safeCurrentPage >= totalPages}
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            className="sakura-dialog-btn"
+          >
+            次(N)
+          </button>
+          <button
+            type="button"
+            className="sakura-dialog-btn"
+            title="ページ番号を指定して移動"
+            onClick={() => {
+              setPageJumpInput(String(safeCurrentPage));
+              setIsPageJumpOpen((v) => !v);
             }}
           >
-            <option value={50}>50 %</option>
-            <option value={75}>75 %</option>
-            <option value={100}>100 %</option>
-            <option value={125}>125 %</option>
-            <option value={150}>150 %</option>
-            <option value={200}>200 %</option>
-          </select>
+            ...
+          </button>
+          {isPageJumpOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = Math.floor(Number(pageJumpInput));
+                if (Number.isFinite(n) && n >= 1) {
+                  setCurrentPage(Math.min(totalPages, n));
+                }
+                setIsPageJumpOpen(false);
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            >
+              <input
+                type="number"
+                min={1}
+                max={totalPages}
+                aria-label="移動先ページ"
+                value={pageJumpInput}
+                onChange={(e) => setPageJumpInput(e.target.value)}
+                style={{ width: '48px', padding: '1px 4px', border: '1px solid #7f9db9', fontSize: '12px' }}
+              />
+              <button type="submit" className="sakura-dialog-btn">移動</button>
+            </form>
+          )}
+
+          <span style={{ fontSize: '12px', margin: '0 6px', color: '#000000' }}>
+            {safeCurrentPage}/{totalPages}頁
+          </span>
+
+          <div style={{ flex: 1 }} />
+
+          <button
+            onClick={() => setIsTwoPage((p) => !p)}
+            className={`sakura-dialog-btn ${isTwoPage ? 'active' : ''}`}
+          >
+            {isTwoPage ? '1ページ表示' : '2ページ表示'}
+          </button>
         </div>
 
-        <span style={{ fontSize: '11px', color: '#555', marginLeft: '6px' }}>
-          ({pageSetup.paperSize} / {isLandscape ? '横' : '縦'} / 余白: 上下{pageSetup.marginTop}mm 左右{pageSetup.marginLeft}mm)
-        </span>
+        {/* 2段目 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="sakura-dialog-btn"
+            disabled={!onOpenPageSetup}
+            title={onOpenPageSetup ? '印刷ページ設定を開く' : 'メニューの「印刷ページ設定」から変更できます'}
+            onClick={() => onOpenPageSetup?.()}
+            style={{ minWidth: '86px' }}
+          >
+            ページ設定(S)...
+          </button>
 
-        <div style={{ flex: 1 }} />
+          <button
+            type="button"
+            className="sakura-dialog-btn"
+            disabled={zoom <= 10}
+            onClick={() => setZoom((z) => Math.max(10, z - 10))}
+          >
+            縮小(O)
+          </button>
+          <button
+            type="button"
+            className="sakura-dialog-btn"
+            disabled={zoom >= 400}
+            onClick={() => setZoom((z) => Math.min(400, z + 10))}
+          >
+            拡大(I)
+          </button>
+          <span style={{ minWidth: '42px', textAlign: 'center', color: '#000000' }}>{zoom} %</span>
 
-        <button
-          onClick={onClose}
-          className="sakura-dialog-btn"
-          style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
-        >
-          <CloseIcon size={14} />
-          閉じる(C)
-        </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="sakura-dialog-btn"
+          >
+            戻る(Q)
+          </button>
+
+          <span style={{ fontSize: '11px', color: '#333333', marginLeft: '6px' }}>
+            {paperLabel}
+          </span>
+          <span style={{ fontSize: '10px', color: '#64748b', marginLeft: 'auto' }}>
+            ※プリンター選択・滑らか表示はブラウザ制約により未対応（印刷時はブラウザ印刷ダイアログを使用）
+          </span>
+        </div>
       </div>
 
       {/* プレビュー表示キャンバス */}
@@ -285,9 +352,9 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           display: 'flex',
           justifyContent: 'center',
           alignItems: 'flex-start',
-          padding: '20px',
+          padding: '16px',
           gap: '24px',
-          backgroundColor: '#6b7280',
+          backgroundColor: '#7f7f7f',
         }}
       >
         {isTwoPage ? (

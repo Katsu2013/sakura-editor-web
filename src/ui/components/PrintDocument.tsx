@@ -4,7 +4,8 @@ import type { TextBuffer } from '../../core/buffer/TextBuffer';
 import {
   type PageSetupSettings,
   calculatePrintPages,
-  parseHeaderFooterSections,
+  resolveHeaderFooterSections,
+  resolvePrintFontSizePt,
 } from '../../core/print/PrintEngine';
 
 interface PrintDocumentProps {
@@ -29,14 +30,15 @@ export const PrintDocument: React.FC<PrintDocumentProps> = React.memo(({
   enabled = true,
 }) => {
   const bufferVersion = buffer.getVersion();
+  const effectiveFontSizePt = pageSetup.fontHeightTenthMm !== undefined ? resolvePrintFontSizePt(pageSetup) : fontSize;
   const pages = useMemo(() => {
     if (!enabled) return [];
     void bufferVersion;
     return calculatePrintPages(buffer.getText(), pageSetup, wrapColumn, {
-      fontSizePt: fontSize,
+      fontSizePt: effectiveFontSizePt,
       tabSize,
     });
-  }, [enabled, buffer, bufferVersion, pageSetup, wrapColumn, fontSize, tabSize]);
+  }, [enabled, buffer, bufferVersion, pageSetup, wrapColumn, effectiveFontSizePt, tabSize]);
 
   if (!enabled) return null;
   const targetEl = typeof document !== 'undefined' ? document.getElementById('sakura-print-area') : null;
@@ -57,8 +59,8 @@ export const PrintDocument: React.FC<PrintDocumentProps> = React.memo(({
       `}</style>
 
       {pages.map((pageLines, pIdx) => {
-        const headerSec = parseHeaderFooterSections(pageSetup.headerText, pIdx + 1, totalPages, title, 'left');
-        const footerSec = parseHeaderFooterSections(pageSetup.footerText, pIdx + 1, totalPages, title, 'center');
+        const headerSec = resolveHeaderFooterSections(pageSetup, 'header', pIdx + 1, totalPages, title);
+        const footerSec = resolveHeaderFooterSections(pageSetup, 'footer', pIdx + 1, totalPages, title);
 
         return (
           <div
@@ -70,7 +72,7 @@ export const PrintDocument: React.FC<PrintDocumentProps> = React.memo(({
               paddingLeft: `${pageSetup.marginLeft}mm`,
               paddingRight: `${pageSetup.marginRight}mm`,
               fontFamily,
-              fontSize: `${fontSize}pt`,
+              fontSize: `${effectiveFontSizePt}pt`,
             }}
           >
             {/* ヘッダー */}

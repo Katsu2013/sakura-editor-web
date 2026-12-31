@@ -1,6 +1,7 @@
 import { getCharWidth as layoutGetCharWidth } from '../layout/LayoutEngine';
 
 export interface PageSetupSettings {
+  settingName?: string; // 本家「ページ設定(1)」名（既定: 印刷設定 1）
   paperSize: string; // 'A4' | 'A3' | 'B5' | 'Letter'
   orientation: 'portrait' | 'landscape';
   marginTop: number; // mm
@@ -8,11 +9,32 @@ export interface PageSetupSettings {
   marginLeft: number; // mm
   marginRight: number; // mm
   showLineNumbers: boolean;
+  /** 本家「英文ワードラップ(W)」（既定 true） */
+  wordWrap?: boolean;
+  /** 本家「フォント高(P)」(1/10mm 単位、既定 24 ≈ 6.8pt) */
+  fontHeightTenthMm?: number;
+  /** 本家「行送り(S)」(% 単位、既定 30%) */
+  lineSpacingPercent?: number;
+  /** 本家「段数(C)」（既定 1） */
+  columns?: number;
+  /** 本家「段の隙間(E)」(mm、既定 7mm) */
+  columnGapMm?: number;
+  /** 本家「ヘッダー使用」（既定 false） */
+  headerEnabled?: boolean;
+  /** 本家「フッター使用」（既定 false） */
+  footerEnabled?: boolean;
+  headerLeft?: string;
+  headerCenter?: string;
+  headerRight?: string;
+  footerLeft?: string;
+  footerCenter?: string;
+  footerRight?: string;
+  /** 後方互換: 既存 localStorage 保存値向け単一文字列テンプレート */
   headerText: string;
   footerText: string;
-  /** 印刷フォントサイズ (pt、省略時は 10pt) */
+  /** 印刷フォントサイズ (pt、省略時は fontHeightTenthMm から換算) */
   fontSizePt?: number;
-  /** 行送り倍率（フォント高さに対する比率、省略時は 1.36） */
+  /** 行送り倍率（フォント高さに対する比率、省略時は lineSpacingPercent から換算） */
   lineSpacingRatio?: number;
   /** TAB 幅（半角桁数、省略時は 4） */
   tabSize?: number;
@@ -29,18 +51,36 @@ export interface PrintCalcOptions {
   customWrap?: number;
 }
 
+/** 1/10mm 単位のフォント高をポイント(pt)へ換算（24 -> 6.803pt ≈ 6.8pt） */
+export function fontHeightTenthMmToPt(tenthMm: number): number {
+  const safe = Number.isFinite(tenthMm) && tenthMm > 0 ? tenthMm : 24;
+  return (safe / 10) * (72 / 25.4);
+}
+
 export const DEFAULT_PAGE_SETUP_SETTINGS: PageSetupSettings = {
+  settingName: '印刷設定 1',
   paperSize: 'A4',
   orientation: 'portrait',
-  marginTop: 20,
+  marginTop: 10,
   marginBottom: 20,
-  marginLeft: 15,
-  marginRight: 15,
-  showLineNumbers: true,
-  headerText: '&f',
-  footerText: '- &p -',
-  fontSizePt: 10,
-  lineSpacingRatio: 1.36,
+  marginLeft: 20,
+  marginRight: 10,
+  showLineNumbers: false,
+  wordWrap: true,
+  fontHeightTenthMm: 24,
+  lineSpacingPercent: 30,
+  columns: 1,
+  columnGapMm: 7,
+  headerEnabled: false,
+  footerEnabled: false,
+  headerLeft: '$f',
+  headerCenter: '',
+  headerRight: '',
+  footerLeft: '',
+  footerCenter: '- $p -',
+  footerRight: '',
+  headerText: '$f',
+  footerText: '- $p -',
   tabSize: 4,
 };
 
@@ -56,11 +96,18 @@ export const PAPER_DIMENSIONS: Record<string, { widthMm: number; heightMm: numbe
   Letter: { widthMm: 215.9, heightMm: 279.4 },
 };
 
+export const PAPER_LABELS: Record<string, string> = {
+  A4: 'A4 (210 x 297 mm)',
+  A3: 'A3 (297 x 420 mm)',
+  B5: 'B5 (182 x 257 mm)',
+  Letter: 'Letter (215.9 x 279.4 mm)',
+};
+
 const PT_TO_MM = 25.4 / 72;
 const DEFAULT_FONT_SIZE_PT = 10;
 const DEFAULT_LINE_SPACING_RATIO = 1.36;
 const DEFAULT_TAB_SIZE = 4;
-const HALF_WIDTH_EM_RATIO = 0.595; // 10pt * 0.352778 * 0.595 ≈ 2.10 mm
+const HALF_WIDTH_EM_RATIO = 0.5; // 等幅半角文字幅 ≈ フォント高 × 0.5 (180mm / 1.2mm = 150桁)
 
 export function getPaperDimensions(settings: PageSetupSettings): { widthMm: number; heightMm: number } {
   const base = PAPER_DIMENSIONS[settings.paperSize] || PAPER_DIMENSIONS['A4'];
@@ -70,14 +117,22 @@ export function getPaperDimensions(settings: PageSetupSettings): { widthMm: numb
   return base;
 }
 
-function resolveFontSizePt(settings: PageSetupSettings, options?: PrintCalcOptions): number {
-  const raw = options?.fontSizePt ?? settings.fontSizePt ?? DEFAULT_FONT_SIZE_PT;
+export function resolvePrintFontSizePt(settings: PageSetupSettings, options?: PrintCalcOptions): number {
+  const raw =
+    options?.fontSizePt ??
+    (settings.fontHeightTenthMm !== undefined
+      ? fontHeightTenthMmToPt(settings.fontHeightTenthMm)
+      : settings.fontSizePt ?? DEFAULT_FONT_SIZE_PT);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_FONT_SIZE_PT;
   return Math.max(4, Math.min(72, raw));
 }
 
 function resolveLineSpacingRatio(settings: PageSetupSettings, options?: PrintCalcOptions): number {
-  const raw = options?.lineSpacingRatio ?? settings.lineSpacingRatio ?? DEFAULT_LINE_SPACING_RATIO;
+  const raw =
+    options?.lineSpacingRatio ??
+    (settings.lineSpacingPercent !== undefined
+      ? 1 + Math.max(0, Math.min(300, settings.lineSpacingPercent)) / 100
+      : settings.lineSpacingRatio ?? DEFAULT_LINE_SPACING_RATIO);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_LINE_SPACING_RATIO;
   return Math.max(1.0, Math.min(4.0, raw));
 }
@@ -209,8 +264,10 @@ export function getLinesPerPage(
   options?: PrintCalcOptions
 ): number {
   const dims = getPaperDimensions(settings);
-  const availHeightMm = Math.max(10, dims.heightMm - settings.marginTop - settings.marginBottom - 18);
-  const fontSizePt = resolveFontSizePt(settings, options);
+  const headerReserveMm = settings.headerEnabled ? 6 : 5;
+  const footerReserveMm = settings.footerEnabled ? 6 : 5;
+  const availHeightMm = Math.max(10, dims.heightMm - settings.marginTop - settings.marginBottom - headerReserveMm - footerReserveMm);
+  const fontSizePt = resolvePrintFontSizePt(settings, options);
   const lineSpacingRatio = resolveLineSpacingRatio(settings, options);
   const lineHeightMm = fontSizePt * PT_TO_MM * lineSpacingRatio;
   const lines = Math.floor(availHeightMm / lineHeightMm);
@@ -218,7 +275,7 @@ export function getLinesPerPage(
 }
 
 /**
- * ページ設定・印字フォント寸法に応じた1行あたりの折り返し文字数（半角桁数）を計算
+ * ページ設定・印字フォント寸法・段組みに応じた1行あたりの折り返し文字数（半角桁数）を計算
  */
 export function getWrapColumn(
   settings: PageSetupSettings,
@@ -230,12 +287,65 @@ export function getWrapColumn(
     return Math.floor(explicitWrap);
   }
   const dims = getPaperDimensions(settings);
-  const availWidthMm = Math.max(10, dims.widthMm - settings.marginLeft - settings.marginRight);
-  const fontSizePt = resolveFontSizePt(settings, options);
+  const totalWidthMm = Math.max(10, dims.widthMm - settings.marginLeft - settings.marginRight);
+  const cols = Math.max(1, Math.min(4, Math.floor(settings.columns ?? 1)));
+  const gapMm = Math.max(0, settings.columnGapMm ?? 7);
+  const colWidthMm = Math.max(10, (totalWidthMm - gapMm * (cols - 1)) / cols);
+  const fontSizePt = resolvePrintFontSizePt(settings, options);
   const halfCharWidthMm = fontSizePt * PT_TO_MM * HALF_WIDTH_EM_RATIO;
-  const rawCols = Math.floor(availWidthMm / halfCharWidthMm);
+  const rawCols = Math.floor(colWidthMm / halfCharWidthMm + 1e-6);
   const gutterCols = settings.showLineNumbers ? 6 : 0;
   return Math.max(10, rawCols - gutterCols);
+}
+
+/**
+ * ページ設定ダイアログ右下に表示する実計算値（固定値禁止）
+ */
+export function getPrintGridMetrics(
+  settings: PageSetupSettings,
+  options?: PrintCalcOptions
+): { charsPerLine: number; linesPerPage: number; fontSizePt: number } {
+  return {
+    charsPerLine: getWrapColumn(settings, undefined, options),
+    linesPerPage: getLinesPerPage(settings, options),
+    fontSizePt: resolvePrintFontSizePt(settings, options),
+  };
+}
+
+/**
+ * 本家 v2.4.3 準拠: ヘッダー/フッター使用チェックが OFF の場合は空を返し、
+ * ON の場合は 3 分割欄（未定義時は後方互換 headerText/footerText）を展開する。
+ */
+export function resolveHeaderFooterSections(
+  settings: PageSetupSettings,
+  kind: 'header' | 'footer',
+  page: number,
+  totalPages: number,
+  title: string,
+  fullPath?: string
+): HeaderFooterSections {
+  const enabled = kind === 'header' ? settings.headerEnabled : settings.footerEnabled;
+  if (enabled === false) {
+    return { left: '', center: '', right: '' };
+  }
+  const leftRaw = kind === 'header' ? settings.headerLeft : settings.footerLeft;
+  const centerRaw = kind === 'header' ? settings.headerCenter : settings.footerCenter;
+  const rightRaw = kind === 'header' ? settings.headerRight : settings.footerRight;
+  if (leftRaw !== undefined || centerRaw !== undefined || rightRaw !== undefined) {
+    return {
+      left: formatHeaderFooter(leftRaw ?? '', page, totalPages, title, fullPath),
+      center: formatHeaderFooter(centerRaw ?? '', page, totalPages, title, fullPath),
+      right: formatHeaderFooter(rightRaw ?? '', page, totalPages, title, fullPath),
+    };
+  }
+  return parseHeaderFooterSections(
+    kind === 'header' ? settings.headerText : settings.footerText,
+    page,
+    totalPages,
+    title,
+    kind === 'header' ? 'left' : 'center',
+    fullPath
+  );
 }
 
 export interface HeaderFooterSections {

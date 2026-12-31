@@ -9616,6 +9616,8 @@ export const App: React.FC = () => {
               title={currentDoc.title}
               encoding={currentDoc.encoding}
               lineEnding={currentDoc.lineEnding}
+              typeName={activeTypeSetting.name}
+              isModified={currentDoc.isModified}
               buffer={currentDoc.buffer}
               onClose={() => { setIsPropertyOpen(false); restoreEditorFocus(); }}
             />
@@ -9846,6 +9848,7 @@ export const App: React.FC = () => {
               fontSize={activeTypeSetting.fontSize}
               tabSize={activeTypeSetting.wrapConfig.tabSize}
               onRequestPrint={triggerPrint}
+              onOpenPageSetup={() => setIsPageSetupOpen(true)}
             />
           )}
 
