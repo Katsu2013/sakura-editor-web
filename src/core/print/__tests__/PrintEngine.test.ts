@@ -149,29 +149,47 @@ describe('PrintEngine (C14 + C36)', () => {
     expect(metrics.charsPerLine).toBe(150);
     expect(metrics.linesPerPage).toBe(82);
 
+    // B6 Envelope (176 x 125 mm): matches real v2.4.3 exactly (121 cols x 26 lines)
+    const b6 = getPrintGridMetrics({ ...DEFAULT_PAGE_SETUP_SETTINGS, paperSize: 'EnvelopeB6' });
+    expect(b6.charsPerLine).toBe(121);
+    expect(b6.linesPerPage).toBe(26);
+
+    // Clearing header/footer increases linesPerPage by +2 each (official help 2.1.0.0+)
+    const noHfA4 = getPrintGridMetrics({
+      ...DEFAULT_PAGE_SETUP_SETTINGS,
+      headerLeft: '',
+      headerCenter: '',
+      headerRight: '',
+      footerLeft: '',
+      footerCenter: '',
+      footerRight: '',
+    });
+    expect(noHfA4.linesPerPage).toBe(86);
+
     // Multi-column reduces chars per line
     const twoCol = getPrintGridMetrics({ ...DEFAULT_PAGE_SETUP_SETTINGS, columns: 2, columnGapMm: 7 });
     expect(twoCol.charsPerLine).toBeLessThan(metrics.charsPerLine);
 
-    // Disabled header/footer return empty sections
+    // Official v2.4.3: non-empty header/footer ALWAYS render even when custom-font checkbox (headerEnabled/footerEnabled) is false
     expect(resolveHeaderFooterSections(DEFAULT_PAGE_SETUP_SETTINGS, 'header', 1, 2, 'memo.txt')).toEqual({
-      left: '',
+      left: 'memo.txt',
       center: '',
       right: '',
     });
-    expect(
-      resolveHeaderFooterSections(
-        { ...DEFAULT_PAGE_SETUP_SETTINGS, headerEnabled: true, footerEnabled: true },
-        'footer',
-        2,
-        5,
-        'memo.txt'
-      )
-    ).toEqual({
+    expect(resolveHeaderFooterSections(DEFAULT_PAGE_SETUP_SETTINGS, 'footer', 2, 5, 'memo.txt')).toEqual({
       left: '',
       center: '- 2 -',
       right: '',
     });
+    expect(
+      resolveHeaderFooterSections(
+        { ...DEFAULT_PAGE_SETUP_SETTINGS, headerLeft: '', headerCenter: '', headerRight: '' },
+        'header',
+        1,
+        2,
+        'memo.txt'
+      )
+    ).toEqual({ left: '', center: '', right: '' });
   });
 
   it('defines all 30 Win32 paper/envelope sizes with accurate mm conversions, font fallback, and kinsoku toggles', () => {

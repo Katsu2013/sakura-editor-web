@@ -358,19 +358,58 @@ export function wrapLineByWidth(
 /**
  * ページ設定・印字フォント寸法・行送りに応じた1ページあたりの行数を計算
  */
+/**
+ * ヘッダー／フッターのいずれかの欄（左・中央・右、または後方互換テンプレート）が非空かを判定する。
+ * 本家 v2.4.3 では「使用」チェックは専用フォント指定用であり、テキストが非空なら常に印字される。
+ */
+export function hasHeaderFooterText(settings: PageSetupSettings, kind: 'header' | 'footer'): boolean {
+  const leftRaw = kind === 'header' ? settings.headerLeft : settings.footerLeft;
+  const centerRaw = kind === 'header' ? settings.headerCenter : settings.footerCenter;
+  const rightRaw = kind === 'header' ? settings.headerRight : settings.footerRight;
+  if (leftRaw !== undefined || centerRaw !== undefined || rightRaw !== undefined) {
+    return Boolean((leftRaw ?? '').length > 0 || (centerRaw ?? '').length > 0 || (rightRaw ?? '').length > 0);
+  }
+  const legacy = kind === 'header' ? settings.headerText : settings.footerText;
+  return Boolean((legacy ?? '').length > 0);
+}
+
+/**
+ * ページ設定・印字フォント寸法・行送りに応じた1ページあたりの行数を計算。
+ * 本家 v2.4.3 準拠（1/10mm 整数演算）:
+ *   lineGap   = floor(fontHeightTenthMm * lineSpacingPercent / 100)
+ *   lineStep  = fontHeightTenthMm + lineGap
+ *   bodyLines = floor(availHeightTenthMm / lineStep)
+ *   ヘッダー／フッターが非空ならそれぞれ 2 行分を差し引く（公式ヘルプ 2.1.0.0 以降仕様）。
+ */
 export function getLinesPerPage(
   settings: PageSetupSettings,
   options?: PrintCalcOptions
 ): number {
   const dims = getPaperDimensions(settings);
-  const headerReserveMm = settings.headerEnabled ? 6 : 5;
-  const footerReserveMm = settings.footerEnabled ? 6 : 5;
-  const availHeightMm = Math.max(10, dims.heightMm - settings.marginTop - settings.marginBottom - headerReserveMm - footerReserveMm);
-  const fontSizePt = resolvePrintFontSizePt(settings, options);
-  const lineSpacingRatio = resolveLineSpacingRatio(settings, options);
-  const lineHeightMm = fontSizePt * PT_TO_MM * lineSpacingRatio;
-  const lines = Math.floor(availHeightMm / lineHeightMm);
-  return Math.max(1, Math.min(200, lines));
+  const availHeightTenthMm = Math.max(100, Math.round((dims.heightMm - settings.marginTop - settings.marginBottom) * 10));
+
+  const useIntegerTenthMm =
+    options?.fontSizePt === undefined &&
+    options?.lineSpacingRatio === undefined &&
+    settings.fontHeightTenthMm !== undefined;
+
+  let totalLines: number;
+  if (useIntegerTenthMm) {
+    const fontHTenthMm = Math.max(10, Math.min(200, Math.round(settings.fontHeightTenthMm ?? 24)));
+    const spacingPct = Math.max(0, Math.min(300, Math.round(settings.lineSpacingPercent ?? 30)));
+    const gapTenthMm = Math.floor((fontHTenthMm * spacingPct) / 100);
+    const lineStepTenthMm = Math.max(1, fontHTenthMm + gapTenthMm);
+    totalLines = Math.floor(availHeightTenthMm / lineStepTenthMm);
+  } else {
+    const fontSizePt = resolvePrintFontSizePt(settings, options);
+    const lineSpacingRatio = resolveLineSpacingRatio(settings, options);
+    const lineHeightMm = fontSizePt * PT_TO_MM * lineSpacingRatio;
+    totalLines = Math.floor((availHeightTenthMm / 10) / lineHeightMm);
+  }
+
+  const headerReserve = hasHeaderFooterText(settings, 'header') ? 2 : 0;
+  const footerReserve = hasHeaderFooterText(settings, 'footer') ? 2 : 0;
+  return Math.max(1, Math.min(200, totalLines - headerReserve - footerReserve));
 }
 
 /**
@@ -412,8 +451,9 @@ export function getPrintGridMetrics(
 }
 
 /**
- * 本家 v2.4.3 準拠: ヘッダー/フッター使用チェックが OFF の場合は空を返し、
- * ON の場合は 3 分割欄（未定義時は後方互換 headerText/footerText）を展開する。
+ * 本家 v2.4.3 準拠:
+ * ヘッダー／フッターの「使用」チェックは専用フォント指定用であり、印字有無そのものではない。
+ * 左・中央・右（未定義時は後方互換 headerText/footerText）のテキストが非空なら常に展開して返す。
  */
 export function resolveHeaderFooterSections(
   settings: PageSetupSettings,
@@ -423,10 +463,6 @@ export function resolveHeaderFooterSections(
   title: string,
   fullPath?: string
 ): HeaderFooterSections {
-  const enabled = kind === 'header' ? settings.headerEnabled : settings.footerEnabled;
-  if (enabled === false) {
-    return { left: '', center: '', right: '' };
-  }
   const leftRaw = kind === 'header' ? settings.headerLeft : settings.footerLeft;
   const centerRaw = kind === 'header' ? settings.headerCenter : settings.footerCenter;
   const rightRaw = kind === 'header' ? settings.headerRight : settings.footerRight;

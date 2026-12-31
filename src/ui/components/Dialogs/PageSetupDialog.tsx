@@ -454,9 +454,12 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                     <span>ヘッダー(U)</span>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input type="checkbox" checked={headerEnabled} onChange={(e) => setHeaderEnabled(e.target.checked)} />
-                      <span>使用</span>
+                    <label
+                      style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#64748b' }}
+                      title="本家では専用フォント使用の切替です（Web版は本文と同じフォントで出力。入力文字は常に印字されます）"
+                    >
+                      <input type="checkbox" disabled checked={false} onChange={(e) => setHeaderEnabled(e.target.checked)} />
+                      <span>専用フォント(未対応)</span>
                     </label>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '4px' }}>
@@ -469,9 +472,12 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                     <span>フッター(D)</span>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <input type="checkbox" checked={footerEnabled} onChange={(e) => setFooterEnabled(e.target.checked)} />
-                      <span>使用</span>
+                    <label
+                      style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#64748b' }}
+                      title="本家では専用フォント使用の切替です（Web版は本文と同じフォントで出力。入力文字は常に印字されます）"
+                    >
+                      <input type="checkbox" disabled checked={false} onChange={(e) => setFooterEnabled(e.target.checked)} />
+                      <span>専用フォント(未対応)</span>
                     </label>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '4px' }}>
@@ -500,7 +506,7 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
               }}
             >
               <div><strong>ヘッダー／フッター特殊記号:</strong> <code>$f</code> ファイル名 / <code>$F</code> フルパス（Web版はファイル名）/ <code>$p</code> 現在ページ / <code>$P</code> 総ページ / <code>$d</code> 日付 / <code>$t</code> 時刻（<code>$T</code> 秒付き）/ <code>$w</code> 曜日</div>
-              <div>※「使用」チェックが ON の場合のみプレビューおよびブラウザ印刷（<code>window.print</code>）に表示されます。実印刷でブラウザ側ヘッダー/フッターが重なる場合は印刷ダイアログ側で無効にしてください。</div>
+              <div>※本家ではヘッダー／フッターの各「使用」チェックは専用フォント切替であり、<strong>文字が入力されていればチェック有無に関わらず出力されます</strong>（空欄にすると非表示になり、縦方向行数がそれぞれ +2 行増えます）。実印刷でブラウザ側ヘッダー/フッターが重なる場合は印刷ダイアログ側で無効にしてください。</div>
             </div>
           )}
 

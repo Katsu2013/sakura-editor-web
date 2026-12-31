@@ -123,9 +123,9 @@ describe('UI: PrintPreviewDialog (v2.4.3 parity)', () => {
     expect(dialog.textContent).toContain('1/2頁');
     expect(dialog.textContent).toContain('100 %');
     expect(dialog.textContent).toContain('A4 (210 x 297 mm) 縦');
-    // ヘッダー・フッター使用 OFF のため $f や - 1 - は出ない
-    expect(dialog.textContent).not.toContain('demo.txt');
-    expect(dialog.textContent).not.toContain('- 1 -');
+    // 本家 v2.4.3 準拠: 「使用」チェックは専用フォント切替のため、非空テキストは常に展開表示される
+    expect(dialog.textContent).toContain('demo.txt');
+    expect(dialog.textContent).toContain('- 1 -');
 
     // 次頁 / 前頁 / ... 「プレビューページ指定」モーダル
     fireEvent.click(screen.getByRole('button', { name: '次(N)' }));

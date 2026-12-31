@@ -86,15 +86,27 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
     const hasHeader = Boolean(headerSec.left || headerSec.center || headerSec.right);
     const hasFooter = Boolean(footerSec.left || footerSec.center || footerSec.right);
 
+    const scale = zoom / 100;
+    const scaledWidth = Math.round(pageWidthPx * scale);
+    const scaledHeight = Math.round(pageMinHeightPx * scale);
+
     return (
       <div
         key={pageIndex}
+        style={{
+          width: `${scaledWidth}px`,
+          minHeight: `${scaledHeight}px`,
+          flexShrink: 0,
+          margin: '12px auto',
+          position: 'relative',
+        }}
+      >
+      <div
         style={{
           width: `${pageWidthPx}px`,
           minHeight: `${pageMinHeightPx}px`,
           backgroundColor: '#ffffff',
           boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
-          margin: '12px auto',
           paddingTop: `${Math.max(16, pageSetup.marginTop * 1.5)}px`,
           paddingBottom: `${Math.max(16, pageSetup.marginBottom * 1.5)}px`,
           paddingLeft: `${Math.max(16, pageSetup.marginLeft * 1.5)}px`,
@@ -102,8 +114,8 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
-          transform: `scale(${zoom / 100})`,
-          transformOrigin: 'top center',
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
           fontFamily: resolvedFontFamily,
           fontSize: `${effectiveFontSizePt}pt`,
           lineHeight: 1 + (pageSetup.lineSpacingPercent ?? 30) / 100,
@@ -190,6 +202,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             </span>
           </div>
         )}
+      </div>
       </div>
     );
   };
