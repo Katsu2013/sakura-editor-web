@@ -11,6 +11,14 @@ export interface PageSetupSettings {
   showLineNumbers: boolean;
   /** 本家「英文ワードラップ(W)」（既定 true） */
   wordWrap?: boolean;
+  /** 本家「半角フォント(F)」（既定 ＭＳ 明朝） */
+  halfFontFamily?: string;
+  /** 本家「全角フォント(K)」（既定 ＭＳ 明朝） */
+  fullFontFamily?: string;
+  /** 本家「行頭禁則」（既定 false） */
+  kinsokuHead?: boolean;
+  /** 本家「行末禁則」（既定 false） */
+  kinsokuTail?: boolean;
   /** 本家「フォント高(P)」(1/10mm 単位、既定 24 ≈ 6.8pt) */
   fontHeightTenthMm?: number;
   /** 本家「行送り(S)」(% 単位、既定 30%) */
@@ -67,6 +75,10 @@ export const DEFAULT_PAGE_SETUP_SETTINGS: PageSetupSettings = {
   marginRight: 10,
   showLineNumbers: false,
   wordWrap: true,
+  halfFontFamily: 'ＭＳ 明朝',
+  fullFontFamily: 'ＭＳ 明朝',
+  kinsokuHead: false,
+  kinsokuTail: false,
   fontHeightTenthMm: 24,
   lineSpacingPercent: 30,
   columns: 1,
@@ -89,18 +101,102 @@ export interface PrintLineItem {
   text: string;
 }
 
+export const PRINT_FONT_OPTIONS: ReadonlyArray<string> = [
+  'ＭＳ 明朝',
+  'ＭＳ ゴシック',
+  'BIZ UD明朝',
+  'BIZ UDゴシック',
+  'Yu Mincho',
+  'Yu Gothic',
+  'Meiryo',
+  'Courier New',
+  'Consolas',
+];
+
+/**
+ * 半角/全角フォント指定から CSS font-family 文字列を構築する。
+ * （ブラウザ制約により Win32 HFONT のような文字種別個別切替は不可、CSS フォールバック指定として適用）
+ */
+export function resolvePrintFontFamily(settings: PageSetupSettings, fallback?: string): string {
+  const half = settings.halfFontFamily?.trim();
+  const full = settings.fullFontFamily?.trim();
+  const list: string[] = [];
+  if (half) list.push(`"${half}"`);
+  if (full && full !== half) list.push(`"${full}"`);
+  if (list.length === 0) {
+    return fallback || '"MS Gothic", "BIZ UDGothic", "Courier New", monospace';
+  }
+  list.push('monospace');
+  return list.join(', ');
+}
+
+/**
+ * Win32 DEVMODE (DMPAPER_*) 標準用紙・封筒サイズ 30 種（mm 単位、1 inch = 25.4 mm 換算）。
+ */
 export const PAPER_DIMENSIONS: Record<string, { widthMm: number; heightMm: number }> = {
   A4: { widthMm: 210, heightMm: 297 },
   A3: { widthMm: 297, heightMm: 420 },
+  A4Small: { widthMm: 210, heightMm: 297 },
+  A5: { widthMm: 148, heightMm: 210 },
+  B4: { widthMm: 250, heightMm: 354 },
   B5: { widthMm: 182, heightMm: 257 },
+  Quarto: { widthMm: 215, heightMm: 275 },
+  EnvelopeDL: { widthMm: 110, heightMm: 220 },
+  EnvelopeC5: { widthMm: 162, heightMm: 229 },
+  EnvelopeC3: { widthMm: 324, heightMm: 458 },
+  EnvelopeC4: { widthMm: 229, heightMm: 324 },
+  EnvelopeC6: { widthMm: 114, heightMm: 162 },
+  EnvelopeC65: { widthMm: 114, heightMm: 229 },
+  EnvelopeB4: { widthMm: 250, heightMm: 353 },
+  EnvelopeB5: { widthMm: 176, heightMm: 250 },
+  EnvelopeB6: { widthMm: 176, heightMm: 125 },
+  EnvelopeItaly: { widthMm: 110, heightMm: 230 },
   Letter: { widthMm: 215.9, heightMm: 279.4 },
+  Legal: { widthMm: 215.9, heightMm: 355.6 },
+  CSheet: { widthMm: 431.8, heightMm: 558.8 },
+  DSheet: { widthMm: 558.8, heightMm: 863.6 },
+  ESheet: { widthMm: 863.6, heightMm: 1117.6 },
+  LetterSmall: { widthMm: 215.9, heightMm: 279.4 },
+  Tabloid: { widthMm: 279.4, heightMm: 431.8 },
+  Ledger: { widthMm: 431.8, heightMm: 279.4 },
+  Statement: { widthMm: 139.7, heightMm: 215.9 },
+  Executive: { widthMm: 184.15, heightMm: 266.7 },
+  Folio: { widthMm: 215.9, heightMm: 330.2 },
+  Sheet10x14: { widthMm: 254, heightMm: 355.6 },
+  Sheet11x17: { widthMm: 279.4, heightMm: 431.8 },
 };
 
 export const PAPER_LABELS: Record<string, string> = {
   A4: 'A4 (210 x 297 mm)',
   A3: 'A3 (297 x 420 mm)',
+  A4Small: 'A4 small (210 x 297 mm)',
+  A5: 'A5 (148 x 210 mm)',
+  B4: 'B4 (250 x 354 mm)',
   B5: 'B5 (182 x 257 mm)',
-  Letter: 'Letter (215.9 x 279.4 mm)',
+  Quarto: 'Quarto (215 x 275 mm)',
+  EnvelopeDL: 'DL Envelope (110 x 220 mm)',
+  EnvelopeC5: 'C5 Envelope (162 x 229 mm)',
+  EnvelopeC3: 'C3 Envelope (324 x 458 mm)',
+  EnvelopeC4: 'C4 Envelope (229 x 324 mm)',
+  EnvelopeC6: 'C6 Envelope (114 x 162 mm)',
+  EnvelopeC65: 'C65 Envelope (114 x 229 mm)',
+  EnvelopeB4: 'B4 Envelope (250 x 353 mm)',
+  EnvelopeB5: 'B5 Envelope (176 x 250 mm)',
+  EnvelopeB6: 'B6 Envelope (176 x 125 mm)',
+  EnvelopeItaly: 'Italy Envelope (110 x 230 mm)',
+  Letter: 'Letter (8 1/2 x 11 inch)',
+  Legal: 'Legal (8 1/2 x 14 inch)',
+  CSheet: 'C sheet (17 x 22 inch)',
+  DSheet: 'D sheet (22 x 34 inch)',
+  ESheet: 'E sheet (34 x 44 inch)',
+  LetterSmall: 'Letter Small (8 1/2 x 11 inch)',
+  Tabloid: 'Tabloid (11 x 17 inch)',
+  Ledger: 'Ledger (17 x 11 inch)',
+  Statement: 'Statement (5 1/2 x 8 1/2 inch)',
+  Executive: 'Executive (7 1/4 x 10 1/2 inch)',
+  Folio: 'Folio (8 1/2 x 13 inch)',
+  Sheet10x14: '10x14 inch sheet',
+  Sheet11x17: '11x17 inch sheet',
 };
 
 const PT_TO_MM = 25.4 / 72;
@@ -177,10 +273,13 @@ const PRINT_TAIL_KINSOKU = '(（[｛「『【〔‘“';
 export function wrapLineByWidth(
   text: string,
   maxWidth: number,
-  tabSize: number = DEFAULT_TAB_SIZE
+  tabSize: number = DEFAULT_TAB_SIZE,
+  kinsoku?: { head?: boolean; tail?: boolean }
 ): string[] {
   const safeMax = Math.max(1, Math.floor(maxWidth));
   const safeTab = Math.max(1, Math.floor(tabSize || DEFAULT_TAB_SIZE));
+  const useHeadKinsoku = kinsoku?.head !== false;
+  const useTailKinsoku = kinsoku?.tail !== false;
 
   // TAB を含まず、全幅が収まる場合は高速パス
   if (!text.includes('\t') && getLineWidth(text, safeTab) <= safeMax) {
@@ -207,7 +306,7 @@ export function wrapLineByWidth(
 
     if (curW + cw > safeMax && curChars.length > 0) {
       // 行頭禁則: 次の行の先頭が禁則文字なら1文字手前から次行へ送る
-      if (ch !== '\t' && PRINT_HEAD_KINSOKU.includes(ch) && curChars.length > 1) {
+      if (useHeadKinsoku && ch !== '\t' && PRINT_HEAD_KINSOKU.includes(ch) && curChars.length > 1) {
         const movedRaw = curRawChars.pop()!;
         const movedChar = curChars.pop()!;
         curWidths.pop();
@@ -218,7 +317,7 @@ export function wrapLineByWidth(
         curChars = [movedRendered, rendered];
         curWidths = [movedW, cw];
         curW = movedW + cw;
-      } else if (curChars.length > 1 && PRINT_TAIL_KINSOKU.includes(curRawChars[curRawChars.length - 1])) {
+      } else if (useTailKinsoku && curChars.length > 1 && PRINT_TAIL_KINSOKU.includes(curRawChars[curRawChars.length - 1])) {
         // 行末禁則: 行末文字が開き括弧等なら次行先頭へ送る
         const movedRaw = curRawChars.pop()!;
         const movedChar = curChars.pop()!;
@@ -516,8 +615,12 @@ export function calculatePrintPages(
   const tabSize = resolveTabSize(settings, resolvedOptions);
 
   const wrapped: PrintLineItem[] = [];
+  const kinsokuOpt = {
+    head: settings.kinsokuHead !== undefined ? settings.kinsokuHead : true,
+    tail: settings.kinsokuTail !== undefined ? settings.kinsokuTail : true,
+  };
   rawLines.forEach((line, idx) => {
-    const chunks = wrapLineByWidth(line, wrapCol, tabSize);
+    const chunks = wrapLineByWidth(line, wrapCol, tabSize, kinsokuOpt);
     if (chunks.length === 0) {
       wrapped.push({ lineNum: idx + 1, text: '' });
     } else {

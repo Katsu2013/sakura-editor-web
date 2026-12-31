@@ -6,7 +6,9 @@ import {
   DEFAULT_PAGE_SETUP_SETTINGS,
   PAPER_LABELS,
   calculatePrintPages,
+  getPaperDimensions,
   resolveHeaderFooterSections,
+  resolvePrintFontFamily,
   resolvePrintFontSizePt,
 } from '../../../core/print/PrintEngine';
 
@@ -70,8 +72,11 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   };
 
   const isLandscape = pageSetup.orientation === 'landscape';
-  const pageWidthPx = isLandscape ? 1122 : 794;
-  const pageMinHeightPx = isLandscape ? 794 : 1122;
+  const paperDims = getPaperDimensions(pageSetup);
+  const MM_TO_PX = 96 / 25.4;
+  const pageWidthPx = Math.round(paperDims.widthMm * MM_TO_PX);
+  const pageMinHeightPx = Math.round(paperDims.heightMm * MM_TO_PX);
+  const resolvedFontFamily = resolvePrintFontFamily(pageSetup, fontFamily);
   const paperLabel = `${PAPER_LABELS[pageSetup.paperSize] || pageSetup.paperSize} ${isLandscape ? '横' : '縦'}`;
 
   const renderSinglePage = (pageIndex: number) => {
@@ -99,7 +104,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           boxSizing: 'border-box',
           transform: `scale(${zoom / 100})`,
           transformOrigin: 'top center',
-          fontFamily,
+          fontFamily: resolvedFontFamily,
           fontSize: `${effectiveFontSizePt}pt`,
           lineHeight: 1 + (pageSetup.lineSpacingPercent ?? 30) / 100,
           color: '#000000',

@@ -144,13 +144,10 @@
   .sakura-print-body {
     flex: 1 !important;
     overflow: hidden !important;
-    font-family: 'MS Gothic', 'BIZ UDGothic', monospace !important;
   }
 
   .sakura-print-line {
     display: flex !important;
-    height: 4.8mm !important;
-    line-height: 4.8mm !important;
     align-items: baseline !important;
   }
 
@@ -161,7 +158,6 @@
     padding-right: 12px !important;
     color: #666666 !important;
     user-select: none !important;
-    font-size: 8.5pt !important;
     flex-shrink: 0 !important;
   }
 
@@ -169,7 +165,6 @@
     flex: 1 !important;
     white-space: pre-wrap !important;
     word-break: break-all !important;
-    font-size: 10pt !important;
     color: #000000 !important;
   }
 

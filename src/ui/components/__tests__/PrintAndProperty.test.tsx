@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { PageSetupDialog } from '../Dialogs/PageSetupDialog';
 import { PrintPreviewDialog } from '../Dialogs/PrintPreviewDialog';
 import { FilePropertyDialog } from '../Dialogs/FilePropertyDialog';
@@ -49,6 +49,51 @@ describe('UI: PageSetupDialog (v2.4.3 parity)', () => {
     expect(onApply.mock.calls[0][0].marginTop).toBe(10);
     expect(onApply.mock.calls[0][0].headerLeft).toBe('$f');
     expect(onApply.mock.calls[0][0].footerCenter).toBe('- $p -');
+  });
+
+  it('lists 30 paper sizes, updates grid metrics for A5, supports rename modal & help toggle', () => {
+    const onApply = vi.fn();
+    render(
+      <PageSetupDialog
+        isOpen={true}
+        settings={DEFAULT_PAGE_SETUP_SETTINGS}
+        onClose={vi.fn()}
+        onApply={onApply}
+      />
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '印刷ページ設定' });
+    const paperSelect = screen.getByLabelText('用紙サイズ(Z)') as HTMLSelectElement;
+    expect(paperSelect.options).toHaveLength(30);
+
+    fireEvent.change(paperSelect, { target: { value: 'A5' } });
+    expect(dialog.textContent).not.toContain('行あたりの文字数：150');
+
+    // フォント・禁則コントロールが存在する
+    expect(screen.getByLabelText('半角フォント(F)')).toBeTruthy();
+    expect(screen.getByLabelText('全角フォント(K)')).toBeTruthy();
+    expect(screen.getByLabelText('行頭禁則')).toBeTruthy();
+    expect(screen.getByLabelText('行末禁則')).toBeTruthy();
+
+    // 設定名の変更モーダル（キャンセルで戻らない／OKで変更）
+    fireEvent.click(screen.getByRole('button', { name: '設定名変更(2)...' }));
+    const renameDlg = screen.getByRole('dialog', { name: '設定名の変更' });
+    expect(renameDlg.textContent).toContain('設定の名称を入力してください。');
+    fireEvent.change(within(renameDlg).getByLabelText('設定の名称を入力してください。'), { target: { value: '破棄名' } });
+    fireEvent.click(within(renameDlg).getByRole('button', { name: 'キャンセル(X)' }));
+    expect(screen.queryByRole('dialog', { name: '設定名の変更' })).toBeNull();
+    expect(dialog.textContent).toContain('印刷設定 1');
+
+    fireEvent.click(screen.getByRole('button', { name: '設定名変更(2)...' }));
+    const renameDlg2 = screen.getByRole('dialog', { name: '設定名の変更' });
+    fireEvent.change(within(renameDlg2).getByLabelText('設定の名称を入力してください。'), { target: { value: '会議資料用' } });
+    fireEvent.click(within(renameDlg2).getByRole('button', { name: 'OK' }));
+    expect(screen.queryByRole('dialog', { name: '設定名の変更' })).toBeNull();
+    expect(dialog.textContent).toContain('会議資料用');
+    expect(onApply).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ヘルプ(H)' }));
+    expect(dialog.textContent).toContain('ヘッダー／フッター特殊記号:');
   });
 });
 
@@ -116,6 +161,37 @@ describe('UI: PrintPreviewDialog (v2.4.3 parity)', () => {
     expect(onRequestPrint).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '戻る(Q)' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders expanded 3-column header/footer when enabled and reflects selected paper label (A5)', () => {
+    const buf = new TextBuffer('hello world', 'LF');
+    render(
+      <PrintPreviewDialog
+        isOpen={true}
+        onClose={vi.fn()}
+        buffer={buf}
+        title="memo.txt"
+        pageSetup={{
+          ...DEFAULT_PAGE_SETUP_SETTINGS,
+          paperSize: 'A5',
+          headerEnabled: true,
+          footerEnabled: true,
+          headerLeft: '$f',
+          headerCenter: 'CENTER',
+          headerRight: 'RIGHT',
+          footerLeft: 'FL',
+          footerCenter: '- $p/$P -',
+          footerRight: 'FR',
+        }}
+      />
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '印刷プレビュー' });
+    expect(dialog.textContent).toContain('A5 (148 x 210 mm) 縦');
+    expect(dialog.textContent).toContain('memo.txt');
+    expect(dialog.textContent).toContain('CENTER');
+    expect(dialog.textContent).toContain('RIGHT');
+    expect(dialog.textContent).toContain('- 1/1 -');
   });
 });
 

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_PAGE_SETUP_SETTINGS,
+  PAPER_DIMENSIONS,
+  PAPER_LABELS,
   calculatePrintPages,
   fontHeightTenthMmToPt,
   formatHeaderFooter,
@@ -11,6 +13,7 @@ import {
   getWrapColumn,
   parseHeaderFooterSections,
   resolveHeaderFooterSections,
+  resolvePrintFontFamily,
   wrapLineByWidth,
 } from '../PrintEngine';
 import { getCharWidth as layoutGetCharWidth } from '../../layout/LayoutEngine';
@@ -169,5 +172,31 @@ describe('PrintEngine (C14 + C36)', () => {
       center: '- 2 -',
       right: '',
     });
+  });
+
+  it('defines all 30 Win32 paper/envelope sizes with accurate mm conversions, font fallback, and kinsoku toggles', () => {
+    const dimKeys = Object.keys(PAPER_DIMENSIONS);
+    const labelKeys = Object.keys(PAPER_LABELS);
+    expect(dimKeys).toHaveLength(30);
+    expect(labelKeys).toEqual(dimKeys);
+
+    expect(PAPER_DIMENSIONS.A5).toEqual({ widthMm: 148, heightMm: 210 });
+    expect(PAPER_DIMENSIONS.Letter).toEqual({ widthMm: 215.9, heightMm: 279.4 });
+    expect(PAPER_DIMENSIONS.Legal).toEqual({ widthMm: 215.9, heightMm: 355.6 });
+    expect(PAPER_DIMENSIONS.Tabloid).toEqual({ widthMm: 279.4, heightMm: 431.8 });
+    expect(PAPER_DIMENSIONS.Executive).toEqual({ widthMm: 184.15, heightMm: 266.7 });
+
+    const a4 = getPrintGridMetrics(DEFAULT_PAGE_SETUP_SETTINGS);
+    const a5 = getPrintGridMetrics({ ...DEFAULT_PAGE_SETUP_SETTINGS, paperSize: 'A5' });
+    expect(a5.charsPerLine).toBeLessThan(a4.charsPerLine);
+    expect(a5.linesPerPage).toBeLessThan(a4.linesPerPage);
+
+    // Head/tail kinsoku toggles actually change wrapping output
+    expect(wrapLineByWidth('ああ。', 4, 4, { head: true, tail: true })).toEqual(['あ', 'あ。']);
+    expect(wrapLineByWidth('ああ。', 4, 4, { head: false, tail: false })).toEqual(['ああ', '。']);
+
+    // CSS font fallback stack
+    expect(resolvePrintFontFamily({ ...DEFAULT_PAGE_SETUP_SETTINGS, halfFontFamily: 'Consolas', fullFontFamily: 'ＭＳ 明朝' }))
+      .toBe('"Consolas", "ＭＳ 明朝", monospace');
   });
 });

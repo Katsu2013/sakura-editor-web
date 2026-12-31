@@ -4,7 +4,9 @@ import {
   type PageSetupSettings,
   DEFAULT_PAGE_SETUP_SETTINGS,
   PAPER_LABELS,
+  PRINT_FONT_OPTIONS,
   fontHeightTenthMmToPt,
+  getPaperDimensions,
   getPrintGridMetrics,
 } from '../../../core/print/PrintEngine';
 
@@ -24,9 +26,13 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
   onApply,
 }) => {
   const [settingName, setSettingName] = useState(settings.settingName ?? '印刷設定 1');
-  const [isRenaming, setIsRenaming] = useState(false);
+  const [isRenameOpen, setIsRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState(settings.settingName ?? '印刷設定 1');
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [paperSize, setPaperSize] = useState(settings.paperSize);
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>(settings.orientation);
+  const [halfFontFamily, setHalfFontFamily] = useState(settings.halfFontFamily ?? 'ＭＳ 明朝');
+  const [fullFontFamily, setFullFontFamily] = useState(settings.fullFontFamily ?? 'ＭＳ 明朝');
   const [marginTop, setMarginTop] = useState(settings.marginTop);
   const [marginBottom, setMarginBottom] = useState(settings.marginBottom);
   const [marginLeft, setMarginLeft] = useState(settings.marginLeft);
@@ -37,6 +43,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
   const [columnGapMm, setColumnGapMm] = useState(settings.columnGapMm ?? 7);
   const [showLineNumbers, setShowLineNumbers] = useState(settings.showLineNumbers);
   const [wordWrap, setWordWrap] = useState(settings.wordWrap ?? true);
+  const [kinsokuHead, setKinsokuHead] = useState(settings.kinsokuHead ?? false);
+  const [kinsokuTail, setKinsokuTail] = useState(settings.kinsokuTail ?? false);
   const [headerEnabled, setHeaderEnabled] = useState(settings.headerEnabled ?? false);
   const [footerEnabled, setFooterEnabled] = useState(settings.footerEnabled ?? false);
   const [headerLeft, setHeaderLeft] = useState(settings.headerLeft ?? settings.headerText ?? '$f');
@@ -51,9 +59,13 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
     setPrevSync({ isOpen, settings });
     if (isOpen) {
       setSettingName(settings.settingName ?? '印刷設定 1');
-      setIsRenaming(false);
+      setIsRenameOpen(false);
+      setRenameDraft(settings.settingName ?? '印刷設定 1');
+      setIsHelpOpen(false);
       setPaperSize(settings.paperSize);
       setOrientation(settings.orientation);
+      setHalfFontFamily(settings.halfFontFamily ?? 'ＭＳ 明朝');
+      setFullFontFamily(settings.fullFontFamily ?? 'ＭＳ 明朝');
       setMarginTop(settings.marginTop);
       setMarginBottom(settings.marginBottom);
       setMarginLeft(settings.marginLeft);
@@ -64,6 +76,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
       setColumnGapMm(settings.columnGapMm ?? 7);
       setShowLineNumbers(settings.showLineNumbers);
       setWordWrap(settings.wordWrap ?? true);
+      setKinsokuHead(settings.kinsokuHead ?? false);
+      setKinsokuTail(settings.kinsokuTail ?? false);
       setHeaderEnabled(settings.headerEnabled ?? false);
       setFooterEnabled(settings.footerEnabled ?? false);
       setHeaderLeft(settings.headerLeft ?? settings.headerText ?? '$f');
@@ -80,6 +94,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
       settingName: settingName.trim() || '印刷設定 1',
       paperSize,
       orientation,
+      halfFontFamily,
+      fullFontFamily,
       marginTop,
       marginBottom,
       marginLeft,
@@ -90,6 +106,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
       columnGapMm,
       showLineNumbers,
       wordWrap,
+      kinsokuHead,
+      kinsokuTail,
       headerEnabled,
       footerEnabled,
       headerLeft,
@@ -106,6 +124,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
       settingName,
       paperSize,
       orientation,
+      halfFontFamily,
+      fullFontFamily,
       marginTop,
       marginBottom,
       marginLeft,
@@ -116,6 +136,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
       columnGapMm,
       showLineNumbers,
       wordWrap,
+      kinsokuHead,
+      kinsokuTail,
       headerEnabled,
       footerEnabled,
       headerLeft,
@@ -135,20 +157,12 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const clampMargin = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0);
-    const dims: Record<string, { w: number; h: number }> = {
-      A4: { w: 210, h: 297 },
-      A3: { w: 297, h: 420 },
-      B5: { w: 182, h: 257 },
-      Letter: { w: 215.9, h: 279.4 },
-    };
-    const base = dims[paperSize] || dims.A4;
-    const pageW = orientation === 'landscape' ? base.h : base.w;
-    const pageH = orientation === 'landscape' ? base.w : base.h;
+    const dims = getPaperDimensions(draftSettings);
     const mt = clampMargin(marginTop);
     const mb = clampMargin(marginBottom);
     const ml = clampMargin(marginLeft);
     const mr = clampMargin(marginRight);
-    if (mt + mb >= pageH - 20 || ml + mr >= pageW - 20) {
+    if (mt + mb >= dims.heightMm - 20 || ml + mr >= dims.widthMm - 20) {
       alert('余白が大きすぎます。印字領域が確保できるよう余白を小さくしてください。');
       return;
     }
@@ -173,7 +187,7 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
   };
 
   const numInputStyle: React.CSSProperties = {
-    width: '54px',
+    width: '56px',
     padding: '2px 4px',
     border: '1px solid #7f9db9',
     fontSize: '12px',
@@ -210,34 +224,20 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
           {/* ページ設定(1) + 設定名変更(2)... */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
             <label style={{ whiteSpace: 'nowrap' }}>ページ設定(1)</label>
-            {isRenaming ? (
-              <input
-                type="text"
-                autoFocus
-                value={settingName}
-                onChange={(e) => setSettingName(e.target.value)}
-                onBlur={() => setIsRenaming(false)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    setIsRenaming(false);
-                  }
-                }}
-                style={{ flex: 1, padding: '2px 6px', border: '1px solid #7f9db9', fontSize: '12px' }}
-              />
-            ) : (
-              <select
-                value={settingName}
-                onChange={(e) => setSettingName(e.target.value)}
-                style={{ flex: 1, padding: '2px 6px', border: '1px solid #7f9db9', fontSize: '12px' }}
-              >
-                <option value={settingName}>{settingName}</option>
-              </select>
-            )}
+            <select
+              value={settingName}
+              onChange={(e) => setSettingName(e.target.value)}
+              style={{ flex: 1, minWidth: 0, padding: '2px 6px', border: '1px solid #7f9db9', fontSize: '12px' }}
+            >
+              <option value={settingName}>{settingName}</option>
+            </select>
             <button
               type="button"
               className="sakura-dialog-btn"
-              onClick={() => setIsRenaming((v) => !v)}
+              onClick={() => {
+                setRenameDraft(settingName);
+                setIsRenameOpen(true);
+              }}
             >
               設定名変更(2)...
             </button>
@@ -248,14 +248,41 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
             <legend style={{ fontSize: '12px', padding: '0 4px', color: '#1e3a8a' }}>設定</legend>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 220px)', gap: '12px' }}>
-              {/* 左列: フォント高・行送り・段数・段の隙間・余白 */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {/* 左列: 半角/全角フォント・フォント高・行送り・段数・段の隙間 */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ width: '92px' }}>フォント高(P)</span>
+                  <span style={{ width: '92px', flexShrink: 0 }}>半角フォント(F)</span>
+                  <select
+                    value={halfFontFamily}
+                    onChange={(e) => setHalfFontFamily(e.target.value)}
+                    style={{ flex: 1, minWidth: 0, padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '12px' }}
+                  >
+                    {PRINT_FONT_OPTIONS.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ width: '92px', flexShrink: 0 }}>全角フォント(K)</span>
+                  <select
+                    value={fullFontFamily}
+                    onChange={(e) => setFullFontFamily(e.target.value)}
+                    style={{ flex: 1, minWidth: 0, padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '12px' }}
+                  >
+                    {PRINT_FONT_OPTIONS.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ width: '92px', flexShrink: 0 }}>フォント高(P)</span>
                   <input
                     type="number"
                     min={10}
                     max={200}
+                    step={1}
                     value={fontHeightTenthMm}
                     onChange={(e) => setFontHeightTenthMm(Number(e.target.value))}
                     style={numInputStyle}
@@ -267,11 +294,12 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 </label>
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ width: '92px' }}>行送り(S)</span>
+                  <span style={{ width: '92px', flexShrink: 0 }}>行送り(S)</span>
                   <input
                     type="number"
                     min={0}
                     max={300}
+                    step={1}
                     value={lineSpacingPercent}
                     onChange={(e) => setLineSpacingPercent(Number(e.target.value))}
                     style={numInputStyle}
@@ -280,11 +308,12 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 </label>
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ width: '92px' }}>段数(C)</span>
+                  <span style={{ width: '92px', flexShrink: 0 }}>段数(C)</span>
                   <input
                     type="number"
                     min={1}
                     max={4}
+                    step={1}
                     value={columns}
                     onChange={(e) => setColumns(Number(e.target.value))}
                     style={numInputStyle}
@@ -292,11 +321,12 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 </label>
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ width: '92px' }}>段の隙間(E)</span>
+                  <span style={{ width: '92px', flexShrink: 0 }}>段の隙間(E)</span>
                   <input
                     type="number"
                     min={0}
                     max={50}
+                    step={1}
                     value={columnGapMm}
                     onChange={(e) => setColumnGapMm(Number(e.target.value))}
                     style={numInputStyle}
@@ -306,7 +336,7 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
               </div>
 
               {/* 右列: オプション + 実計算メトリクス */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <input
                     type="checkbox"
@@ -323,6 +353,24 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                   />
                   <span>英文ワードラップ(W)</span>
                 </label>
+                <div style={{ display: 'flex', gap: '12px', marginTop: '2px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <input
+                      type="checkbox"
+                      checked={kinsokuHead}
+                      onChange={(e) => setKinsokuHead(e.target.checked)}
+                    />
+                    <span>行頭禁則</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <input
+                      type="checkbox"
+                      checked={kinsokuTail}
+                      onChange={(e) => setKinsokuTail(e.target.checked)}
+                    />
+                    <span>行末禁則</span>
+                  </label>
+                </div>
 
                 <div
                   style={{
@@ -346,7 +394,7 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 <select
                   value={paperSize}
                   onChange={(e) => setPaperSize(e.target.value)}
-                  style={{ padding: '2px 6px', border: '1px solid #7f9db9', fontSize: '12px' }}
+                  style={{ padding: '2px 6px', border: '1px solid #7f9db9', fontSize: '12px', maxWidth: '280px' }}
                 >
                   {Object.entries(PAPER_LABELS).map(([key, label]) => (
                     <option key={key} value={key}>{label}</option>
@@ -382,22 +430,22 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: '68px' }}>余白／上(T)</span>
-                  <input type="number" min={0} max={100} value={marginTop} onChange={(e) => setMarginTop(Number(e.target.value))} style={numInputStyle} />
+                  <input type="number" min={0} max={100} step={1} value={marginTop} onChange={(e) => setMarginTop(Number(e.target.value))} style={numInputStyle} />
                   <span>(mm)</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: '68px', textAlign: 'right' }}>下(B)</span>
-                  <input type="number" min={0} max={100} value={marginBottom} onChange={(e) => setMarginBottom(Number(e.target.value))} style={numInputStyle} />
+                  <input type="number" min={0} max={100} step={1} value={marginBottom} onChange={(e) => setMarginBottom(Number(e.target.value))} style={numInputStyle} />
                   <span>(mm)</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: '68px', textAlign: 'right' }}>左(L)</span>
-                  <input type="number" min={0} max={100} value={marginLeft} onChange={(e) => setMarginLeft(Number(e.target.value))} style={numInputStyle} />
+                  <input type="number" min={0} max={100} step={1} value={marginLeft} onChange={(e) => setMarginLeft(Number(e.target.value))} style={numInputStyle} />
                   <span>(mm)</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: '68px', textAlign: 'right' }}>右(R)</span>
-                  <input type="number" min={0} max={100} value={marginRight} onChange={(e) => setMarginRight(Number(e.target.value))} style={numInputStyle} />
+                  <input type="number" min={0} max={100} step={1} value={marginRight} onChange={(e) => setMarginRight(Number(e.target.value))} style={numInputStyle} />
                   <span>(mm)</span>
                 </label>
               </div>
@@ -436,9 +484,25 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
             </div>
 
             <div style={{ fontSize: '10px', color: '#475569', marginTop: '8px', lineHeight: 1.4, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
-              ※ブラウザ版注記: 半角/全角フォント個別指定・カラー印刷・禁則/ぶら下げ個別切替・ヘッダー/フッター別フォントは未対応（禁則処理は標準適用）。特殊記号は <code>$f</code> / <code>$p</code> / <code>$P</code> / <code>$d</code> / <code>$t</code> 等に対応。
+              ※ブラウザ版注記: 半角/全角フォントは CSS フォールバック指定として適用（Win32 HFONT のような文字種別完全分離は不可）。カラー印刷・改行/句読点ぶら下げ・ヘッダー/フッター別フォントは未対応。
             </div>
           </fieldset>
+
+          {isHelpOpen && (
+            <div
+              style={{
+                border: '1px solid #94a3b8',
+                background: '#f8fafc',
+                padding: '6px 8px',
+                marginBottom: '8px',
+                fontSize: '11px',
+                lineHeight: 1.5,
+              }}
+            >
+              <div><strong>ヘッダー／フッター特殊記号:</strong> <code>$f</code> ファイル名 / <code>$F</code> フルパス（Web版はファイル名）/ <code>$p</code> 現在ページ / <code>$P</code> 総ページ / <code>$d</code> 日付 / <code>$t</code> 時刻（<code>$T</code> 秒付き）/ <code>$w</code> 曜日</div>
+              <div>※「使用」チェックが ON の場合のみプレビューおよびブラウザ印刷（<code>window.print</code>）に表示されます。実印刷でブラウザ側ヘッダー/フッターが重なる場合は印刷ダイアログ側で無効にしてください。</div>
+            </div>
+          )}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexShrink: 0 }}>
             <button type="submit" className="sakura-dialog-btn primary">
@@ -447,9 +511,78 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
             <button type="button" className="sakura-dialog-btn" onClick={onClose}>
               キャンセル(X)
             </button>
+            <button type="button" className="sakura-dialog-btn" onClick={() => setIsHelpOpen((v) => !v)}>
+              ヘルプ(H)
+            </button>
           </div>
         </form>
       </div>
+
+      {/* 本家 v2.4.3 準拠「設定名の変更」モーダル */}
+      {isRenameOpen && (
+        <div
+          className="sakura-dialog-overlay"
+          style={{ zIndex: 100002 }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsRenameOpen(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setIsRenameOpen(false);
+            }
+          }}
+        >
+          <div
+            className="sakura-dialog-window"
+            role="dialog"
+            aria-modal="true"
+            aria-label="設定名の変更"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '340px', maxWidth: 'calc(100vw - 24px)' }}
+          >
+            <div className="sakura-dialog-titlebar">
+              <span>設定名の変更</span>
+              <span style={{ cursor: 'pointer', padding: '0 4px' }} onClick={() => setIsRenameOpen(false)}>✕</span>
+            </div>
+            <form
+              className="sakura-dialog-body"
+              style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const trimmed = renameDraft.trim();
+                if (trimmed) setSettingName(trimmed);
+                setIsRenameOpen(false);
+              }}
+            >
+              <label htmlFor="page-setup-rename-input">設定の名称を入力してください。</label>
+              <input
+                id="page-setup-rename-input"
+                type="text"
+                autoFocus
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                style={{ padding: '3px 6px', border: '1px solid #7f9db9', fontSize: '12px' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '4px' }}>
+                <button type="submit" className="sakura-dialog-btn primary" style={{ minWidth: '72px' }}>
+                  OK
+                </button>
+                <button
+                  type="button"
+                  className="sakura-dialog-btn"
+                  style={{ minWidth: '72px' }}
+                  onClick={() => setIsRenameOpen(false)}
+                >
+                  キャンセル(X)
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
