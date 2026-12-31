@@ -223,6 +223,7 @@ export interface CommonSettingsModel {
     widthCharCount: number;
     widthEncoding: number;
     widthLineEnding: number;
+    selectCountMode?: 'char' | 'byte';
   };
 
   // 18. 編集 (Edit)
@@ -823,6 +824,7 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     widthCharCount: 140,
     widthEncoding: 90,
     widthLineEnding: 60,
+    selectCountMode: 'char',
   },
   edit: {
     enableBoxSelect: true,

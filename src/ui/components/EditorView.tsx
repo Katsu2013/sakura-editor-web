@@ -893,6 +893,56 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     return () => window.removeEventListener('sakura-trigger-word-complete', onGlobalWordComplete);
   }, []);
 
+  // キーボード／マクロ（F_MENU_RBUTTON / RMenu）起点の右クリックメニュー表示
+  const openContextMenuAtCaretRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    openContextMenuAtCaretRef.current = () => {
+      const vPos = lineMap.logicalToVisual(cursor);
+      const gutterW = rendererRef.current
+        ? rendererRef.current.getGutterWidth(
+            settings.showLineNumbers,
+            buffer.getLineCount(),
+            metrics.charWidth,
+            settings.lineNumWidth ?? 2,
+            settings.lineTermType === 2,
+            lineNumTextGap
+          )
+        : 56;
+      const rulerH = rendererRef.current ? rendererRef.current.getRulerHeight(settings.showRuler) : 18;
+      const effectiveTextTop = rulerH + effectiveRulerTextGap;
+      const curX = gutterW + vPos.visualColumn * effectiveCharWidth - viewport.scrollLeft;
+      const curY = effectiveTextTop + (vPos.visualLine + 1) * effectiveLineHeight - viewport.scrollTop;
+      const rect = containerRef.current?.getBoundingClientRect();
+      const rawX = rect ? rect.left + Math.max(8, Math.min(rect.width - 20, curX)) : Math.max(24, curX);
+      const rawY = rect ? rect.top + Math.max(8, Math.min(rect.height - 20, curY)) : Math.max(40, curY);
+      setContextMenu({ isOpen: true, x: Math.round(rawX), y: Math.round(rawY) });
+    };
+  }, [
+    buffer,
+    cursor,
+    lineMap,
+    settings.showLineNumbers,
+    settings.showRuler,
+    settings.lineNumWidth,
+    settings.lineTermType,
+    metrics.charWidth,
+    effectiveCharWidth,
+    effectiveRulerTextGap,
+    lineNumTextGap,
+    effectiveLineHeight,
+    viewport.scrollLeft,
+    viewport.scrollTop,
+  ]);
+  useEffect(() => {
+    const onGlobalContextMenu = () => {
+      if (isPaneFocusedRef.current) {
+        openContextMenuAtCaretRef.current();
+      }
+    };
+    window.addEventListener('sakura-trigger-context-menu', onGlobalContextMenu);
+    return () => window.removeEventListener('sakura-trigger-context-menu', onGlobalContextMenu);
+  }, []);
+
   const handleSelectCompletion = useCallback((chosenWord: string) => {
     setIsCompletionOpen(false);
     if (readOnly) return; // S18: ビューモード保護

@@ -33,6 +33,9 @@ import {
   computeMoveTabTargetIndex,
   isActionableCustMenu,
   parseCustMenuCommandIndex,
+  CTRL_CODE_ENTRIES,
+  resolveSelectCountMode,
+  computeSelectedByteLength,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -131,7 +134,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(295);
+    expect(officialCodes.length).toBe(299);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -523,5 +526,37 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
     expect(parseCustMenuCommandIndex('cust-menu-21')).toBe(21);
     expect(parseCustMenuCommandIndex('cust-menu-24')).toBe(24);
+  });
+
+  it('handles B-batch 1 CTRL_CODE_ENTRIES, select count mode, byte length, and function code registration', () => {
+    expect(CTRL_CODE_ENTRIES.length).toBe(33);
+    expect(CTRL_CODE_ENTRIES[0].code).toBe(0x00);
+    expect(CTRL_CODE_ENTRIES[31].code).toBe(0x1f);
+    expect(CTRL_CODE_ENTRIES[32].code).toBe(0x7f);
+    expect(new Set(CTRL_CODE_ENTRIES.map((e) => e.code)).size).toBe(33);
+
+    expect(resolveSelectCountMode('char', 0)).toBe('byte');
+    expect(resolveSelectCountMode('byte', 0)).toBe('char');
+    expect(resolveSelectCountMode('byte', 1)).toBe('char');
+    expect(resolveSelectCountMode('char', 2)).toBe('byte');
+    expect(resolveSelectCountMode('char', 99)).toBe('char');
+
+    expect(computeSelectedByteLength('abcあ', 'UTF-8')).toBe(6);
+    expect(computeSelectedByteLength('abcあ', 'UTF-16LE')).toBe(8);
+    expect(computeSelectedByteLength('abcあ', 'Shift_JIS')).toBe(5);
+    expect(computeSelectedByteLength('ｱｲ', 'Shift_JIS')).toBe(2);
+    expect(computeSelectedByteLength('ｱｲ', 'EUC-JP')).toBe(4);
+    expect(computeSelectedByteLength('abc', 'Latin1')).toBe(3);
+
+    const expected: Array<[string, number, string]> = [
+      ['ctrl-code-dialog', 30792, 'F_CTRL_CODE_DIALOG'],
+      ['select-count-mode', 31144, 'F_SELECT_COUNT_MODE'],
+      ['dlg-win-list', 31337, 'F_DLGWINLIST'],
+      ['menu-rbutton', 31580, 'F_MENU_RBUTTON'],
+    ];
+    for (const [webId, code, enumName] of expected) {
+      expect(webIdToSakuraEntry(webId)?.code).toBe(code);
+      expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
+    }
   });
 });

@@ -3252,4 +3252,36 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       .join('\n');
     expect(modalCodeOnly).not.toContain('showSaveFilePicker');
   });
+
+  it('dispatches CtrlCodeDialog, WindowList, RMenu, and SelectCountMode(nMode) via MacroEngine mode actions', () => {
+    const actions: unknown[] = [];
+    const buf = new (class {
+      text = 'hello';
+      getLineCount() { return 1; }
+      getLine() { return this.text; }
+      getText() { return this.text; }
+      getLineEnding() { return 'CRLF' as const; }
+      isLineModified() { return false; }
+      getVersion() { return 1; }
+    })();
+    const ctx = {
+      buffer: buf as unknown as import('../../buffer/TextBuffer').TextBuffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: { getBookmarkedLines: () => [] } as unknown as import('../../navigation/BookmarkManager').BookmarkManager,
+      setCursor: () => {},
+      setSelection: () => {},
+      triggerChange: () => {},
+      onModeAction: (a: unknown) => actions.push(a),
+    };
+
+    const ops = [
+      { type: 'CtrlCodeDialog' as const },
+      { type: 'WindowList' as const },
+      { type: 'RMenu' as const },
+      { type: 'SelectCountMode' as const, mode: 2 },
+    ];
+    replayMacroOps(ops, ctx);
+    expect(actions).toEqual(ops);
+  });
 });

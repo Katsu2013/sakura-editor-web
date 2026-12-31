@@ -1,7 +1,7 @@
 import { TextBuffer } from './TextBuffer';
 import { LayoutEngine, type WrapConfig } from '../layout/LayoutEngine';
 import { LineMap } from '../layout/LineMap';
-import type { Position, SelectionRange } from './types';
+import type { CharacterEncoding, Position, SelectionRange } from './types';
 
 const WORD_CHAR_RE = /[a-zA-Z0-9_\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/;
 
@@ -474,4 +474,97 @@ export function parseCustMenuCommandIndex(cmdId: string): number | null {
   const idx = Number(m[1]);
   if (!Number.isInteger(idx) || idx < 1 || idx > 24) return null;
   return idx;
+}
+
+export interface CtrlCodeEntry {
+  code: number;
+  hex: string;
+  name: string;
+  caret: string;
+  desc: string;
+}
+
+/** 本家サクラエディタ v2.4.3 CDlgCtrlCode と同一の制御文字一覧（0x00..0x1F, 0x7F） */
+export const CTRL_CODE_ENTRIES: ReadonlyArray<CtrlCodeEntry> = [
+  { code: 0x00, hex: '0x00', name: 'NUL', caret: '^@', desc: '空白 (NULL)' },
+  { code: 0x01, hex: '0x01', name: 'SOH', caret: '^A', desc: 'ヘッダ開始 (Start Of Heading)' },
+  { code: 0x02, hex: '0x02', name: 'STX', caret: '^B', desc: 'テキスト開始 (Start of TeXt)' },
+  { code: 0x03, hex: '0x03', name: 'ETX', caret: '^C', desc: 'テキスト終了 (End of TeXt)' },
+  { code: 0x04, hex: '0x04', name: 'EOT', caret: '^D', desc: '転送終了 (End Of Transmission)' },
+  { code: 0x05, hex: '0x05', name: 'ENQ', caret: '^E', desc: '問合せ (ENQuiry)' },
+  { code: 0x06, hex: '0x06', name: 'ACK', caret: '^F', desc: '肯定応答 (ACKnowledge)' },
+  { code: 0x07, hex: '0x07', name: 'BEL', caret: '^G', desc: '警告ベル (BELl)' },
+  { code: 0x08, hex: '0x08', name: 'BS', caret: '^H', desc: '後退 (Back Space)' },
+  { code: 0x09, hex: '0x09', name: 'HT', caret: '^I', desc: '水平タブ (Horizontal Tabulation)' },
+  { code: 0x0a, hex: '0x0A', name: 'LF', caret: '^J', desc: '改行 (Line Feed)' },
+  { code: 0x0b, hex: '0x0B', name: 'VT', caret: '^K', desc: '垂直タブ (Vertical Tabulation)' },
+  { code: 0x0c, hex: '0x0C', name: 'FF', caret: '^L', desc: '改ページ (Form Feed)' },
+  { code: 0x0d, hex: '0x0D', name: 'CR', caret: '^M', desc: '復帰 (Carriage Return)' },
+  { code: 0x0e, hex: '0x0E', name: 'SO', caret: '^N', desc: 'シフトアウト (Shift Out)' },
+  { code: 0x0f, hex: '0x0F', name: 'SI', caret: '^O', desc: 'シフトイン (Shift In)' },
+  { code: 0x10, hex: '0x10', name: 'DLE', caret: '^P', desc: '伝送制御拡張 (Data Link Escape)' },
+  { code: 0x11, hex: '0x11', name: 'DC1', caret: '^Q', desc: '装置制御1 (XON)' },
+  { code: 0x12, hex: '0x12', name: 'DC2', caret: '^R', desc: '装置制御2' },
+  { code: 0x13, hex: '0x13', name: 'DC3', caret: '^S', desc: '装置制御3 (XOFF)' },
+  { code: 0x14, hex: '0x14', name: 'DC4', caret: '^T', desc: '装置制御4' },
+  { code: 0x15, hex: '0x15', name: 'NAK', caret: '^U', desc: '否定応答 (Negative AcKnowledge)' },
+  { code: 0x16, hex: '0x16', name: 'SYN', caret: '^V', desc: '同期信号 (SYNchronous idle)' },
+  { code: 0x17, hex: '0x17', name: 'ETB', caret: '^W', desc: '転送ブロック終了' },
+  { code: 0x18, hex: '0x18', name: 'CAN', caret: '^X', desc: '取消 (CANcel)' },
+  { code: 0x19, hex: '0x19', name: 'EM', caret: '^Y', desc: '媒体終端 (End of Medium)' },
+  { code: 0x1a, hex: '0x1A', name: 'SUB', caret: '^Z', desc: '置換 (SUBstitute)' },
+  { code: 0x1b, hex: '0x1B', name: 'ESC', caret: '^[', desc: 'エスケープ (ESCape)' },
+  { code: 0x1c, hex: '0x1C', name: 'FS', caret: '^\\', desc: 'ファイル分離 (File Separator)' },
+  { code: 0x1d, hex: '0x1D', name: 'GS', caret: '^]', desc: 'グループ分離 (Group Separator)' },
+  { code: 0x1e, hex: '0x1E', name: 'RS', caret: '^^', desc: 'レコード分離 (Record Separator)' },
+  { code: 0x1f, hex: '0x1F', name: 'US', caret: '^_', desc: 'ユニット分離 (Unit Separator)' },
+  { code: 0x7f, hex: '0x7F', name: 'DEL', caret: 'DEL', desc: '削除 (DELete)' },
+];
+
+export type SelectCountMode = 'char' | 'byte';
+
+/**
+ * 本家 v2.4.3 SelectCountMode(nMode):
+ *   0 = SELECT_COUNT_TOGGLE (文字数 ↔ バイト数)
+ *   1 = SELECT_COUNT_BY_CHAR (文字数)
+ *   2 = SELECT_COUNT_BY_BYTE (バイト数)
+ */
+export function resolveSelectCountMode(current: SelectCountMode, argMode: number): SelectCountMode {
+  if (argMode === 0) return current === 'byte' ? 'char' : 'byte';
+  if (argMode === 1) return 'char';
+  if (argMode === 2) return 'byte';
+  return current;
+}
+
+const utf8Encoder = new TextEncoder();
+
+/**
+ * 選択テキストの文字コード換算バイト長を計算する（巨大選択時は高速推定）。
+ */
+export function computeSelectedByteLength(text: string, encoding: CharacterEncoding): number {
+  if (!text) return 0;
+  if (encoding === 'UTF-8' || encoding === 'UTF-8-BOM' || encoding === 'CESU-8') {
+    return utf8Encoder.encode(text).byteLength;
+  }
+  if (encoding === 'UTF-16LE' || encoding === 'UTF-16BE') {
+    return text.length * 2;
+  }
+  if (encoding === 'Latin1') {
+    return text.length;
+  }
+  // Shift_JIS / EUC-JP / ISO-2022-JP: ASCII=1, 半角カナ=1(SJIS)/2(EUC), その他=2
+  if (encoding === 'Shift_JIS') {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i++) {
+      const cp = text.charCodeAt(i);
+      bytes += cp <= 0x7f || (cp >= 0xff61 && cp <= 0xff9f) ? 1 : 2;
+    }
+    return bytes;
+  }
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const cp = text.charCodeAt(i);
+    bytes += cp <= 0x7f ? 1 : 2;
+  }
+  return bytes;
 }

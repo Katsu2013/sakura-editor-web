@@ -2,9 +2,9 @@
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
 - 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **324** 名 / **85.5%**、未実装: **55** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **324/385 = 84.2%**）。
-- 残件内訳: A/B 候補 **24** 名（従来 A/B **22** + C2 移行 **2**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **328** 名 / **86.5%**、未実装: **51** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **328/385 = 85.2%**）。
+- 残件内訳: A/B 候補 **20** 名（従来 A/B **19** + C2 移行 **1**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
 - 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
@@ -19,6 +19,7 @@
   - **`SearchStartPos` / `BookmarkView` / `BookmarkPattern` / `FuncListNext` / `FuncListPrev`**: 直前の検索開始位置 (`searchOriginPos`)、ブックマーク行抽出・パターン登録（`SearchEngine.findAllInLine` 経由・ReDoS 対策適用）、アウトライン前後ジャンプ（末尾/先頭で循環）に配線。
   - **Cookie 系（5 API）**: `sakura_macro_cookies_v1` に名前空間分離して永続化（上限: スコープあたり 100 件・値 4,096 文字・合計 65,536 文字）。キーは `[0-9A-Za-z_]+`、`GetCookieNames` はカンマ区切り。同一マクロ内で `SetCookie` / `DeleteCookie` した結果は即座に `GetCookie` へ反映される。
   - **取得・状態系（7 API）**: `LayoutToLogicLineNum` / `LogicToLayoutLineNum`（折り返し桁ベース・1 始まり・範囲外 `0`）、`GetLineAttribute`（`attrType=0/1`: 変更行 `0/1`、`attrType=2`: ブックマーク `0/1`、未対応ビットは推測せず `0`）、`IsShownStatus`、`SetDrawSwitch` / `GetDrawSwitch`（終了・異常終了時に `finally` で描画復帰）、`ChangeInsertSpace`（`insertSpacesForTab` を実更新）。`IsTextSelectingLock` は選択ロック機能自体が未実装のため固定値 `0` を返さず見送り。
+  - **B 群第1弾（`CtrlCodeDialog` / `WindowList` / `RMenu` / `SelectCountMode` 実装済み）**: `CtrlCodeDialog()` は本家 `CDlgCtrlCode` 準拠（`0x00..0x1F`, `0x7F` の 33 種）の遅延ロードダイアログを起動、`WindowList()` は遅延ロード `WindowListDialog` を起動（本家ポップアップではなくダイアログ代替）、`RMenu()` はアクティブペイン（全 6 ペイン）のキャレット位置に既存コンテキストメニューを表示、`SelectCountMode(nMode)` は本家どおり `0`=トグル / `1`=文字数 / `2`=バイト数でステータスバー表示を切り替え永続化（既定 `char`）。
   - **ダイアログ入力・メニュー系（`YesNoBox` / `OkCancelBox` / `InputBox` / `CreateMenu` / `FileOpenDialog` / `FileSaveDialog` / `FolderDialog` 実装済み、`GetSaveFilename` は保存時自動実行マクロ専用）**: `SharedArrayBuffer`（12B ヘッダ + 16KB UTF-8 バッファ）+ `Atomics.wait` による同期往復を実装（ダイアログ待ち中は 5 秒実行タイマーを一時停止、2 分待ち上限、1 マクロ最大 20 回上限）。`YesNoBox`（`IDYES=6` / `IDNO=7`）、`OkCancelBox`（`IDOK=1` / `IDCANCEL=2`）、`InputBox`（OK 時は UTF-8 文字列・文字境界切り詰め最大 4,096 文字/16KB、キャンセル時は `""`、IME 変換中 Enter 誤確定防止）、`CreateMenu`（カンマ区切り・`-`/空文字はセパレータ、1 始まり選択番号／キャンセル時 `0`、`<ContextMenu />` テキスト表示で XSS 防止）。**`GetSaveFilename` は本家仕様（HLP000268）に合わせ、ダイアログを開かず保存時自動実行マクロの実行コンテキスト（`saveFileName`）が設定されている場合のみ保存先ファイル名を返し、通常時は常に `""` を返す（`SharedArrayBuffer` 不要・非対応環境でも例外なし）**。**`FileOpenDialog` / `FileSaveDialog` / `FolderDialog` はブラウザ制約により OS フルパスではなくファイル名／フォルダ名のみを返す Web 版代替**（**`FileSaveDialog` は `showSaveFilePicker()` が戻る前に既存ファイルを 0 バイト化する仕様のため絶対に使用せず、IME 対応 `InputBox` モーダルでファイル名文字列のみ入力させるため実ファイルに一切アクセスしない**。キャンセル時は `""`、フィルタ・初期フォルダ引数は無視、`showDirectoryPicker` 非対応環境では通知して `""`）。本番配信では `public/sw.js`（`sakura-editor-web-v8`）の COOP/COEP ヘッダー付与により動作（自動リロードなし・次回訪問/再読込から有効。非対応環境では固定値を返さず明示エラー）。既知の制限: `COEP: require-corp` 下では `HtmlPreviewDialog` 内の CORP 非対応外部リソースがブロックされる場合あり。
   - **モード切替・設定・UI 系（16 API 実装 / 4 API 見送り）**: `ChgmodINS` / `ChgCharSet`（本文無変換で文字コード・BOM 更新） / `ChgmodEOL`（本家 `EEolType`: `1=CRLF, 2=CR, 3=LF`） / `TypeList` / `ChangeType`（本家 `CSMacroMgr.cpp` L316 `VT_I4` どおり 1 始まりインデックス指定、範囲外は無操作通知） / `OptionType` / `OptionCommon` / `OptionFavorite`（履歴管理ダイアログ） / `SelectFont` / `SetFontSize`（本家どおり `int1` は `1/10pt` 単位で `80..720`［`8..72`pt］へクランプ・直接指定時は段階ステップへ丸めない、`int1=0` 時は `int2` で段階ステップ `[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72]` を相対移動） / `WrapWindowWidth` / `TextWrapMethod`（`0=none, 1=column, 2=window`） / `SetMsgQuoteStr`（`commonSettings.format.quoteString` 更新） / `ToggleKeyHelpSearch` / `CommandList` / `About` を配線。`SelectCountMode`（切替機能未実装）・`RMenu` / `Complete`（状態が `EditorView` 内部閉じ込め）・`CascadeWin`（単一ブラウザウィンドウで再現不可）は見送り。
   - **文字コード変換・デコード・クリップボード形式・矩形貼り付け系（18 API 実装 / 2 API 見送り）**: `*toSJIS` / `SJISto*` 9 API は既存 `CharEncoding` を再利用して**選択範囲のみ**を Latin1 バイト列経由で再解釈（**未選択時は誤変換防止のため無操作＋ステータス通知**、`SJIStoUTF8` ↔ `UTF8toSJIS` 等で往復復元可能）。`Base64Decode` / `Uudecode` は本家のファイル保存ではなく選択範囲のインプレース置換（未選択時・不正入力時は本文不変更＋通知・累積増加上限対象）。`CtrlCode`（`1..31`, `127` 挿入）、`CopyColorHtml` / `CopyColorHtmlWithLineNumber`（HTML エスケープ必須）、`CopyKeyBindList`、`PasteBox`（クリップボード読込確認ガード対象・累積上限対象）、`InsBoxText`（累積上限対象）、`InsertFileUsedRecently`（Web 版では `recentFiles` ファイル名履歴の挿入として代替。本家 C++ 実装本文は未照合のため留意）を実装。`CopyTag`（OS フルパス非公開のため見送り）・`CtrlCodeDialog`（専用ダイアログ未実装のため見送り）。
@@ -194,7 +195,7 @@
 | `CopyKeyBindList` | `F_CREATEKEYBINDLIST` | 実装済み |
 | `InsertDate` | `F_INS_DATE` | 実装済み |
 | `InsertTime` | `F_INS_TIME` | 実装済み |
-| `CtrlCodeDialog` | `F_CTRL_CODE_DIALOG` | 未実装 |
+| `CtrlCodeDialog` | `F_CTRL_CODE_DIALOG` | 実装済み |
 | `CtrlCode` | `F_CTRL_CODE` | 実装済み |
 | `InsertFileUsedRecently` | `F_INS_FILE_USED_RECENTLY` | 実装済み |
 | `InsertFolderUsedRecently` | `F_INS_FOLDER_USED_RECENTLY` | 未実装 |
@@ -275,10 +276,10 @@
 | `OptionFavorite` | `F_FAVORITE` | 実装済み |
 | `SetMsgQuoteStr` | `F_SET_QUOTESTRING` | 実装済み |
 | `TextWrapMethod` | `F_TEXTWRAPMETHOD` | 実装済み |
-| `SelectCountMode` | `F_SELECT_COUNT_MODE` | 未実装 |
+| `SelectCountMode` | `F_SELECT_COUNT_MODE` | 実装済み |
 | `ExecCommand` | `F_EXECMD` | C3(方針判断が必要): 外部コマンド実行（OSシェル非対応・内蔵コマンド限定方針要検討） |
 | `ExecCommandDialog` | `F_EXECMD_DIALOG` | C3(方針判断が必要): 外部コマンドダイアログ起動（セキュリティ方針要検討） |
-| `RMenu` | `F_MENU_RBUTTON` | 未実装 |
+| `RMenu` | `F_MENU_RBUTTON` | 実装済み |
 | `CustMenu1` | `F_CUSTMENU_1` | 実装済み |
 | `CustMenu2` | `F_CUSTMENU_2` | 実装済み |
 | `CustMenu3` | `F_CUSTMENU_3` | 実装済み |
@@ -316,7 +317,7 @@
 | `TileWinH` | `F_TILE_H` | 未実装 |
 | `NextWindow` | `F_NEXTWINDOW` | 実装済み |
 | `PrevWindow` | `F_PREVWINDOW` | 実装済み |
-| `WindowList` | `F_WINLIST` | 未実装(C2移行: ホスト配線/アプリ内代替可能) |
+| `WindowList` | `F_WINLIST` | 実装済み |
 | `MaximizeV` | `F_MAXIMIZE_V` | C1(本当に不可能): OSウィンドウ縦最大化はブラウザ仕様上不可 |
 | `MaximizeH` | `F_MAXIMIZE_H` | C1(本当に不可能): OSウィンドウ横最大化はブラウザ仕様上不可 |
 | `MinimizeAll` | `F_MINIMIZE_ALL` | C1(本当に不可能): 全OSウィンドウ最小化はブラウザ仕様上不可 |

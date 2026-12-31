@@ -139,4 +139,11 @@ describe('SettingsValidator', () => {
     expect(typeItem!.lineCommentColumn2).toBe(-1);
     expect(typeItem!.lineCommentColumn3).toBe(10240);
   });
+
+  it('validates statusbar.selectCountMode and falls back safely on invalid saved values', () => {
+    expect(sanitizeCommonSettings({}).statusbar.selectCountMode).toBe('char');
+    expect(sanitizeCommonSettings({ statusbar: { selectCountMode: 'byte' } }).statusbar.selectCountMode).toBe('byte');
+    expect(sanitizeCommonSettings({ statusbar: { selectCountMode: 'corrupted' } }).statusbar.selectCountMode).toBe('char');
+    expect(sanitizeCommonSettings({ statusbar: { selectCountMode: 123 } }).statusbar.selectCountMode).toBe('char');
+  });
 });

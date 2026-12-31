@@ -492,6 +492,7 @@ export function sanitizeCommonSettings(
       widthCharCount: asNumber(sb.widthCharCount, def.statusbar.widthCharCount, 40, 500),
       widthEncoding: asNumber(sb.widthEncoding, def.statusbar.widthEncoding, 40, 500),
       widthLineEnding: asNumber(sb.widthLineEnding, def.statusbar.widthLineEnding, 30, 500),
+      selectCountMode: asEnum(sb.selectCountMode, ['char', 'byte'] as const, def.statusbar.selectCountMode ?? 'char'),
     },
     edit: {
       enableBoxSelect: asBool(ed.enableBoxSelect, def.edit.enableBoxSelect),

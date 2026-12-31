@@ -56,7 +56,7 @@ HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input
   * 縦2分割、横2分割、4象限分割（Quad Split）、分割解除
 * **設定保持 & 互換性**:
   * `localStorage` 設定保存（スキーマ検証・破損時フォールバック付き）
-  * 本家形式の設定インポート / エクスポート（`sakura.ini` / タイプ別 `.ini` / `.col` / `.rkw` / `.kwd` / `.rule` / `.khp` / `.key` / `.mnu`、JSON 設定入出力は廃止済み）。ただし本家の全設定キー・全機能コード（機能コード表 307 件中 本家 `v2.4.3` 一致 295 件・Web版独自 12 件／本家 `Funccode_x.hsrc` `30000..32767` 実コマンド 361 件［範囲マーカー 5 件込み 366 件］、コマンド一覧 `ALL_COMMANDS` 306 件・実行ディスパッチ 282 グループ・case ラベル 340・双方向差分 0 件。詳細は `docs/command-compatibility.md`）を網羅しているわけではありません。
+  * 本家形式の設定インポート / エクスポート（`sakura.ini` / タイプ別 `.ini` / `.col` / `.rkw` / `.kwd` / `.rule` / `.khp` / `.key` / `.mnu`、JSON 設定入出力は廃止済み）。ただし本家の全設定キー・全機能コード（機能コード表 311 件中 本家 `v2.4.3` 一致 299 件・Web版独自 12 件／本家 `Funccode_x.hsrc` `30000..32767` 実コマンド 361 件［範囲マーカー 5 件込み 366 件］、コマンド一覧 `ALL_COMMANDS` 310 件・実行ディスパッチ 286 グループ・case ラベル 344・双方向差分 0 件。詳細は `docs/command-compatibility.md`）を網羅しているわけではありません。
   * 文字コードは `Shift_JIS` / `EUC-JP` / `ISO-2022-JP` / `UTF-8` / `UTF-8-BOM` / `UTF-16LE` / `UTF-16BE` / `CESU-8` / `Latin1` に対応。**`UTF-7` は非対応**（ブラウザ標準 API および `encoding-japanese` が非対応であること、また過去の XSS 等のセキュリティ上の制約があるため）。
 
 ---
@@ -69,7 +69,7 @@ HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input
   * 純粋なコマンド列（`.mac` の `S_InsText` / `Editor.Down` 等）は `eval` / `Function` を使わず安全に解釈実行します。
   * 任意の JavaScript 構文を含むマクロは、別オリジン隔離された `sandbox="allow-scripts"` iframe（`allow-same-origin` 無効）＋ CSP（`default-src 'none'; connect-src 'none'`）＋ Web Worker 内でタイムアウト（5秒）・操作回数上限（10,000回）・挿入文字数上限（1回10万文字／合計100万文字）付きで実行され、アプリの `localStorage` や外部ネットワークにはアクセスできません。
   * 外部設定 JSON インポート時にはマクロ登録を自動取り込みせず除外し、登録済み・外部マクロの実行前には確認ダイアログを表示します。
-  * マクロ API は主要コマンドのみ対応しており（本家 `v2.4.3` `CSMacroMgr.cpp` の有効定義のうち英字・`_` 始まり 379 名中 同名実装 324 名 / 85.5%、未実装 55 名［うち A/B 候補 24・C1 不可能 25・C3 方針判断必要 6］。数字始まり 6 名を含めた 385 名基準では 84.2%。`PrintDialog` は本家 `CSMacroMgr.cpp` L70 コメントアウトのため集計外の互換別名。`YesNoBox` / `OkCancelBox` / `InputBox` / `CreateMenu` / `FileOpenDialog` / `FileSaveDialog` / `FolderDialog` は `public/sw.js`（`v8`）の COOP/COEP ヘッダー付与により本番配信でも動作する `SharedArrayBuffer` 同期実装［編集内容保護のため自動リロードは行わず、初回訪問後の再読み込み／次回訪問から有効。非対応環境では明示エラー。`FileSaveDialog` は `showSaveFilePicker()` を使わず IME 対応入力モーダルでファイル名のみ返却し実ファイルに一切触れない。`GetSaveFilename` は本家仕様どおり保存時自動実行マクロ専用で通常時は常に `""` を返す］。なお `COEP: require-corp` 下では `HtmlPreviewDialog` 内の CORP 非対応外部リソースがブロックされる場合あり。一覧は `docs/macro-api-compatibility.md`）、本家の全コマンドを網羅しているわけではありません。
+  * マクロ API は主要コマンドのみ対応しており（本家 `v2.4.3` `CSMacroMgr.cpp` の有効定義のうち英字・`_` 始まり 379 名中 同名実装 328 名 / 86.5%、未実装 51 名［うち A/B 候補 20・C1 不可能 25・C3 方針判断必要 6］。数字始まり 6 名を含めた 385 名基準では 85.2%。`PrintDialog` は本家 `CSMacroMgr.cpp` L70 コメントアウトのため集計外の互換別名。`YesNoBox` / `OkCancelBox` / `InputBox` / `CreateMenu` / `FileOpenDialog` / `FileSaveDialog` / `FolderDialog` は `public/sw.js`（`v8`）の COOP/COEP ヘッダー付与により本番配信でも動作する `SharedArrayBuffer` 同期実装［編集内容保護のため自動リロードは行わず、初回訪問後の再読み込み／次回訪問から有効。非対応環境では明示エラー。`FileSaveDialog` は `showSaveFilePicker()` を使わず IME 対応入力モーダルでファイル名のみ返却し実ファイルに一切触れない。`GetSaveFilename` は本家仕様どおり保存時自動実行マクロ専用で通常時は常に `""` を返す］。なお `COEP: require-corp` 下では `HtmlPreviewDialog` 内の CORP 非対応外部リソースがブロックされる場合あり。一覧は `docs/macro-api-compatibility.md`）、本家の全コマンドを網羅しているわけではありません。
 * **外部コマンド実行ダイアログ**:
   * ブラウザ上では OS シェルコマンドや任意 JavaScript を実行せず、内蔵ユーティリティ（`echo`, `date`, `iso`, `uuid`, `json`, `base64`/`unbase64`, `urlencode`/`urldecode`）および安全な算術式パーサー（`eval` / `Function` 不使用）のみ評価します。
 * **HTMLブラウズ（Ctrl+B）**:

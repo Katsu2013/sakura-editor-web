@@ -348,4 +348,10 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'option-tab', category: '設定', name: '共通設定『タブ』', shortcut: '', description: '共通設定ダイアログのタブタブを開きます。' },
   { id: 'option-statusbar', category: '設定', name: '共通設定『ステータスバー』', shortcut: '', description: '共通設定ダイアログのステータスバータブを開きます。' },
   { id: 'option-mainmenu', category: '設定', name: '共通設定『メインメニュー』', shortcut: '', description: '共通設定ダイアログのメインメニュータブを開きます。' },
+
+  // B群第1弾（機能新規実装 4 件）
+  { id: 'ctrl-code-dialog', category: '編集', name: 'コントロールコードの入力(ダイアログ)', shortcut: '', description: '制御文字（0x00〜0x1F, 0x7F）の一覧から選んでカーソル位置へ挿入します。' },
+  { id: 'select-count-mode', category: '設定', name: '文字カウント方式の切替 (文字数／バイト数)', shortcut: '', description: 'ステータスバーの選択文字数表示を文字数単位／バイト数単位で切り替えます。' },
+  { id: 'dlg-win-list', category: 'ウィンドウ', name: 'ウィンドウ一覧ダイアログ', shortcut: '', description: '開いているタブの一覧ダイアログを開き、選択したタブへ切り替えます。' },
+  { id: 'menu-rbutton', category: 'ウィンドウ', name: '右クリックメニュー', shortcut: '', description: '現在カーソル位置にエディタのコンテキストメニューを表示します。' },
 ];

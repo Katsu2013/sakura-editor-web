@@ -16,6 +16,7 @@ export interface StatusBarConfig {
   widthCharCount?: number;
   widthEncoding?: number;
   widthLineEnding?: number;
+  selectCountMode?: 'char' | 'byte';
 }
 
 interface StatusBarProps {
@@ -25,6 +26,7 @@ interface StatusBarProps {
   lineNumberType?: 'logical' | 'visual';
   totalLines: number;
   selectedChars: number;
+  selectedBytes?: number;
   selectedLines: number;
   encoding: CharacterEncoding;
   lineEnding: LineEnding;
@@ -51,6 +53,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   lineNumberType = 'logical',
   totalLines,
   selectedChars,
+  selectedBytes,
   selectedLines,
   encoding,
   lineEnding,
@@ -114,7 +117,9 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       >
         {statusMessage ||
           (showCharCount && selectedChars > 0
-            ? `選択中: ${selectedChars}文字 (${selectedLines}行)`
+            ? config.selectCountMode === 'byte'
+              ? `選択中: ${selectedBytes ?? selectedChars}バイト (${selectedLines}行)`
+              : `選択中: ${selectedChars}文字 (${selectedLines}行)`
             : totalLines > 1
             ? `総行数: ${totalLines}行`
             : '')}

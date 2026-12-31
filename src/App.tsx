@@ -18,6 +18,7 @@ import {
   computeNextParagraphCursor,
   computePageStepLines,
   computePrevParagraphCursor,
+  computeSelectedByteLength,
   computeTargetLineRange,
   computeUnindentSpaceRemovals,
   computeWordLeftCursor,
@@ -32,6 +33,7 @@ import {
   getWordRangeAtCursor,
   isActionableCustMenu,
   parseCustMenuCommandIndex,
+  resolveSelectCountMode,
   stepFontSizePt,
 } from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
@@ -100,6 +102,8 @@ const PrintPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/Prin
 const CommandListDialog = React.lazy(() => import('./ui/components/Dialogs/CommandListDialog').then((m) => ({ default: m.CommandListDialog })));
 const FontDialog = React.lazy(() => import('./ui/components/Dialogs/FontDialog').then((m) => ({ default: m.FontDialog })));
 const HtmlPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/HtmlPreviewDialog').then((m) => ({ default: m.HtmlPreviewDialog })));
+const CtrlCodeDialog = React.lazy(() => import('./ui/components/Dialogs/CtrlCodeDialog').then((m) => ({ default: m.CtrlCodeDialog })));
+const WindowListDialog = React.lazy(() => import('./ui/components/Dialogs/WindowListDialog').then((m) => ({ default: m.WindowListDialog })));
 import { FileHandleStore } from './core/platform/FileHandleStore';
 import { IncrementalSearchBar } from './ui/components/IncrementalSearchBar';
 import { FileTreePanel } from './ui/components/FileTreePanel';
@@ -587,6 +591,8 @@ export const App: React.FC = () => {
   const [isEncodingOpen, setIsEncodingOpen] = useState(false);
   const [isSaveAsOpen, setIsSaveAsOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [isCtrlCodeOpen, setIsCtrlCodeOpen] = useState(false);
+  const [isWindowListOpen, setIsWindowListOpen] = useState(false);
   const [isDiffOpen, setIsDiffOpen] = useState(false);
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isNumberingOpen, setIsNumberingOpen] = useState(false);
@@ -4834,6 +4840,35 @@ export const App: React.FC = () => {
         case 'About':
           setIsAboutOpen(true);
           break;
+        case 'CtrlCodeDialog':
+          setIsCtrlCodeOpen(true);
+          break;
+        case 'WindowList':
+          setIsWindowListOpen(true);
+          break;
+        case 'RMenu':
+          window.dispatchEvent(new Event('sakura-trigger-context-menu'));
+          break;
+        case 'SelectCountMode': {
+          const curMode = commonSettings.statusbar.selectCountMode ?? 'char';
+          const nextMode = resolveSelectCountMode(curMode, action.mode);
+          setCommonSettings((prev) => {
+            const updated = {
+              ...prev,
+              statusbar: { ...prev.statusbar, selectCountMode: nextMode },
+            };
+            try {
+              localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          showStatusNotification(
+            nextMode === 'byte'
+              ? '文字カウント方式: バイト数表示に切り替えました。'
+              : '文字カウント方式: 文字数表示に切り替えました。'
+          );
+          break;
+        }
       }
     };
   });
@@ -5586,6 +5621,39 @@ export const App: React.FC = () => {
         }
         break;
       }
+      case 'ctrl-code-dialog':
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        setIsCtrlCodeOpen(true);
+        break;
+      case 'select-count-mode': {
+        const curMode = commonSettings.statusbar.selectCountMode ?? 'char';
+        const nextMode = resolveSelectCountMode(curMode, 0);
+        setCommonSettings((prev) => {
+          const updated = {
+            ...prev,
+            statusbar: { ...prev.statusbar, selectCountMode: nextMode },
+          };
+          try {
+            localStorage.setItem('sakura_common_settings', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        showStatusNotification(
+          nextMode === 'byte'
+            ? '文字カウント方式: バイト数表示に切り替えました。'
+            : '文字カウント方式: 文字数表示に切り替えました。'
+        );
+        break;
+      }
+      case 'dlg-win-list':
+        setIsWindowListOpen(true);
+        break;
+      case 'menu-rbutton':
+        window.dispatchEvent(new Event('sakura-trigger-context-menu'));
+        break;
       case 'ins-num':
         if (currentDoc.isReadOnly) {
           showStatusNotification('ビューモード（読み取り専用）のため編集できません');
@@ -6676,6 +6744,8 @@ export const App: React.FC = () => {
         if (isExternalToolOpen) { setIsExternalToolOpen(false); restoreEditorFocus(); break; }
         if (isCommandListOpen) { setIsCommandListOpen(false); restoreEditorFocus(); break; }
         if (isAboutOpen) { setIsAboutOpen(false); restoreEditorFocus(); break; }
+        if (isCtrlCodeOpen) { setIsCtrlCodeOpen(false); restoreEditorFocus(); break; }
+        if (isWindowListOpen) { setIsWindowListOpen(false); restoreEditorFocus(); break; }
         if (isBrowsePreviewOpen) { setIsBrowsePreviewOpen(false); restoreEditorFocus(); break; }
         if (isIncSearchOpen) setIsIncSearchOpen(false);
         if (searchHighlight) setSearchHighlight(null);
@@ -8577,6 +8647,14 @@ export const App: React.FC = () => {
           visualCol={visualCol}
           totalLines={currentDoc.buffer.getLineCount()}
           selectedChars={selectedInfo.chars}
+          selectedBytes={
+            commonSettings.statusbar.selectCountMode === 'byte' && activeSelection
+              ? computeSelectedByteLength(
+                  currentDoc.buffer.getTextInRange(activeSelection, activeTypeSetting.wrapConfig.tabSize || 4),
+                  currentDoc.encoding
+                )
+              : undefined
+          }
           selectedLines={selectedInfo.lines}
           encoding={currentDoc.encoding}
           lineEnding={currentDoc.lineEnding}
@@ -9064,6 +9142,42 @@ export const App: React.FC = () => {
 
           {isAboutOpen && (
             <AboutDialog isOpen={isAboutOpen} onClose={() => { setIsAboutOpen(false); restoreEditorFocus(); }} />
+          )}
+          {isCtrlCodeOpen && (
+            <CtrlCodeDialog
+              isOpen={isCtrlCodeOpen}
+              onClose={() => { setIsCtrlCodeOpen(false); restoreEditorFocus(); }}
+              onInsert={(code) => {
+                if (currentDoc.isReadOnly) {
+                  showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+                  return;
+                }
+                pushUndoState();
+                const ch = String.fromCharCode(code);
+                const newPos = currentDoc.buffer.insert(activeCursor, ch);
+                setActivePaneState({ cursor: newPos, selection: null, isModified: true });
+                if (isRecordingMacro) macroRecorderRef.current.record(`S_CtrlCode(${code});`);
+              }}
+            />
+          )}
+          {isWindowListOpen && (
+            <WindowListDialog
+              isOpen={isWindowListOpen}
+              tabs={tabs.map((t) => ({
+                id: t.id,
+                title: t.title,
+                isModified: t.isModified,
+                isReadOnly: t.isReadOnly,
+                encoding: t.encoding,
+                lineCount: t.buffer.getLineCount(),
+              }))}
+              activeTabId={activeTabId}
+              onClose={() => { setIsWindowListOpen(false); restoreEditorFocus(); }}
+              onSelectTab={(tabId) => {
+                setActiveTabId(tabId);
+                restoreEditorFocus();
+              }}
+            />
           )}
 
           {isBrowsePreviewOpen && (

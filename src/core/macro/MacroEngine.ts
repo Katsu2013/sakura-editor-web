@@ -119,7 +119,11 @@ export type MacroModeAction =
   | { type: 'SetMsgQuoteStr'; quote: string }
   | { type: 'ToggleKeyHelpSearch'; mode?: number }
   | { type: 'CommandList' }
-  | { type: 'About' };
+  | { type: 'About' }
+  | { type: 'CtrlCodeDialog' }
+  | { type: 'WindowList' }
+  | { type: 'RMenu' }
+  | { type: 'SelectCountMode'; mode: number };
 
 export type MacroCodeCnvType =
   | 'AutoToSJIS'
@@ -464,6 +468,10 @@ export type MacroOp =
   | { type: 'ToggleKeyHelpSearch'; mode?: number }
   | { type: 'CommandList' }
   | { type: 'About' }
+  | { type: 'CtrlCodeDialog' }
+  | { type: 'WindowList' }
+  | { type: 'RMenu' }
+  | { type: 'SelectCountMode'; mode: number }
   | { type: 'AutoToSJIS' }
   | { type: 'JIStoSJIS' }
   | { type: 'EUCtoSJIS' }
@@ -736,6 +744,9 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'WrapWindowWidth',
   'CommandList',
   'About',
+  'CtrlCodeDialog',
+  'WindowList',
+  'RMenu',
   'AutoToSJIS',
   'JIStoSJIS',
   'EUCtoSJIS',
@@ -1237,6 +1248,9 @@ export function validateMacroOps(
     } else if (type === 'ToggleKeyHelpSearch') {
       const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : undefined;
       validated.push({ type: 'ToggleKeyHelpSearch', mode });
+    } else if (type === 'SelectCountMode') {
+      const mode = typeof op.mode === 'number' && Number.isFinite(op.mode) ? Math.floor(op.mode) : 0;
+      validated.push({ type: 'SelectCountMode', mode });
     } else if (type === 'CtrlCode') {
       const code = typeof op.code === 'number' && Number.isFinite(op.code) ? Math.floor(op.code) : -1;
       validated.push({ type: 'CtrlCode', code });
@@ -2491,7 +2505,11 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'SetMsgQuoteStr':
       case 'ToggleKeyHelpSearch':
       case 'CommandList':
-      case 'About': {
+      case 'About':
+      case 'CtrlCodeDialog':
+      case 'WindowList':
+      case 'RMenu':
+      case 'SelectCountMode': {
         context.onModeAction?.(op);
         break;
       }
@@ -4822,6 +4840,21 @@ export function buildMacroWorkerSource(): string {
       About: function () {
         pushOp({ type: 'About' });
       },
+      CtrlCodeDialog: function () {
+        pushOp({ type: 'CtrlCodeDialog' });
+      },
+      WindowList: function () {
+        pushOp({ type: 'WindowList' });
+      },
+      RMenu: function () {
+        pushOp({ type: 'RMenu' });
+      },
+      SelectCountMode: function (mode) {
+        pushOp({
+          type: 'SelectCountMode',
+          mode: mode === undefined ? 0 : Math.floor(Number(mode))
+        });
+      },
       AutoToSJIS: function () {
         pushOp({ type: 'AutoToSJIS' });
       },
@@ -5536,7 +5569,7 @@ export function buildMacroWorkerSource(): string {
     'ChgmodINS', 'ChgCharSet', 'ChgmodEOL', 'TypeList', 'ChangeType',
     'OptionType', 'OptionCommon', 'OptionFavorite', 'SelectFont', 'SetFontSize',
     'WrapWindowWidth', 'TextWrapMethod', 'SetMsgQuoteStr', 'ToggleKeyHelpSearch',
-    'CommandList', 'About',
+    'CommandList', 'About', 'CtrlCodeDialog', 'WindowList', 'RMenu', 'SelectCountMode',
     'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS', 'CodeCnvUNICODEBEtoSJIS',
     'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
     'Base64Decode', 'Uudecode', 'CtrlCode',
