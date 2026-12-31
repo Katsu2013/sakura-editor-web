@@ -1,5 +1,5 @@
 import type { TextBuffer } from '../buffer/TextBuffer';
-import type { Position } from '../buffer/types';
+import { lineEndingLength, lineEndingToString, type Position } from '../buffer/types';
 
 export interface SearchOptions {
   query: string;
@@ -687,7 +687,7 @@ export class SearchEngine {
 
     for (let l = 0; l < lineCount; l++) {
       const lineLen = buffer.getLine(l).length;
-      const endingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
+      const endingLen = lineEndingLength(buffer.getLineEnding(l));
       const nextOffset = curOffset + lineLen + endingLen;
 
       if (startLine === -1 && matchOffset >= curOffset && matchOffset <= curOffset + lineLen) {
@@ -735,7 +735,7 @@ export class SearchEngine {
     const lineCount = buffer.getLineCount();
     const clampedLine = Math.max(0, Math.min(fromPos.line, Math.max(0, lineCount - 1)));
     for (let l = 0; l < clampedLine; l++) {
-      const lineEndingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
+      const lineEndingLen = lineEndingLength(buffer.getLineEnding(l));
       fromOffset += buffer.getLine(l).length + lineEndingLen;
     }
     const clampedCol = Math.max(0, Math.min(fromPos.column, buffer.getLine(clampedLine).length));
@@ -785,7 +785,7 @@ export class SearchEngine {
     const lineCount = buffer.getLineCount();
     const clampedLine = Math.max(0, Math.min(fromPos.line, Math.max(0, lineCount - 1)));
     for (let l = 0; l < clampedLine; l++) {
-      const lineEndingLen = buffer.getLineEnding(l) === 'CRLF' ? 2 : 1;
+      const lineEndingLen = lineEndingLength(buffer.getLineEnding(l));
       fromOffset += buffer.getLine(l).length + lineEndingLen;
     }
     const clampedCol = Math.max(0, Math.min(fromPos.column, buffer.getLine(clampedLine).length));
@@ -904,7 +904,7 @@ export class SearchEngine {
 
     const docEol =
       typeof buffer.getDefaultLineEnding === 'function' ? buffer.getDefaultLineEnding() : 'LF';
-    const eolStr = docEol === 'CRLF' ? '\r\n' : docEol === 'CR' ? '\r' : '\n';
+    const eolStr = lineEndingToString(docEol);
     const processedReplaceText = options.isRegex
       ? this.processRegexReplaceText(replaceText, eolStr)
       : replaceText;

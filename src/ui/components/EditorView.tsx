@@ -5,7 +5,7 @@ import { LineMap } from '../../core/layout/LineMap';
 import { CanvasRenderer, type ViewportState } from '../../renderer/CanvasRenderer';
 import { FontMetrics, type FontMetricsInfo } from '../../renderer/FontMetrics';
 import { InputBridge, type InputBridgeHandlers } from '../../input/InputBridge';
-import type { Position, SelectionRange } from '../../core/buffer/types';
+import { lineEndingToString, type Position, type SelectionRange } from '../../core/buffer/types';
 import { SyntaxHighlighter, type SyntaxRule, type DocumentSyntaxStateTracker } from '../../core/syntax/SyntaxHighlighter';
 import type { TypeSettingItem } from '../../core/config/TypeSettingsModel';
 import { BookmarkManager, BracketMatcher } from '../../core/navigation/BookmarkManager';
@@ -1147,10 +1147,10 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       const curSel = selectionRef.current;
       const curPos = cursorRef.current;
       const eolType = curBuffer.getLineEnding(curPos.line);
-      const defaultEol = eolType === 'LF' ? '\n' : eolType === 'CR' ? '\r' : '\r\n';
+      const defaultEol = lineEndingToString(eolType);
       const eolOfLine = (l: number) => {
         const t = curBuffer.getLineEnding(l);
-        return t === 'LF' ? '\n' : t === 'CR' ? '\r' : '\r\n';
+        return lineEndingToString(t);
       };
 
       const totalV = lineMap.getVisualLineCount();
@@ -1651,7 +1651,7 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
         const curPos = cursorRef.current;
         const lineIdx = curPos.line;
         const eolType = curBuffer.getLineEnding(lineIdx);
-        const eol = eolType === 'LF' ? '\n' : eolType === 'CR' ? '\r' : '\r\n';
+        const eol = lineEndingToString(eolType);
         if (copyUnselectedVisualLineRef.current) {
           const vPos = lineMap.logicalToVisual(curPos);
           const span = lineMap.getSpan(vPos.visualLine);
@@ -1681,7 +1681,7 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       if (!curSelection) {
         const lineText = curBuffer.getLine(cutLineIdx);
         const eolType = curBuffer.getLineEnding(cutLineIdx);
-        const eol = eolType === 'LF' ? '\n' : eolType === 'CR' ? '\r' : '\r\n';
+        const eol = lineEndingToString(eolType);
         textToCut = lineText + eol;
       } else {
         textToCut = curBuffer.getTextInRange(curSelection, tabSize);

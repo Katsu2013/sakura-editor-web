@@ -1,4 +1,21 @@
-export type LineEnding = 'CRLF' | 'LF' | 'CR';
+export type LineEnding = 'CRLF' | 'LF' | 'CR' | 'NEL' | 'PS' | 'LS';
+
+export const VALID_LINE_ENDINGS: readonly LineEnding[] = ['CRLF', 'LF', 'CR', 'NEL', 'PS', 'LS'];
+
+export function lineEndingToString(ending: LineEnding): string {
+  switch (ending) {
+    case 'CRLF': return '\r\n';
+    case 'LF': return '\n';
+    case 'CR': return '\r';
+    case 'NEL': return '\u0085';
+    case 'PS': return '\u2029';
+    case 'LS': return '\u2028';
+  }
+}
+
+export function lineEndingLength(ending: LineEnding): number {
+  return ending === 'CRLF' ? 2 : 1;
+}
 
 export type CharacterEncoding =
   | 'UTF-8'

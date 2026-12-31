@@ -952,6 +952,9 @@ function parseIntLiteral(raw: string): number | null {
 function eolStringFor(lineEnding?: LineEnding): string {
   if (lineEnding === 'LF') return '\n';
   if (lineEnding === 'CR') return '\r';
+  if (lineEnding === 'NEL') return '\u0085';
+  if (lineEnding === 'PS') return '\u2029';
+  if (lineEnding === 'LS') return '\u2028';
   return '\r\n';
 }
 
@@ -3214,7 +3217,7 @@ export function buildMacroWorkerSource(): string {
     var lineEndings = [];
     for (var leIdx = 0; leIdx < lines.length - 1; leIdx++) {
       var rawLe = Array.isArray(snapshot.lineEndings) ? snapshot.lineEndings[leIdx] : undefined;
-      lineEndings.push(rawLe === 'LF' || rawLe === 'CR' || rawLe === 'CRLF' ? rawLe : lineEnding);
+      lineEndings.push(rawLe === 'LF' || rawLe === 'CR' || rawLe === 'CRLF' || rawLe === 'NEL' || rawLe === 'PS' || rawLe === 'LS' ? rawLe : lineEnding);
     }
     var encoding = snapshot.encoding || 'Shift_JIS';
     var tabSize = Number(snapshot.tabSize) > 0 ? Math.floor(Number(snapshot.tabSize)) : 4;
@@ -3273,13 +3276,13 @@ export function buildMacroWorkerSource(): string {
       }
       return row;
     }
-    var eol = lineEnding === 'LF' ? '\\n' : lineEnding === 'CR' ? '\\r' : '\\r\\n';
+    var eol = lineEnding === 'LF' ? '\\n' : lineEnding === 'CR' ? '\\r' : lineEnding === 'NEL' ? '\\u0085' : lineEnding === 'PS' ? '\\u2029' : lineEnding === 'LS' ? '\\u2028' : '\\r\\n';
     var clipboard = typeof snapshot.clipboardText === 'string' ? snapshot.clipboardText : '';
     var ops = [];
     var totalInsertedChars = 0;
 
     function eolForCodeLocal(code) {
-      return code === 'LF' ? '\\n' : code === 'CR' ? '\\r' : '\\r\\n';
+      return code === 'LF' ? '\\n' : code === 'CR' ? '\\r' : code === 'NEL' ? '\\u0085' : code === 'PS' ? '\\u2029' : code === 'LS' ? '\\u2028' : '\\r\\n';
     }
 
     function lineEndingAtLocal(idx) {

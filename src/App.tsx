@@ -59,7 +59,7 @@ import {
   confirmEditorFileSize,
   confirmSaveAsBackupBeforePicker,
 } from './core/platform/FileLimits';
-import type { CharacterEncoding, LineEnding, Position, SelectionRange } from './core/buffer/types';
+import { lineEndingLength, lineEndingToString, type CharacterEncoding, type LineEnding, type Position, type SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
 import { TextTransform } from './core/transform/TextTransform';
 import { MacroRecorder, formatSakuraMacroString } from './core/macro/MacroRecorder';
@@ -995,7 +995,7 @@ export const App: React.FC = () => {
       const eCol = Math.max(sCol, Math.min(normEnd.column, len));
       return { chars: eCol - sCol, lines: 1 };
     }
-    const eolLen = (lineIdx: number) => (currentDoc.buffer.getLineEnding(lineIdx) === 'CRLF' ? 2 : 1);
+    const eolLen = (lineIdx: number) => lineEndingLength(currentDoc.buffer.getLineEnding(lineIdx));
     const firstLen = currentDoc.buffer.getLine(sLine).length;
     let chars = Math.max(0, firstLen - Math.min(normStart.column, firstLen)) + eolLen(sLine);
     for (let l = sLine + 1; l < eLine; l++) {
@@ -1176,7 +1176,7 @@ export const App: React.FC = () => {
     if (!cutSel) {
       const curLine = targetBuffer.getLine(cutLineIdx);
       const eolType = targetBuffer.getLineEnding(cutLineIdx);
-      const eol = eolType === 'LF' ? '\n' : eolType === 'CR' ? '\r' : '\r\n';
+      const eol = lineEndingToString(eolType);
       textToCut = curLine + eol;
     } else {
       textToCut = targetBuffer.getTextInRange(cutSel, tabSize);
@@ -1239,7 +1239,7 @@ export const App: React.FC = () => {
       if (commonSettings.edit.copyLineWhenNoSelection === false) return;
       const curLineIdx = activeCursor.line;
       const eolType = currentDoc.buffer.getLineEnding(curLineIdx);
-      const eol = eolType === 'LF' ? '\n' : eolType === 'CR' ? '\r' : '\r\n';
+      const eol = lineEndingToString(eolType);
       const curLine = currentDoc.buffer.getLine(curLineIdx);
       if (activeTypeSetting.wrapConfig.wrapMode === 'column' && activeTypeSetting.wrapConfig.wrapColumn > 0) {
         const eng = new LayoutEngine(activeTypeSetting.wrapConfig);
@@ -1548,10 +1548,10 @@ export const App: React.FC = () => {
     const eVis = lm.logicalToVisual(normEnd);
     const totalV = lm.getVisualLineCount();
     const defaultEol =
-      currentDoc.lineEnding === 'LF' ? '\n' : currentDoc.lineEnding === 'CR' ? '\r' : '\r\n';
+      lineEndingToString(currentDoc.lineEnding);
     const eolOfLine = (l: number) => {
       const t = currentDoc.buffer.getLineEnding(l);
-      return t === 'LF' ? '\n' : t === 'CR' ? '\r' : '\r\n';
+      return lineEndingToString(t);
     };
     const parts: string[] = [];
     for (let r = Math.max(0, sVis.visualLine); r <= Math.min(totalV - 1, eVis.visualLine); r++) {
@@ -3024,7 +3024,7 @@ export const App: React.FC = () => {
     const cppType = typeSettingsList.find((t) => t.id === 'type-cpp');
     const defEncoding = resolveTypeDefaultEncoding(cppType);
     const defEol = resolveTypeDefaultLineEnding(cppType);
-    const eolStr = defEol === 'LF' ? '\n' : defEol === 'CR' ? '\r' : '\r\n';
+    const eolStr = lineEndingToString(defEol);
     const initialBody = isSource
       ? `// ${targetTitle}${eolStr}#pragma once${eolStr}${eolStr}`
       : `#include "${curTitle}"${eolStr}${eolStr}`;
@@ -4089,7 +4089,7 @@ export const App: React.FC = () => {
             selText += lineText.slice(segStart, segEnd);
             if (l < endLine) {
               const eol = currentDoc.buffer.getLineEnding(l);
-              selText += eol === 'LF' ? '\n' : eol === 'CR' ? '\r' : '\r\n';
+              selText += lineEndingToString(eol);
             }
           }
           const startPrefix = startLineText.slice(0, startCol);
@@ -4979,7 +4979,7 @@ export const App: React.FC = () => {
             showStatusNotification('最近使ったファイルの履歴がありません。');
             return;
           }
-          const text = recentFiles.join(currentDoc.lineEnding === 'LF' ? '\n' : currentDoc.lineEnding === 'CR' ? '\r' : '\r\n');
+          const text = recentFiles.join(lineEndingToString(currentDoc.lineEnding));
           currentDoc.buffer.insert(activeCursor, text);
           updateCurrentDoc((d) => ({ ...d, isModified: true }));
         },
@@ -5467,7 +5467,7 @@ export const App: React.FC = () => {
           break;
         }
         pushUndoState();
-        const eol = currentDoc.lineEnding === 'LF' ? '\n' : currentDoc.lineEnding === 'CR' ? '\r' : '\r\n';
+        const eol = lineEndingToString(currentDoc.lineEnding);
         const text = recentFiles.join(eol);
         const newPos = currentDoc.buffer.insert(activeCursor, text);
         setActivePaneState({ cursor: newPos, selection: null, isModified: true });
@@ -6793,6 +6793,15 @@ export const App: React.FC = () => {
       case 'line-ending-cr':
         handleConvertLineEnding('CR');
         break;
+      case 'line-ending-nel':
+        handleSetInputLineEnding('NEL');
+        break;
+      case 'line-ending-ps':
+        handleSetInputLineEnding('PS');
+        break;
+      case 'line-ending-ls':
+        handleSetInputLineEnding('LS');
+        break;
       case 'export-ini': handleExportIni(); break;
       case 'import-ini': handleImportIni(); break;
       case 'win-vsplit':
@@ -7625,6 +7634,24 @@ export const App: React.FC = () => {
               icon: <CrIcon size={16} />,
               checked: currentDoc.lineEnding === 'CR',
               action: () => handleSetInputLineEnding('CR'),
+            },
+            {
+              id: 'line-ending-nel',
+              label: '入力改行コード指定(NEL)',
+              checked: currentDoc.lineEnding === 'NEL',
+              action: () => handleSetInputLineEnding('NEL'),
+            },
+            {
+              id: 'line-ending-ps',
+              label: '入力改行コード指定(PS)',
+              checked: currentDoc.lineEnding === 'PS',
+              action: () => handleSetInputLineEnding('PS'),
+            },
+            {
+              id: 'line-ending-ls',
+              label: '入力改行コード指定(LS)',
+              checked: currentDoc.lineEnding === 'LS',
+              action: () => handleSetInputLineEnding('LS'),
             },
           ],
         },

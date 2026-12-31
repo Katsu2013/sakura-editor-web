@@ -211,6 +211,9 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
               <option value="CRLF">CRLF (Windows標準 \r\n)</option>
               <option value="LF">LF (UNIX / macOS標準 \n)</option>
               <option value="CR">CR (Classic Mac \r)</option>
+              <option value="NEL">NEL (U+0085)</option>
+              <option value="PS">PS (U+2029)</option>
+              <option value="LS">LS (U+2028)</option>
             </select>
           </div>
 

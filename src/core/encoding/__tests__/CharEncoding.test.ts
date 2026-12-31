@@ -280,4 +280,64 @@ describe('CharEncoding', () => {
     expect(CharEncoding.convertCodeText(CharEncoding.convertCodeText(sample, 'SJIStoJIS'), 'JIStoSJIS')).toBe(sample);
     expect(CharEncoding.convertCodeText(CharEncoding.convertCodeText(sample, 'SJIStoUTF8'), 'AutoToSJIS')).toBe(sample);
   });
+
+  it('round-trips NEL/PS/LS byte-exactly on Unicode encodings and flags lossy non-Unicode encodings', () => {
+    const cases: Array<{ eol: 'NEL' | 'PS' | 'LS'; ch: string; utf8: number[]; utf16le: number[]; utf16be: number[] }> = [
+      { eol: 'NEL', ch: '\u0085', utf8: [0xc2, 0x85], utf16le: [0x85, 0x00], utf16be: [0x00, 0x85] },
+      { eol: 'PS', ch: '\u2029', utf8: [0xe2, 0x80, 0xa9], utf16le: [0x29, 0x20], utf16be: [0x20, 0x29] },
+      { eol: 'LS', ch: '\u2028', utf8: [0xe2, 0x80, 0xa8], utf16le: [0x28, 0x20], utf16be: [0x20, 0x28] },
+    ];
+
+    for (const c of cases) {
+      const text = `A${c.ch}B`;
+
+      const u8 = CharEncoding.encode(text, 'UTF-8');
+      expect(Array.from(u8)).toEqual([0x41, ...c.utf8, 0x42]);
+      const decU8 = CharEncoding.decodeWithEncoding(u8, 'UTF-8');
+      expect(decU8.text).toBe(text);
+      expect(decU8.lineEnding).toBe(c.eol);
+
+      const u8b = CharEncoding.encode(text, 'UTF-8-BOM');
+      expect(Array.from(u8b)).toEqual([0xef, 0xbb, 0xbf, 0x41, ...c.utf8, 0x42]);
+      const decU8b = CharEncoding.decodeWithEncoding(u8b, 'UTF-8-BOM');
+      expect(decU8b.text).toBe(text);
+      expect(decU8b.lineEnding).toBe(c.eol);
+
+      const u16le = CharEncoding.encode(text, 'UTF-16LE', { bom: true });
+      expect(Array.from(u16le)).toEqual([0xff, 0xfe, 0x41, 0x00, ...c.utf16le, 0x42, 0x00]);
+      const decLe = CharEncoding.decodeWithEncoding(u16le, 'UTF-16LE');
+      expect(decLe.text).toBe(text);
+      expect(decLe.lineEnding).toBe(c.eol);
+
+      const u16be = CharEncoding.encode(text, 'UTF-16BE', { bom: true });
+      expect(Array.from(u16be)).toEqual([0xfe, 0xff, 0x00, 0x41, ...c.utf16be, 0x00, 0x42]);
+      const decBe = CharEncoding.decodeWithEncoding(u16be, 'UTF-16BE');
+      expect(decBe.text).toBe(text);
+      expect(decBe.lineEnding).toBe(c.eol);
+
+      const cesu = CharEncoding.encode(text, 'CESU-8');
+      expect(Array.from(cesu)).toEqual([0x41, ...c.utf8, 0x42]);
+      const decCesu = CharEncoding.decodeWithEncoding(cesu, 'CESU-8');
+      expect(decCesu.text).toBe(text);
+      expect(decCesu.lineEnding).toBe(c.eol);
+
+      // Japanese non-Unicode encodings cannot represent NEL/PS/LS and MUST be flagged lossy
+      expect(CharEncoding.checkLosslessEncoding(text, 'Shift_JIS').lossless).toBe(false);
+      expect(CharEncoding.checkLosslessEncoding(text, 'EUC-JP').lossless).toBe(false);
+      expect(CharEncoding.checkLosslessEncoding(text, 'ISO-2022-JP').lossless).toBe(false);
+    }
+
+    // Latin1: NEL (U+0085) is 0x85 lossless, whereas PS/LS (>0xFF) must be flagged lossy
+    const nelLatin = CharEncoding.encode('A\u0085B', 'Latin1');
+    expect(Array.from(nelLatin)).toEqual([0x41, 0x85, 0x42]);
+    expect(CharEncoding.decodeWithEncoding(nelLatin, 'Latin1').lineEnding).toBe('NEL');
+    expect(CharEncoding.checkLosslessEncoding('A\u0085B', 'Latin1').lossless).toBe(true);
+    expect(CharEncoding.checkLosslessEncoding('A\u2029B', 'Latin1').lossless).toBe(false);
+    expect(CharEncoding.checkLosslessEncoding('A\u2028B', 'Latin1').lossless).toBe(false);
+
+    // Regression: standard CRLF/LF/CR detection unchanged
+    expect(CharEncoding.decodeWithEncoding(CharEncoding.encode('a\r\nb', 'UTF-8'), 'UTF-8').lineEnding).toBe('CRLF');
+    expect(CharEncoding.decodeWithEncoding(CharEncoding.encode('a\nb', 'UTF-8'), 'UTF-8').lineEnding).toBe('LF');
+    expect(CharEncoding.decodeWithEncoding(CharEncoding.encode('a\rb', 'UTF-8'), 'UTF-8').lineEnding).toBe('CR');
+  });
 });

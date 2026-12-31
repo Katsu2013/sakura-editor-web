@@ -1,4 +1,4 @@
-import type { CharacterEncoding, LineEnding, Position } from '../buffer/types';
+import { VALID_LINE_ENDINGS as ALL_LINE_ENDINGS, type CharacterEncoding, type LineEnding, type Position } from '../buffer/types';
 
 /**
  * SessionStore: IndexedDB を使って画面上で編集中の全タブ・ファイル内容・カーソル位置・
@@ -114,7 +114,7 @@ const VALID_ENCODINGS = new Set<CharacterEncoding>([
   'UTF-16BE',
 ]);
 
-const VALID_LINE_ENDINGS = new Set<LineEnding>(['CRLF', 'LF', 'CR']);
+const VALID_LINE_ENDINGS = new Set<LineEnding>(ALL_LINE_ENDINGS);
 const VALID_SPLIT_MODES = new Set(['none', 'vertical', 'horizontal', 'quad'] as const);
 
 const DEFAULT_FACTORY_KEY = {};

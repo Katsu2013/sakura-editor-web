@@ -99,6 +99,9 @@ export const SAKURA_FUNCTION_TABLE: ReadonlyArray<SakuraFunctionEntry> = [
   { webId: 'line-ending-crlf', code: 31081, enumName: 'F_CHGMOD_EOL_CRLF', macroName: 'ChgmodEOL_CRLF', defaultLabel: '入力改行コード指定(CRLF)' },
   { webId: 'line-ending-lf', code: 31082, enumName: 'F_CHGMOD_EOL_LF', macroName: 'ChgmodEOL_LF', defaultLabel: '入力改行コード指定(LF)' },
   { webId: 'line-ending-cr', code: 31083, enumName: 'F_CHGMOD_EOL_CR', macroName: 'ChgmodEOL_CR', defaultLabel: '入力改行コード指定(CR)' },
+  { webId: 'line-ending-nel', code: 31084, enumName: 'F_CHGMOD_EOL_NEL', macroName: 'ChgmodEOL_NEL', defaultLabel: '入力改行コード指定(NEL)' },
+  { webId: 'line-ending-ps', code: 31085, enumName: 'F_CHGMOD_EOL_PS', macroName: 'ChgmodEOL_PS', defaultLabel: '入力改行コード指定(PS)' },
+  { webId: 'line-ending-ls', code: 31086, enumName: 'F_CHGMOD_EOL_LS', macroName: 'ChgmodEOL_LS', defaultLabel: '入力改行コード指定(LS)' },
 
   // カーソル移動・選択系 (303xx / 304xx)
   { webId: 'go-top', aliases: ['mv-top'], code: 30350, enumName: 'F_GOFILETOP', macroName: 'GoFileTop', defaultLabel: 'ファイルの先頭に移動' },

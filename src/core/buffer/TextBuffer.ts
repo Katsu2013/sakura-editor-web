@@ -1,4 +1,4 @@
-import type { LineEnding, Position, SelectionRange } from './types';
+import { lineEndingToString, type LineEnding, type Position, type SelectionRange } from './types';
 import { getCharWidth } from '../layout/LayoutEngine';
 
 export interface LineChangeState {
@@ -316,6 +316,21 @@ export class TextBuffer {
         endings.push('LF');
         i += 1;
         lineStart = i;
+      } else if (code === 0x0085) { // NEL
+        lines.push(text.slice(lineStart, i));
+        endings.push('NEL');
+        i += 1;
+        lineStart = i;
+      } else if (code === 0x2028) { // LS
+        lines.push(text.slice(lineStart, i));
+        endings.push('LS');
+        i += 1;
+        lineStart = i;
+      } else if (code === 0x2029) { // PS
+        lines.push(text.slice(lineStart, i));
+        endings.push('PS');
+        i += 1;
+        lineStart = i;
       } else {
         i += 1;
       }
@@ -331,16 +346,8 @@ export class TextBuffer {
     if (lineCount === 0) return '';
     if (lineCount === 1) return this.lines[0];
 
-    const endingStr = (end: LineEnding): string => {
-      switch (end) {
-        case 'CRLF': return '\r\n';
-        case 'LF': return '\n';
-        case 'CR': return '\r';
-      }
-    };
-
     if (targetEnding) {
-      return this.lines.join(endingStr(targetEnding));
+      return this.lines.join(lineEndingToString(targetEnding));
     }
 
     const firstEnd = this.lineEndings[0] || this.defaultLineEnding;
@@ -352,7 +359,7 @@ export class TextBuffer {
       }
     }
     if (uniform) {
-      return this.lines.join(endingStr(firstEnd));
+      return this.lines.join(lineEndingToString(firstEnd));
     }
 
     const parts = new Array<string>(lineCount * 2 - 1);
@@ -360,7 +367,7 @@ export class TextBuffer {
     for (let i = 0; i < lineCount; i++) {
       parts[p++] = this.lines[i];
       if (i < lineCount - 1) {
-        parts[p++] = endingStr(this.lineEndings[i] || this.defaultLineEnding);
+        parts[p++] = lineEndingToString(this.lineEndings[i] || this.defaultLineEnding);
       }
     }
     return parts.join('');
@@ -444,7 +451,13 @@ export class TextBuffer {
     const after = currentLine.substring(colIdx);
 
     // 高速パス: 改行を含まない単一行挿入
-    if (text.indexOf('\n') === -1 && text.indexOf('\r') === -1) {
+    if (
+      text.indexOf('\n') === -1 &&
+      text.indexOf('\r') === -1 &&
+      text.indexOf('\u0085') === -1 &&
+      text.indexOf('\u2028') === -1 &&
+      text.indexOf('\u2029') === -1
+    ) {
       this.bumpVersion(lineIdx, {
         startLine: lineIdx,
         removedLogicalCount: 1,
@@ -476,6 +489,21 @@ export class TextBuffer {
       } else if (code === 10) { // '\n'
         insertLines.push(text.slice(segStart, i));
         endingsToInsert.push(preserveInputEndings ? 'LF' : this.defaultLineEnding);
+        i += 1;
+        segStart = i;
+      } else if (code === 0x0085) { // NEL
+        insertLines.push(text.slice(segStart, i));
+        endingsToInsert.push(preserveInputEndings ? 'NEL' : this.defaultLineEnding);
+        i += 1;
+        segStart = i;
+      } else if (code === 0x2028) { // LS
+        insertLines.push(text.slice(segStart, i));
+        endingsToInsert.push(preserveInputEndings ? 'LS' : this.defaultLineEnding);
+        i += 1;
+        segStart = i;
+      } else if (code === 0x2029) { // PS
+        insertLines.push(text.slice(segStart, i));
+        endingsToInsert.push(preserveInputEndings ? 'PS' : this.defaultLineEnding);
         i += 1;
         segStart = i;
       } else {
@@ -559,14 +587,12 @@ export class TextBuffer {
       this.lines[startLine] = startText.substring(0, startCol) + startText.substring(endCol);
       this.modifiedLines.add(startLine);
     } else {
-      const endingStr = (end: LineEnding): string =>
-        end === 'LF' ? '\n' : end === 'CR' ? '\r' : '\r\n';
       const parts: string[] = [];
       parts.push(startText.substring(startCol));
-      parts.push(endingStr(this.getLineEnding(startLine)));
+      parts.push(lineEndingToString(this.getLineEnding(startLine)));
       for (let i = startLine + 1; i < endLine; i++) {
         parts.push(this.lines[i]);
-        parts.push(endingStr(this.getLineEnding(i)));
+        parts.push(lineEndingToString(this.getLineEnding(i)));
       }
       parts.push(endText.substring(0, endCol));
       deletedText = parts.join('');
@@ -826,7 +852,7 @@ export class TextBuffer {
       end = temp;
     }
 
-    const eol = this.defaultLineEnding === 'LF' ? '\n' : this.defaultLineEnding === 'CR' ? '\r' : '\r\n';
+    const eol = lineEndingToString(this.defaultLineEnding);
 
     if (range.isBoxSelect && range.boxStartCol !== undefined && range.boxEndCol !== undefined) {
       const sLine = Math.max(0, Math.min(start.line, end.line));
@@ -850,14 +876,12 @@ export class TextBuffer {
       return text.substring(start.column, end.column);
     }
 
-    const endingStr = (end: LineEnding): string =>
-      end === 'LF' ? '\n' : end === 'CR' ? '\r' : '\r\n';
     const parts: string[] = [];
     parts.push((this.lines[startLine] || '').substring(start.column));
-    parts.push(endingStr(this.getLineEnding(startLine)));
+    parts.push(lineEndingToString(this.getLineEnding(startLine)));
     for (let l = startLine + 1; l < endLine; l++) {
       parts.push(this.lines[l] || '');
-      parts.push(endingStr(this.getLineEnding(l)));
+      parts.push(lineEndingToString(this.getLineEnding(l)));
     }
     parts.push((this.lines[endLine] || '').substring(0, end.column));
     return parts.join('');

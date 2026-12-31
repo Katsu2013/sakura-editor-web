@@ -1,5 +1,5 @@
 import { TextBuffer } from '../buffer/TextBuffer';
-import type { LineEnding, Position, SelectionRange } from '../buffer/types';
+import { lineEndingToString, type LineEnding, type Position, type SelectionRange } from '../buffer/types';
 import { replaceTextForGrep } from './GrepEngine';
 import { SearchEngine, type SearchOptions } from './SearchEngine';
 
@@ -13,7 +13,7 @@ export interface SelectionReplaceResult {
 }
 
 function eolToString(eol: LineEnding): string {
-  return eol === 'LF' ? '\n' : eol === 'CR' ? '\r' : '\r\n';
+  return lineEndingToString(eol);
 }
 
 function replaceSegment(
@@ -282,6 +282,12 @@ export function replaceInSelection(
       }
     } else if (code === 10) {
       insertedEndings.push('LF');
+    } else if (code === 0x0085) {
+      insertedEndings.push('NEL');
+    } else if (code === 0x2028) {
+      insertedEndings.push('LS');
+    } else if (code === 0x2029) {
+      insertedEndings.push('PS');
     }
   }
 

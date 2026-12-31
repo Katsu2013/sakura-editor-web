@@ -16,7 +16,7 @@ import {
   type TypeSettingItem,
 } from './TypeSettingsModel';
 import { classicSakuraTheme, type EditorTheme } from '../../renderer/CanvasRenderer';
-import type { CharacterEncoding, LineEnding } from '../buffer/types';
+import { VALID_LINE_ENDINGS, type CharacterEncoding } from '../buffer/types';
 import { normalizeShortcutCombo } from './SakuraFunctionCodes';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -54,8 +54,6 @@ const VALID_ENCODINGS: readonly CharacterEncoding[] = [
   'CESU-8',
   'Latin1',
 ];
-
-const VALID_LINE_ENDINGS: readonly LineEnding[] = ['CRLF', 'LF', 'CR'];
 
 function sanitizeMenuNodes(raw: unknown, depth = 0): MenuItemNode[] | null {
   if (!Array.isArray(raw) || depth > 5) return null;

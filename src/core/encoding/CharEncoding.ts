@@ -91,6 +91,15 @@ export class CharEncoding {
       if (code === 10) { // '\n'
         return 'LF';
       }
+      if (code === 0x0085) { // NEL
+        return 'NEL';
+      }
+      if (code === 0x2028) { // LS
+        return 'LS';
+      }
+      if (code === 0x2029) { // PS
+        return 'PS';
+      }
     }
     return 'CRLF';
   }

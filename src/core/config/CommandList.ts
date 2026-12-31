@@ -362,4 +362,9 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'isearch-regexp-next', category: '検索', name: '前方正規表現インクリメンタルサーチ', shortcut: '', description: '正規表現モードでインクリメンタルサーチバーを開き、前方検索します。' },
   { id: 'isearch-regexp-prev', category: '検索', name: '後方正規表現インクリメンタルサーチ', shortcut: '', description: '正規表現モードでインクリメンタルサーチバーを開き、後方検索します。' },
   { id: 'win-output', category: '表示', name: 'アウトプットウィンドウ表示', shortcut: '', description: '下部ドッキング型のアウトプットウィンドウ（マクロ TraceOut 出力）の表示を切り替えます。' },
+
+  // B群第3弾（改行コード NEL / PS / LS 入力指定 3 件）
+  { id: 'line-ending-nel', category: '設定', name: '入力改行コード指定(NEL)', shortcut: '', description: '以降の Enter 入力で挿入する改行コードを NEL (U+0085) に指定します（既存行は変更しません）。' },
+  { id: 'line-ending-ps', category: '設定', name: '入力改行コード指定(PS)', shortcut: '', description: '以降の Enter 入力で挿入する改行コードを PS (U+2029) に指定します（既存行は変更しません）。' },
+  { id: 'line-ending-ls', category: '設定', name: '入力改行コード指定(LS)', shortcut: '', description: '以降の Enter 入力で挿入する改行コードを LS (U+2028) に指定します（既存行は変更しません）。' },
 ];

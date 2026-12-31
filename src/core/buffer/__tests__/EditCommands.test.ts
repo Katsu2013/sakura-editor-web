@@ -139,7 +139,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(305);
+    expect(officialCodes.length).toBe(308);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -610,6 +610,18 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['isearch-regexp-next', 30983, 'F_ISEARCH_REGEXP_NEXT'],
       ['isearch-regexp-prev', 30984, 'F_ISEARCH_REGEXP_PREV'],
       ['win-output', 31370, 'F_WIN_OUTPUT'],
+    ];
+    for (const [webId, code, enumName] of expected) {
+      expect(webIdToSakuraEntry(webId)?.code).toBe(code);
+      expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
+    }
+  });
+
+  it('registers B-batch 3 official Unicode EOL function codes (NEL/PS/LS) with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['line-ending-nel', 31084, 'F_CHGMOD_EOL_NEL'],
+      ['line-ending-ps', 31085, 'F_CHGMOD_EOL_PS'],
+      ['line-ending-ls', 31086, 'F_CHGMOD_EOL_LS'],
     ];
     for (const [webId, code, enumName] of expected) {
       expect(webIdToSakuraEntry(webId)?.code).toBe(code);

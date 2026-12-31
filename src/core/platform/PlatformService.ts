@@ -5,7 +5,7 @@
  * - Tauri時: Tauri Rust ネイティブプラグイン (@tauri-apps/plugin-fs, @tauri-apps/plugin-dialog, @tauri-apps/plugin-shell) を呼び出し可能
  */
 
-import type { CharacterEncoding, LineEnding } from '../buffer/types';
+import { VALID_LINE_ENDINGS as ALL_LINE_ENDINGS, type CharacterEncoding, type LineEnding } from '../buffer/types';
 import { CharEncoding } from '../encoding/CharEncoding';
 import {
   MAX_CONFIG_FILE_SIZE_BYTES,
@@ -139,7 +139,7 @@ const VALID_ENCODINGS = new Set<CharacterEncoding>([
   'UTF-16BE',
 ]);
 
-const VALID_LINE_ENDINGS = new Set<LineEnding>(['CRLF', 'LF', 'CR']);
+const VALID_LINE_ENDINGS = new Set<LineEnding>(ALL_LINE_ENDINGS);
 
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;

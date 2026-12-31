@@ -146,4 +146,11 @@ describe('SettingsValidator', () => {
     expect(sanitizeCommonSettings({ statusbar: { selectCountMode: 'corrupted' } }).statusbar.selectCountMode).toBe('char');
     expect(sanitizeCommonSettings({ statusbar: { selectCountMode: 123 } }).statusbar.selectCountMode).toBe('char');
   });
+
+  it('accepts NEL/PS/LS as defaultLineEnding and falls back safely on corrupted values', () => {
+    expect(sanitizeCommonSettings({ file: { defaultLineEnding: 'NEL' } }).file.defaultLineEnding).toBe('NEL');
+    expect(sanitizeCommonSettings({ file: { defaultLineEnding: 'PS' } }).file.defaultLineEnding).toBe('PS');
+    expect(sanitizeCommonSettings({ file: { defaultLineEnding: 'LS' } }).file.defaultLineEnding).toBe('LS');
+    expect(sanitizeCommonSettings({ file: { defaultLineEnding: 'INVALID' } }).file.defaultLineEnding).toBe('CRLF');
+  });
 });

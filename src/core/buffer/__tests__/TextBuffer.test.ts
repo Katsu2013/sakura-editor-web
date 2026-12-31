@@ -518,4 +518,59 @@ describe('TextBuffer Chapter 12 P1 regressions (S24 / S26)', () => {
       lineCountChanged: true,
     });
   });
+
+  it('splits, preserves, edits, and inserts Unicode EOLs (NEL/PS/LS) without rewriting existing lines', () => {
+    // 1. Mixed CRLF / LF / CR / NEL / PS / LS round-trip
+    const mixed = 'a\r\nb\nc\rd\u0085e\u2029f\u2028g';
+    const buf = new TextBuffer(mixed);
+    expect(buf.getLineCount()).toBe(7);
+    expect([
+      buf.getLineEnding(0),
+      buf.getLineEnding(1),
+      buf.getLineEnding(2),
+      buf.getLineEnding(3),
+      buf.getLineEnding(4),
+      buf.getLineEnding(5),
+    ]).toEqual(['CRLF', 'LF', 'CR', 'NEL', 'PS', 'LS']);
+    expect(buf.getText()).toBe(mixed);
+
+    // 2. Changing default input EOL must NOT modify existing line endings
+    const vBefore = buf.getVersion();
+    buf.setDefaultLineEnding('NEL');
+    expect(buf.getVersion()).toBe(vBefore);
+    expect(buf.getLineEnding(0)).toBe('CRLF');
+    expect(buf.getText()).toBe(mixed);
+
+    // 3. Pressing Enter inserts active defaultLineEnding (NEL / PS / LS)
+    buf.insert({ line: 6, column: 1 }, '\nh');
+    expect(buf.getLineEnding(6)).toBe('NEL');
+    expect(buf.getLine(7)).toBe('h');
+
+    buf.setDefaultLineEnding('PS');
+    buf.insert({ line: 7, column: 1 }, '\ni');
+    expect(buf.getLineEnding(7)).toBe('PS');
+
+    buf.setDefaultLineEnding('LS');
+    buf.insert({ line: 8, column: 1 }, '\nj');
+    expect(buf.getLineEnding(8)).toBe('LS');
+    expect(buf.getText()).toBe(`${mixed}\u0085h\u2029i\u2028j`);
+
+    // 4. Range read and delete preserve exact NEL/PS/LS characters
+    const sel = {
+      start: { line: 3, column: 0 },
+      end: { line: 6, column: 1 },
+      isBoxSelect: false,
+    };
+    expect(buf.getTextInRange(sel)).toBe('d\u0085e\u2029f\u2028g');
+    const del = buf.deleteRange(sel);
+    expect(del.deletedText).toBe('d\u0085e\u2029f\u2028g');
+    expect(buf.getLineEnding(0)).toBe('CRLF');
+    expect(buf.getLineEnding(1)).toBe('LF');
+    expect(buf.getLineEnding(2)).toBe('CR');
+
+    // 5. Paste with preserveInputEndings keeps incoming NEL/PS/LS
+    const pasteBuf = new TextBuffer('x\r\ny');
+    pasteBuf.insert({ line: 1, column: 1 }, '1\u00852\u20293\u20284', true);
+    expect(pasteBuf.getText()).toBe('x\r\ny1\u00852\u20293\u20284');
+  });
 });

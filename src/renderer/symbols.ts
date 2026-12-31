@@ -213,6 +213,14 @@ export class SymbolRenderer {
       ctx.lineTo(midX, botY);
       ctx.lineTo(midX + 3, botY - 3);
       ctx.stroke();
+    } else if (ending === 'NEL' || ending === 'PS' || ending === 'LS') {
+      // Unicode 拡張改行コード記号 (NEL / PS / LS)
+      const label = ending;
+      const badgeSize = Math.max(7, Math.floor(Math.min(charWidth * 1.1, lineHeight * 0.56)));
+      ctx.font = `bold ${badgeSize}px monospace`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, Math.floor(x + 1), Math.floor(y + lineHeight * 0.52));
     } else {
       // CR: 左向き矢印 (←)
       ctx.moveTo(startX, midY);
