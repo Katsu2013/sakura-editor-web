@@ -3321,4 +3321,31 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     });
     expect(messages).toEqual(['out-2']);
   });
+
+  it('dispatches NextGroup and PrevGroup via MacroEngine mode actions', () => {
+    const actions: unknown[] = [];
+    const buf = new (class {
+      text = 'hello';
+      getLineCount() { return 1; }
+      getLine() { return this.text; }
+      getText() { return this.text; }
+      getLineEnding() { return 'CRLF' as const; }
+      isLineModified() { return false; }
+      getVersion() { return 1; }
+    })();
+    replayMacroOps(
+      [{ type: 'NextGroup' }, { type: 'PrevGroup' }],
+      {
+        buffer: buf as unknown as import('../../buffer/TextBuffer').TextBuffer,
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: { getBookmarkedLines: () => [] } as unknown as import('../../navigation/BookmarkManager').BookmarkManager,
+        setCursor: () => {},
+        setSelection: () => {},
+        triggerChange: () => {},
+        onModeAction: (a) => actions.push(a),
+      }
+    );
+    expect(actions).toEqual([{ type: 'NextGroup' }, { type: 'PrevGroup' }]);
+  });
 });

@@ -2,9 +2,9 @@
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
 - 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **328** 名 / **86.5%**、未実装: **51** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **328/385 = 85.2%**）。
-- 残件内訳: A/B 候補 **20** 名（従来 A/B **19** + C2 移行 **1**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **330** 名 / **87.1%**、未実装: **49** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **330/385 = 85.7%**）。
+- 残件内訳: A/B 候補 **18** 名（従来 A/B **17** + C2 移行 **1**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
 - 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
@@ -326,8 +326,8 @@
 | `TraceOut` | `F_TRACEOUT` | 実装済み |
 | `WindowTopMost` | `F_TOPMOST` | C1(本当に不可能): 最前面固定はブラウザ仕様上不可 |
 | `GroupClose` | `F_GROUPCLOSE` | 実装済み |
-| `NextGroup` | `F_NEXTGROUP` | 未実装 |
-| `PrevGroup` | `F_PREVGROUP` | 未実装 |
+| `NextGroup` | `F_NEXTGROUP` | 実装済み |
+| `PrevGroup` | `F_PREVGROUP` | 実装済み |
 | `TabMoveRight` | `F_TAB_MOVERIGHT` | 実装済み |
 | `TabMoveLeft` | `F_TAB_MOVELEFT` | 実装済み |
 | `TabSeparate` | `F_TAB_SEPARATE` | C1(本当に不可能): タブの別OSプロセス分離は不可 |

@@ -694,3 +694,124 @@ export function appendOutputEntries(
   }
   return next;
 }
+
+export const DEFAULT_TAB_GROUP_ID = 1;
+
+export interface TabGroupLike {
+  id: string;
+  groupId?: number;
+}
+
+export function normalizeGroupId(raw: unknown): number {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 10_000
+    ? raw
+    : DEFAULT_TAB_GROUP_ID;
+}
+
+/** 出現順にユニークなグループID配列を返す（空グループは自動的に除外） */
+export function getOrderedGroupIds(tabs: ReadonlyArray<TabGroupLike>): number[] {
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const t of tabs) {
+    const gid = normalizeGroupId(t.groupId);
+    if (!seen.has(gid)) {
+      seen.add(gid);
+      out.push(gid);
+    }
+  }
+  return out;
+}
+
+/** 出現グループ順に安定整列し、同一グループのタブを必ず連続させる */
+export function reorderTabsByGroup<T extends TabGroupLike>(tabs: ReadonlyArray<T>): T[] {
+  const groupOrder = getOrderedGroupIds(tabs);
+  const buckets = new Map<number, T[]>();
+  for (const gid of groupOrder) buckets.set(gid, []);
+  for (const t of tabs) {
+    const gid = normalizeGroupId(t.groupId);
+    buckets.get(gid)!.push(t);
+  }
+  const out: T[] = [];
+  for (const gid of groupOrder) {
+    out.push(...buckets.get(gid)!);
+  }
+  return out;
+}
+
+/** F_TAB_SEPARATE: アクティブタブを新規グループへ分離（同一グループ内が1タブのみなら null） */
+export function separateTabToNewGroup<T extends TabGroupLike>(
+  tabs: ReadonlyArray<T>,
+  activeTabId: string
+): { tabs: T[]; newGroupId: number } | null {
+  const active = tabs.find((t) => t.id === activeTabId);
+  if (!active) return null;
+  const activeGroupId = normalizeGroupId(active.groupId);
+  const sameGroupCount = tabs.filter((t) => normalizeGroupId(t.groupId) === activeGroupId).length;
+  if (sameGroupCount <= 1) return null;
+
+  let maxGid = DEFAULT_TAB_GROUP_ID;
+  for (const t of tabs) {
+    const gid = normalizeGroupId(t.groupId);
+    if (gid > maxGid) maxGid = gid;
+  }
+  const newGroupId = maxGid + 1;
+  const updated = tabs.map((t) => (t.id === activeTabId ? { ...t, groupId: newGroupId } : t));
+  return { tabs: reorderTabsByGroup(updated), newGroupId };
+}
+
+/** F_TAB_JOINTNEXT / F_TAB_JOINTPREV: アクティブタブを隣接グループへ循環移動（1グループのみなら null） */
+export function moveTabToAdjacentGroup<T extends TabGroupLike>(
+  tabs: ReadonlyArray<T>,
+  activeTabId: string,
+  direction: 'next' | 'prev'
+): { tabs: T[]; targetGroupId: number } | null {
+  const active = tabs.find((t) => t.id === activeTabId);
+  if (!active) return null;
+  const groupOrder = getOrderedGroupIds(tabs);
+  if (groupOrder.length <= 1) return null;
+
+  const curGid = normalizeGroupId(active.groupId);
+  const curIdx = groupOrder.indexOf(curGid);
+  if (curIdx < 0) return null;
+
+  const targetIdx =
+    direction === 'next'
+      ? (curIdx + 1) % groupOrder.length
+      : (curIdx - 1 + groupOrder.length) % groupOrder.length;
+  const targetGroupId = groupOrder[targetIdx];
+
+  const updated = tabs.map((t) => (t.id === activeTabId ? { ...t, groupId: targetGroupId } : t));
+  return { tabs: reorderTabsByGroup(updated), targetGroupId };
+}
+
+/** F_NEXTGROUP / F_PREVGROUP: 隣接グループへ循環切替し、アクティブにすべきタブIDを返す（1グループのみなら null） */
+export function switchAdjacentGroup(
+  tabs: ReadonlyArray<TabGroupLike>,
+  activeTabId: string,
+  direction: 'next' | 'prev',
+  lastActiveByGroup?: Readonly<Record<number, string>>
+): { targetGroupId: number; targetTabId: string } | null {
+  const active = tabs.find((t) => t.id === activeTabId);
+  if (!active) return null;
+  const groupOrder = getOrderedGroupIds(tabs);
+  if (groupOrder.length <= 1) return null;
+
+  const curGid = normalizeGroupId(active.groupId);
+  const curIdx = groupOrder.indexOf(curGid);
+  if (curIdx < 0) return null;
+
+  const targetIdx =
+    direction === 'next'
+      ? (curIdx + 1) % groupOrder.length
+      : (curIdx - 1 + groupOrder.length) % groupOrder.length;
+  const targetGroupId = groupOrder[targetIdx];
+  const groupTabs = tabs.filter((t) => normalizeGroupId(t.groupId) === targetGroupId);
+  if (groupTabs.length === 0) return null;
+
+  const rememberedId = lastActiveByGroup?.[targetGroupId];
+  const remembered = rememberedId ? groupTabs.find((t) => t.id === rememberedId) : undefined;
+  return {
+    targetGroupId,
+    targetTabId: remembered ? remembered.id : groupTabs[0].id,
+  };
+}

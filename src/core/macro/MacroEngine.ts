@@ -123,7 +123,9 @@ export type MacroModeAction =
   | { type: 'CtrlCodeDialog' }
   | { type: 'WindowList' }
   | { type: 'RMenu' }
-  | { type: 'SelectCountMode'; mode: number };
+  | { type: 'SelectCountMode'; mode: number }
+  | { type: 'NextGroup' }
+  | { type: 'PrevGroup' };
 
 export type MacroCodeCnvType =
   | 'AutoToSJIS'
@@ -473,6 +475,8 @@ export type MacroOp =
   | { type: 'WindowList' }
   | { type: 'RMenu' }
   | { type: 'SelectCountMode'; mode: number }
+  | { type: 'NextGroup' }
+  | { type: 'PrevGroup' }
   | { type: 'AutoToSJIS' }
   | { type: 'JIStoSJIS' }
   | { type: 'EUCtoSJIS' }
@@ -749,6 +753,8 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'CtrlCodeDialog',
   'WindowList',
   'RMenu',
+  'NextGroup',
+  'PrevGroup',
   'AutoToSJIS',
   'JIStoSJIS',
   'EUCtoSJIS',
@@ -2514,6 +2520,8 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'CtrlCodeDialog':
       case 'WindowList':
       case 'RMenu':
+      case 'NextGroup':
+      case 'PrevGroup':
       case 'SelectCountMode': {
         context.onModeAction?.(op);
         break;
@@ -4863,6 +4871,12 @@ export function buildMacroWorkerSource(): string {
       RMenu: function () {
         pushOp({ type: 'RMenu' });
       },
+      NextGroup: function () {
+        pushOp({ type: 'NextGroup' });
+      },
+      PrevGroup: function () {
+        pushOp({ type: 'PrevGroup' });
+      },
       SelectCountMode: function (mode) {
         pushOp({
           type: 'SelectCountMode',
@@ -5583,7 +5597,7 @@ export function buildMacroWorkerSource(): string {
     'ChgmodINS', 'ChgCharSet', 'ChgmodEOL', 'TypeList', 'ChangeType',
     'OptionType', 'OptionCommon', 'OptionFavorite', 'SelectFont', 'SetFontSize',
     'WrapWindowWidth', 'TextWrapMethod', 'SetMsgQuoteStr', 'ToggleKeyHelpSearch',
-    'CommandList', 'About', 'CtrlCodeDialog', 'WindowList', 'RMenu', 'SelectCountMode',
+    'CommandList', 'About', 'CtrlCodeDialog', 'WindowList', 'RMenu', 'SelectCountMode', 'NextGroup', 'PrevGroup',
     'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS', 'CodeCnvUNICODEBEtoSJIS',
     'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
     'Base64Decode', 'Uudecode', 'CtrlCode',

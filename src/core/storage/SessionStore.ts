@@ -32,6 +32,8 @@ export interface PersistedTabState {
   bookmarks: number[];
   isReadOnly?: boolean;
   typeSettingId?: string;
+  /** タブグループID（1以上・未指定時は 1） */
+  groupId?: number;
   /** タブ固有の保存先 FileSystemFileHandle が紐付いているか（誤紐付け防止用） */
   hasFileHandle?: boolean;
 }
@@ -284,6 +286,10 @@ export function sanitizePersistedSessionWithReport(raw: unknown): SanitizedSessi
       bookmarks,
       isReadOnly: Boolean(t.isReadOnly),
       typeSettingId: typeof t.typeSettingId === 'string' ? t.typeSettingId.slice(0, 128) : undefined,
+      groupId:
+        typeof t.groupId === 'number' && Number.isInteger(t.groupId) && t.groupId >= 1 && t.groupId <= 10_000
+          ? t.groupId
+          : 1,
       hasFileHandle: Boolean(t.hasFileHandle),
     };
     if (hasBom !== undefined) {

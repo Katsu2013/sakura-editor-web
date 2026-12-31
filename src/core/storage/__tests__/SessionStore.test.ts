@@ -468,4 +468,22 @@ describe('SessionStore (IndexedDB workspace persistence: P05 + S10 + S11)', () =
     expect(mock.rawStore.has('tab_text:live-1')).toBe(true);
     expect(mock.rawStore.has('tab_text:orphan-1')).toBe(false);
   });
+
+  it('persists valid groupId and safely falls back to 1 on corrupted values', () => {
+    const sanitized = sanitizePersistedSession({
+      activeTabId: 't1',
+      splitMode: 'none',
+      tabs: [
+        { id: 't1', title: 'a.txt', text: 'a', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [], groupId: 2 },
+        { id: 't2', title: 'b.txt', text: 'b', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [], groupId: 0 },
+        { id: 't3', title: 'c.txt', text: 'c', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [], groupId: -5 },
+        { id: 't4', title: 'd.txt', text: 'd', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [], groupId: 'bad' },
+        { id: 't5', title: 'e.txt', text: 'e', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [], groupId: 1.5 },
+        { id: 't6', title: 'f.txt', text: 'f', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [], groupId: 99_999 },
+        { id: 't7', title: 'g.txt', text: 'g', encoding: 'UTF-8', lineEnding: 'LF', isModified: false, cursor: { line: 0, column: 0 }, bookmarks: [] },
+      ],
+    });
+    expect(sanitized).not.toBeNull();
+    expect(sanitized!.tabs.map((t) => t.groupId)).toEqual([2, 1, 1, 1, 1, 1, 1]);
+  });
 });

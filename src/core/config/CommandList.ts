@@ -367,4 +367,11 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'line-ending-nel', category: '設定', name: '入力改行コード指定(NEL)', shortcut: '', description: '以降の Enter 入力で挿入する改行コードを NEL (U+0085) に指定します（既存行は変更しません）。' },
   { id: 'line-ending-ps', category: '設定', name: '入力改行コード指定(PS)', shortcut: '', description: '以降の Enter 入力で挿入する改行コードを PS (U+2029) に指定します（既存行は変更しません）。' },
   { id: 'line-ending-ls', category: '設定', name: '入力改行コード指定(LS)', shortcut: '', description: '以降の Enter 入力で挿入する改行コードを LS (U+2028) に指定します（既存行は変更しません）。' },
+
+  // タブグループ基盤＋コマンド 5 件
+  { id: 'tab-separate', category: 'ウィンドウ', name: '新規グループ', shortcut: '', description: '現在のタブを新しいタブグループへ分離します（グループ内が1タブのみの場合は無効）。' },
+  { id: 'tab-joint-next', category: 'ウィンドウ', name: '次のグループに移動', shortcut: '', description: '現在のタブを次のタブグループへ循環移動します（グループが1つのみの場合は無効）。' },
+  { id: 'tab-joint-prev', category: 'ウィンドウ', name: '前のグループに移動', shortcut: '', description: '現在のタブを前のタブグループへ循環移動します（グループが1つのみの場合は無効）。' },
+  { id: 'next-group', category: 'ウィンドウ', name: '次のグループ', shortcut: '', description: '次のタブグループへ循環切替します（最後に使ったタブを優先してアクティブ化）。' },
+  { id: 'prev-group', category: 'ウィンドウ', name: '前のグループ', shortcut: '', description: '前のタブグループへ循環切替します（最後に使ったタブを優先してアクティブ化）。' },
 ];

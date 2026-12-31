@@ -42,6 +42,12 @@ import {
   appendOutputEntries,
   MAX_OUTPUT_ENTRIES,
   MAX_OUTPUT_TOTAL_CHARS,
+  normalizeGroupId,
+  getOrderedGroupIds,
+  reorderTabsByGroup,
+  separateTabToNewGroup,
+  moveTabToAdjacentGroup,
+  switchAdjacentGroup,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -139,7 +145,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(308);
+    expect(officialCodes.length).toBe(313);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -622,6 +628,81 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['line-ending-nel', 31084, 'F_CHGMOD_EOL_NEL'],
       ['line-ending-ps', 31085, 'F_CHGMOD_EOL_PS'],
       ['line-ending-ls', 31086, 'F_CHGMOD_EOL_LS'],
+    ];
+    for (const [webId, code, enumName] of expected) {
+      expect(webIdToSakuraEntry(webId)?.code).toBe(code);
+      expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
+    }
+  });
+
+  it('handles tab group separation, adjacent move/switch, wrap-around, empty group removal, and 5 official codes', () => {
+    // normalizeGroupId safeguards
+    expect(normalizeGroupId(undefined)).toBe(1);
+    expect(normalizeGroupId(0)).toBe(1);
+    expect(normalizeGroupId(-3)).toBe(1);
+    expect(normalizeGroupId(1.5)).toBe(1);
+    expect(normalizeGroupId('2')).toBe(1);
+    expect(normalizeGroupId(10_001)).toBe(1);
+    expect(normalizeGroupId(3)).toBe(3);
+
+    // 1-group no-op behavior
+    const singleGroup = [
+      { id: 'a', groupId: 1 },
+      { id: 'b', groupId: 1 },
+    ];
+    expect(moveTabToAdjacentGroup(singleGroup, 'a', 'next')).toBeNull();
+    expect(moveTabToAdjacentGroup(singleGroup, 'a', 'prev')).toBeNull();
+    expect(switchAdjacentGroup(singleGroup, 'a', 'next')).toBeNull();
+    expect(switchAdjacentGroup(singleGroup, 'a', 'prev')).toBeNull();
+    expect(separateTabToNewGroup([{ id: 'only', groupId: 1 }], 'only')).toBeNull();
+
+    // Separate active tab into new group
+    const sep1 = separateTabToNewGroup(singleGroup, 'b');
+    expect(sep1).not.toBeNull();
+    expect(sep1!.newGroupId).toBe(2);
+    expect(sep1!.tabs).toEqual([
+      { id: 'a', groupId: 1 },
+      { id: 'b', groupId: 2 },
+    ]);
+
+    // Sole tab in its group cannot be separated further
+    expect(separateTabToNewGroup(sep1!.tabs, 'b')).toBeNull();
+    expect(separateTabToNewGroup(sep1!.tabs, 'a')).toBeNull();
+
+    // Build 3 groups: G1=[a,c], G2=[b], G3=[d]
+    const threeGroups = reorderTabsByGroup([
+      { id: 'a', groupId: 1 },
+      { id: 'b', groupId: 2 },
+      { id: 'c', groupId: 1 },
+      { id: 'd', groupId: 3 },
+    ]);
+    expect(getOrderedGroupIds(threeGroups)).toEqual([1, 2, 3]);
+    expect(threeGroups.map((t) => t.id)).toEqual(['a', 'c', 'b', 'd']);
+
+    // Switch wrap-around + remembered active tab preference & fallback
+    expect(switchAdjacentGroup(threeGroups, 'a', 'next')).toEqual({ targetGroupId: 2, targetTabId: 'b' });
+    expect(switchAdjacentGroup(threeGroups, 'a', 'prev')).toEqual({ targetGroupId: 3, targetTabId: 'd' });
+    expect(switchAdjacentGroup(threeGroups, 'b', 'prev', { 1: 'c' })).toEqual({ targetGroupId: 1, targetTabId: 'c' });
+    expect(switchAdjacentGroup(threeGroups, 'b', 'prev', { 1: 'deleted' })).toEqual({ targetGroupId: 1, targetTabId: 'a' });
+
+    // Move last tab out of G2 -> empty G2 disappears automatically
+    const moved = moveTabToAdjacentGroup(threeGroups, 'b', 'next');
+    expect(moved).not.toBeNull();
+    expect(moved!.targetGroupId).toBe(3);
+    expect(getOrderedGroupIds(moved!.tabs)).toEqual([1, 3]);
+
+    // Move with wrap-around from first group prev -> last group
+    const wrapped = moveTabToAdjacentGroup(moved!.tabs, 'a', 'prev');
+    expect(wrapped).not.toBeNull();
+    expect(wrapped!.targetGroupId).toBe(3);
+
+    // Verify all 5 official function codes
+    const expected: Array<[string, number, string]> = [
+      ['next-group', 31381, 'F_NEXTGROUP'],
+      ['prev-group', 31382, 'F_PREVGROUP'],
+      ['tab-separate', 31385, 'F_TAB_SEPARATE'],
+      ['tab-joint-next', 31386, 'F_TAB_JOINTNEXT'],
+      ['tab-joint-prev', 31387, 'F_TAB_JOINTPREV'],
     ];
     for (const [webId, code, enumName] of expected) {
       expect(webIdToSakuraEntry(webId)?.code).toBe(code);

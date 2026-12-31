@@ -32,11 +32,17 @@ import {
   formatDateTimePattern,
   formatKeyBindListText,
   getLineCutStartRange,
+  getOrderedGroupIds,
   getWordRangeAtCursor,
   isActionableCustMenu,
+  moveTabToAdjacentGroup,
+  normalizeGroupId,
   parseCustMenuCommandIndex,
+  reorderTabsByGroup,
   resolveSelectCountMode,
+  separateTabToNewGroup,
   stepFontSizePt,
+  switchAdjacentGroup,
   type TagJumpCandidate,
 } from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
@@ -293,6 +299,8 @@ interface TabDoc {
   diffMarks?: Map<number, 'add' | 'del' | 'mod'>;
   isReadOnly?: boolean;
   typeSettingId?: string;
+  /** タブグループID（1以上・既定は 1） */
+  groupId?: number;
   /** タブ個別の折り返し一時上書き（設定メニューからの変更を共有タイプ設定へ波及させない） */
   wrapConfigOverride?: Partial<WrapConfig>;
 }
@@ -2372,6 +2380,7 @@ export const App: React.FC = () => {
               undoManager: new UndoManager(maxUndoRef.current || 100, st.text),
               isReadOnly: st.isReadOnly,
               typeSettingId: st.typeSettingId,
+              groupId: normalizeGroupId(st.groupId),
             };
           });
 
@@ -2444,6 +2453,7 @@ export const App: React.FC = () => {
           bookmarks: t.bookmarkManager.getBookmarkedLines(),
           isReadOnly: t.isReadOnly,
           typeSettingId: t.typeSettingId,
+          groupId: normalizeGroupId(t.groupId),
           hasFileHandle: Boolean(t.fileHandle),
         };
       }),
@@ -2454,7 +2464,7 @@ export const App: React.FC = () => {
   const sessionContentSig = `${activeTabId}|${splitMode}|${bookmarkVersion}|${tabs
     .map(
       (t) =>
-        `${t.id}:${t.title}:${t.buffer.getVersion()}:${t.encoding}:${t.lineEnding}:${t.isModified ? 1 : 0}:${t.isReadOnly ? 1 : 0}:${t.typeSettingId || ''}:${t.fileHandle ? 1 : 0}`
+        `${t.id}:${t.title}:${t.buffer.getVersion()}:${t.encoding}:${t.lineEnding}:${t.isModified ? 1 : 0}:${t.isReadOnly ? 1 : 0}:${t.typeSettingId || ''}:${normalizeGroupId(t.groupId)}:${t.fileHandle ? 1 : 0}`
     )
     .join('\u0001')}`;
   const lastSavedContentSigRef = useRef(sessionContentSig);
@@ -2614,8 +2624,9 @@ export const App: React.FC = () => {
       bookmarkManager: new BookmarkManager(),
       undoManager: new UndoManager(maxUndoRef.current || 100, ''),
       typeSettingId: 'type-text',
+      groupId: normalizeGroupId(currentDoc.groupId),
     };
-    setTabs((prev) => [...prev, newDoc]);
+    setTabs((prev) => reorderTabsByGroup([...prev, newDoc]));
     setActiveTabId(newId);
     setActiveTypeId('type-text');
     addRecentFile(newTitle);
@@ -2662,8 +2673,9 @@ export const App: React.FC = () => {
       bookmarkManager: new BookmarkManager(),
       undoManager: new UndoManager(maxUndoRef.current || 100, ''),
       typeSettingId: detectedTypeId,
+      groupId: normalizeGroupId(currentDoc.groupId),
     };
-    setTabs((prev) => [...prev, newDoc]);
+    setTabs((prev) => reorderTabsByGroup([...prev, newDoc]));
     setActiveTabId(newId);
     setActiveTypeId(detectedTypeId);
     addRecentFile(newTitle);
@@ -3495,13 +3507,83 @@ export const App: React.FC = () => {
     await handleCloseTabsByTargets(tabs.slice(idx + 1), keepId);
   };
 
-  // タブ並び替え (Drag and Drop)
+  // グループごとの直近アクティブタブ記憶（NextGroup / PrevGroup で復帰先を選ぶ）
+  const lastActiveTabByGroupRef = useRef<Record<number, string>>({});
+  useEffect(() => {
+    const gid = normalizeGroupId(currentDoc.groupId);
+    lastActiveTabByGroupRef.current[gid] = activeTabId;
+  }, [activeTabId, currentDoc.groupId]);
+
+  const handleSeparateTabToNewGroup = useCallback(() => {
+    const result = separateTabToNewGroup(tabs, activeTabId);
+    if (!result) {
+      showStatusNotification('現在のグループにはタブが1つしかないため、新規グループに分離できません。');
+      return;
+    }
+    setTabs(result.tabs);
+    showStatusNotification(`新規タブグループ（G${getOrderedGroupIds(result.tabs).indexOf(result.newGroupId) + 1}）へ分離しました。`);
+  }, [tabs, activeTabId, showStatusNotification]);
+
+  const handleMoveTabToGroup = useCallback((direction: 'next' | 'prev') => {
+    const result = moveTabToAdjacentGroup(tabs, activeTabId, direction);
+    if (!result) {
+      showStatusNotification('タブグループが1つしかないため移動できません。');
+      return;
+    }
+    setTabs(result.tabs);
+    const labelIdx = getOrderedGroupIds(result.tabs).indexOf(result.targetGroupId) + 1;
+    showStatusNotification(`タブをグループ G${labelIdx} へ移動しました。`);
+  }, [tabs, activeTabId, showStatusNotification]);
+
+  const handleSwitchGroup = useCallback((direction: 'next' | 'prev') => {
+    const result = switchAdjacentGroup(tabs, activeTabId, direction, lastActiveTabByGroupRef.current);
+    if (!result) {
+      showStatusNotification('タブグループが1つしかないため切り替えできません。');
+      return;
+    }
+    setActiveTabId(result.targetTabId);
+    const targetDoc = tabs.find((t) => t.id === result.targetTabId);
+    if (targetDoc) {
+      setActiveTypeId(targetDoc.typeSettingId || detectTypeFromFilename(targetDoc.title, targetDoc.buffer.getText()));
+    }
+    const labelIdx = getOrderedGroupIds(tabs).indexOf(result.targetGroupId) + 1;
+    showStatusNotification(`グループ G${labelIdx} に切り替えました。`);
+  }, [tabs, activeTabId, detectTypeFromFilename, setActiveTypeId, showStatusNotification]);
+
+  const handleCloseCurrentGroup = async () => {
+    const groupOrder = getOrderedGroupIds(tabs);
+    if (groupOrder.length <= 1) {
+      await handleCloseAllTabs();
+      return;
+    }
+    const curGid = normalizeGroupId(currentDoc.groupId);
+    const targets = tabs.filter((t) => normalizeGroupId(t.groupId) === curGid);
+    const remaining = tabs.filter((t) => normalizeGroupId(t.groupId) !== curGid);
+    if (remaining.length === 0) {
+      await handleCloseAllTabs();
+      return;
+    }
+    const curGroupIdx = groupOrder.indexOf(curGid);
+    const fallbackGroupId = groupOrder[(curGroupIdx + 1) % groupOrder.length];
+    const rememberedId = lastActiveTabByGroupRef.current[fallbackGroupId];
+    const keepTab =
+      (rememberedId ? remaining.find((t) => t.id === rememberedId) : undefined) ??
+      remaining.find((t) => normalizeGroupId(t.groupId) === fallbackGroupId) ??
+      remaining[0];
+    await handleCloseTabsByTargets(targets, keepTab.id);
+  };
+
+  // タブ並び替え (Drag and Drop・別グループへドロップした場合はそのグループへ編入し連続性を維持)
   const handleReorderTabs = (fromIdx: number, toIdx: number) => {
     setTabs((prev) => {
+      if (fromIdx < 0 || fromIdx >= prev.length || toIdx < 0 || toIdx >= prev.length || fromIdx === toIdx) {
+        return prev;
+      }
       const next = [...prev];
+      const targetGroupId = normalizeGroupId(prev[toIdx].groupId);
       const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
-      return next;
+      next.splice(toIdx, 0, { ...moved, groupId: targetGroupId });
+      return reorderTabsByGroup(next);
     });
   };
 
@@ -4878,6 +4960,12 @@ export const App: React.FC = () => {
         case 'RMenu':
           window.dispatchEvent(new Event('sakura-trigger-context-menu'));
           break;
+        case 'NextGroup':
+          handleSwitchGroup('next');
+          break;
+        case 'PrevGroup':
+          handleSwitchGroup('prev');
+          break;
         case 'SelectCountMode': {
           const curMode = commonSettings.statusbar.selectCountMode ?? 'char';
           const nextMode = resolveSelectCountMode(curMode, action.mode);
@@ -5590,7 +5678,12 @@ export const App: React.FC = () => {
         break;
       }
       case 'win-close': handleCloseTab(activeTabId); break;
-      case 'group-close': void handleCloseAllTabs(); break;
+      case 'group-close': void handleCloseCurrentGroup(); break;
+      case 'next-group': handleSwitchGroup('next'); break;
+      case 'prev-group': handleSwitchGroup('prev'); break;
+      case 'tab-separate': handleSeparateTabToNewGroup(); break;
+      case 'tab-joint-next': handleMoveTabToGroup('next'); break;
+      case 'tab-joint-prev': handleMoveTabToGroup('prev'); break;
       case 'tab-move-right': {
         const idx = tabs.findIndex((t) => t.id === activeTabId);
         const targetIdx = computeMoveTabTargetIndex(idx, tabs.length, 'right');
@@ -7729,15 +7822,17 @@ export const App: React.FC = () => {
   );
 
   // タブバー・ファイルツリー表示用の軽量タブ一覧 (カーソル移動のみで再生成しないようメモ化)
-  const tabSummaryKey = tabs.map((t) => `${t.id}\u0000${t.title}\u0000${t.isModified ? 1 : 0}`).join('\u0001');
+  const tabSummaryKey = tabs
+    .map((t) => `${t.id}\u0000${t.title}\u0000${t.isModified ? 1 : 0}\u0000${normalizeGroupId(t.groupId)}`)
+    .join('\u0001');
   const tabBarItems = useMemo(
     () =>
       tabSummaryKey
         .split('\u0001')
         .filter(Boolean)
         .map((entry) => {
-          const [id, title, mod] = entry.split('\u0000');
-          return { id, title, isModified: mod === '1' };
+          const [id, title, mod, gid] = entry.split('\u0000');
+          return { id, title, isModified: mod === '1', groupId: normalizeGroupId(Number(gid)) };
         }),
     [tabSummaryKey]
   );

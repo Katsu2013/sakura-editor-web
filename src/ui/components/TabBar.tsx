@@ -8,6 +8,7 @@ export interface TabItem {
   title: string;
   isModified: boolean;
   filePath?: string;
+  groupId?: number;
 }
 
 interface TabBarProps {
@@ -101,6 +102,26 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
       a.tab.title.localeCompare(b.tab.title, undefined, { numeric: true, sensitivity: 'base' })
     );
   }, [tabs, sortTabs]);
+
+  const groupOrder = useMemo(() => {
+    const seen = new Set<number>();
+    const out: number[] = [];
+    for (const { tab } of displayedTabs) {
+      const gid = typeof tab.groupId === 'number' && tab.groupId >= 1 ? tab.groupId : 1;
+      if (!seen.has(gid)) {
+        seen.add(gid);
+        out.push(gid);
+      }
+    }
+    return out;
+  }, [displayedTabs]);
+  const hasMultipleGroups = !sortTabs && groupOrder.length > 1;
+  const activeGroupId = useMemo(() => {
+    const activeTab = tabs.find((t) => t.id === activeTabId);
+    return activeTab && typeof activeTab.groupId === 'number' && activeTab.groupId >= 1
+      ? activeTab.groupId
+      : 1;
+  }, [tabs, activeTabId]);
 
   const contextMenuItems: ContextMenuItem[] = tabContextMenu
     ? [
@@ -196,17 +217,53 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
           flexGrow: 1,
         }}
       >
-        {displayedTabs.map(({ tab, originalIndex }) => {
+        {displayedTabs.map(({ tab, originalIndex }, displayIdx) => {
           const isActive = tab.id === activeTabId;
           const marker = (tab.isModified && showModifiedMarker) ? ' *' : '';
           const isOver = !sortTabs && dragOverIdx === originalIndex;
           const isDragging = !sortTabs && draggedIdx === originalIndex;
+          const curGid = typeof tab.groupId === 'number' && tab.groupId >= 1 ? tab.groupId : 1;
+          const prevGid =
+            displayIdx > 0
+              ? typeof displayedTabs[displayIdx - 1].tab.groupId === 'number' &&
+                (displayedTabs[displayIdx - 1].tab.groupId as number) >= 1
+                ? (displayedTabs[displayIdx - 1].tab.groupId as number)
+                : 1
+              : curGid;
+          const isGroupStart = hasMultipleGroups && (displayIdx === 0 || curGid !== prevGid);
+          const groupLabelNum = isGroupStart ? groupOrder.indexOf(curGid) + 1 : 0;
+          const isActiveGroup = curGid === activeGroupId;
           const showTabCloseBtn =
             effectiveCloseMode === 'always' ||
             (effectiveCloseMode === 'auto' && (isActive || hoveredTabId === tab.id));
           return (
-            <div
-              key={tab.id}
+            <React.Fragment key={tab.id}>
+              {isGroupStart && (
+                <div
+                  aria-label={`タブグループ ${groupLabelNum}`}
+                  title={`グループ ${groupLabelNum}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    height: '20px',
+                    padding: '0 4px',
+                    marginLeft: displayIdx === 0 ? '0px' : '6px',
+                    marginRight: '2px',
+                    marginBottom: isBottom ? '0px' : '1px',
+                    borderLeft: displayIdx === 0 ? 'none' : '2px solid #7f9db9',
+                    fontSize: '10px',
+                    fontWeight: isActiveGroup ? 'bold' : 'normal',
+                    color: isActiveGroup ? '#003399' : '#666666',
+                    backgroundColor: isActiveGroup ? '#dce8f8' : '#e0e0e0',
+                    borderRadius: '2px',
+                    flexShrink: 0,
+                    userSelect: 'none',
+                  }}
+                >
+                  G{groupLabelNum}
+                </div>
+              )}
+              <div
               className={`sakura-tab ${isActive ? 'active' : ''}`}
               draggable={!sortTabs}
               onMouseEnter={() => setHoveredTabId(tab.id)}
@@ -341,6 +398,7 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
                 </button>
               )}
             </div>
+            </React.Fragment>
           );
         })}
       </div>
