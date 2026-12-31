@@ -30,6 +30,8 @@ import {
   formatKeyBindListText,
   getLineCutStartRange,
   getWordRangeAtCursor,
+  isActionableCustMenu,
+  parseCustMenuCommandIndex,
   stepFontSizePt,
 } from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
@@ -4698,8 +4700,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     macroCustMenuHandlerRef.current = (menuIndex) => {
       const raw = commonSettings.custMenu.menus[menuIndex];
-      const hasActionable = Array.isArray(raw) && raw.some((item) => !item.isSeparator && item.id);
-      if (!hasActionable) {
+      if (!isActionableCustMenu(raw)) {
         showStatusNotification(`カスタムメニュー${menuIndex} は未定義または空です。`);
         return;
       }
@@ -5542,6 +5543,32 @@ export const App: React.FC = () => {
       case 'option-general': setCommonSettingInitialTab('general'); setIsCommonSettingsOpen(true); break;
       case 'option-window': setCommonSettingInitialTab('win'); setIsCommonSettingsOpen(true); break;
       case 'option-edit': setCommonSettingInitialTab('edit'); setIsCommonSettingsOpen(true); break;
+      case 'cust-menu-1':
+      case 'cust-menu-2':
+      case 'cust-menu-3':
+      case 'cust-menu-4':
+      case 'cust-menu-5':
+      case 'cust-menu-6':
+      case 'cust-menu-7':
+      case 'cust-menu-8':
+      case 'cust-menu-9':
+      case 'cust-menu-10':
+      case 'cust-menu-11':
+      case 'cust-menu-12':
+      case 'cust-menu-13':
+      case 'cust-menu-14':
+      case 'cust-menu-15':
+      case 'cust-menu-16':
+      case 'cust-menu-17':
+      case 'cust-menu-18':
+      case 'cust-menu-19':
+      case 'cust-menu-20': {
+        const menuIdx = parseCustMenuCommandIndex(cmdId);
+        if (menuIdx !== null) {
+          macroCustMenuHandlerRef.current(menuIdx);
+        }
+        break;
+      }
       case 'ins-num':
         if (currentDoc.isReadOnly) {
           showStatusNotification('ビューモード（読み取り専用）のため編集できません');

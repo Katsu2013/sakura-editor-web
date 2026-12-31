@@ -31,6 +31,8 @@ import {
   decodeUuencodeToText,
   stepFontSizePt,
   computeMoveTabTargetIndex,
+  isActionableCustMenu,
+  parseCustMenuCommandIndex,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -129,7 +131,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(258);
+    expect(officialCodes.length).toBe(278);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -459,6 +461,30 @@ describe('EditCommands (Command A-batch 1)', () => {
     ];
 
     for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+  });
+
+  it('handles A-batch 8 CustMenu1..20 registration, index parsing, and empty-menu guard', () => {
+    expect(parseCustMenuCommandIndex('cust-menu-1')).toBe(1);
+    expect(parseCustMenuCommandIndex('cust-menu-20')).toBe(20);
+    expect(parseCustMenuCommandIndex('cust-menu-0')).toBeNull();
+    expect(parseCustMenuCommandIndex('cust-menu-25')).toBeNull();
+    expect(parseCustMenuCommandIndex('other')).toBeNull();
+
+    expect(isActionableCustMenu(undefined)).toBe(false);
+    expect(isActionableCustMenu([])).toBe(false);
+    expect(isActionableCustMenu([{ id: 'sep1', name: '', isSeparator: true }])).toBe(false);
+    expect(isActionableCustMenu([{ id: 'copy', name: 'コピー' }])).toBe(true);
+
+    for (let i = 1; i <= 20; i++) {
+      const webId = `cust-menu-${i}`;
+      const code = 31500 + i;
+      const enumName = `F_CUSTMENU_${i}`;
       const byWeb = webIdToSakuraEntry(webId);
       expect(byWeb?.code).toBe(code);
       expect(byWeb?.enumName).toBe(enumName);

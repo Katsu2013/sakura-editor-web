@@ -461,3 +461,17 @@ export function computeMoveTabTargetIndex(
   }
   return currentIndex > 0 ? currentIndex - 1 : null;
 }
+
+export function isActionableCustMenu(
+  raw: ReadonlyArray<{ id: string; name: string; isSeparator?: boolean }> | undefined
+): boolean {
+  return Array.isArray(raw) && raw.some((item) => !item.isSeparator && Boolean(item.id));
+}
+
+export function parseCustMenuCommandIndex(cmdId: string): number | null {
+  const m = /^cust-menu-(\d+)$/.exec(cmdId);
+  if (!m) return null;
+  const idx = Number(m[1]);
+  if (!Number.isInteger(idx) || idx < 1 || idx > 24) return null;
+  return idx;
+}
