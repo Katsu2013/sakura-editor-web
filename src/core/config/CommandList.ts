@@ -329,4 +329,23 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'cust-menu-18', category: 'ツール', name: 'カスタムメニュー18', shortcut: '', description: 'カスタムメニュー18を表示します（未定義・空の場合は通知のみ）。' },
   { id: 'cust-menu-19', category: 'ツール', name: 'カスタムメニュー19', shortcut: '', description: 'カスタムメニュー19を表示します（未定義・空の場合は通知のみ）。' },
   { id: 'cust-menu-20', category: 'ツール', name: 'カスタムメニュー20', shortcut: '', description: 'カスタムメニュー20を表示します（未定義・空の場合は通知のみ）。' },
+
+  // A群配線バッチ第9弾（残り全17件: カスタムメニュー21..24 + 共通設定タブ13件）
+  { id: 'cust-menu-21', category: 'ツール', name: 'カスタムメニュー21', shortcut: '', description: 'カスタムメニュー21を表示します（未定義・空の場合は通知のみ）。' },
+  { id: 'cust-menu-22', category: 'ツール', name: 'カスタムメニュー22', shortcut: '', description: 'カスタムメニュー22を表示します（未定義・空の場合は通知のみ）。' },
+  { id: 'cust-menu-23', category: 'ツール', name: 'カスタムメニュー23', shortcut: '', description: 'カスタムメニュー23を表示します（未定義・空の場合は通知のみ）。' },
+  { id: 'cust-menu-24', category: 'ツール', name: 'カスタムメニュー24', shortcut: '', description: 'カスタムメニュー24を表示します（未定義・空の場合は通知のみ）。' },
+  { id: 'option-file', category: '設定', name: '共通設定『ファイル』', shortcut: '', description: '共通設定ダイアログのファイルタブを開きます。' },
+  { id: 'option-backup', category: '設定', name: '共通設定『バックアップ』', shortcut: '', description: '共通設定ダイアログのバックアップタブを開きます。' },
+  { id: 'option-format', category: '設定', name: '共通設定『書式』', shortcut: '', description: '共通設定ダイアログの書式タブを開きます。' },
+  { id: 'option-grep', category: '設定', name: '共通設定『Grep』', shortcut: '', description: '共通設定ダイアログのGrepタブを開きます。' },
+  { id: 'option-keybind', category: '設定', name: '共通設定『キー割り当て』', shortcut: '', description: '共通設定ダイアログのキー割り当てタブを開きます。' },
+  { id: 'option-custmenu', category: '設定', name: '共通設定『カスタムメニュー』', shortcut: '', description: '共通設定ダイアログのカスタムメニュータブを開きます。' },
+  { id: 'option-toolbar', category: '設定', name: '共通設定『ツールバー』', shortcut: '', description: '共通設定ダイアログのツールバータブを開きます。' },
+  { id: 'option-keyword', category: '設定', name: '共通設定『強調キーワード』', shortcut: '', description: '共通設定ダイアログの強調キーワードタブを開きます。' },
+  { id: 'option-helper', category: '設定', name: '共通設定『支援』', shortcut: '', description: '共通設定ダイアログの支援タブを開きます。' },
+  { id: 'option-fname', category: '設定', name: '共通設定『ファイル名表示』', shortcut: '', description: '共通設定ダイアログのファイル名表示タブを開きます。' },
+  { id: 'option-tab', category: '設定', name: '共通設定『タブ』', shortcut: '', description: '共通設定ダイアログのタブタブを開きます。' },
+  { id: 'option-statusbar', category: '設定', name: '共通設定『ステータスバー』', shortcut: '', description: '共通設定ダイアログのステータスバータブを開きます。' },
+  { id: 'option-mainmenu', category: '設定', name: '共通設定『メインメニュー』', shortcut: '', description: '共通設定ダイアログのメインメニュータブを開きます。' },
 ];

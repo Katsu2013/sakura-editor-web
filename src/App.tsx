@@ -5543,6 +5543,19 @@ export const App: React.FC = () => {
       case 'option-general': setCommonSettingInitialTab('general'); setIsCommonSettingsOpen(true); break;
       case 'option-window': setCommonSettingInitialTab('win'); setIsCommonSettingsOpen(true); break;
       case 'option-edit': setCommonSettingInitialTab('edit'); setIsCommonSettingsOpen(true); break;
+      case 'option-file': setCommonSettingInitialTab('file'); setIsCommonSettingsOpen(true); break;
+      case 'option-backup': setCommonSettingInitialTab('backup'); setIsCommonSettingsOpen(true); break;
+      case 'option-format': setCommonSettingInitialTab('format'); setIsCommonSettingsOpen(true); break;
+      case 'option-grep': setCommonSettingInitialTab('grep'); setIsCommonSettingsOpen(true); break;
+      case 'option-keybind': setCommonSettingInitialTab('keybind'); setIsCommonSettingsOpen(true); break;
+      case 'option-custmenu': setCommonSettingInitialTab('custmenu'); setIsCommonSettingsOpen(true); break;
+      case 'option-toolbar': setCommonSettingInitialTab('toolbar'); setIsCommonSettingsOpen(true); break;
+      case 'option-keyword': setCommonSettingInitialTab('keyword'); setIsCommonSettingsOpen(true); break;
+      case 'option-helper': setCommonSettingInitialTab('helper'); setIsCommonSettingsOpen(true); break;
+      case 'option-fname': setCommonSettingInitialTab('fname'); setIsCommonSettingsOpen(true); break;
+      case 'option-tab': setCommonSettingInitialTab('tabbar'); setIsCommonSettingsOpen(true); break;
+      case 'option-statusbar': setCommonSettingInitialTab('statusbar'); setIsCommonSettingsOpen(true); break;
+      case 'option-mainmenu': setCommonSettingInitialTab('mainmenu'); setIsCommonSettingsOpen(true); break;
       case 'cust-menu-1':
       case 'cust-menu-2':
       case 'cust-menu-3':
@@ -5562,7 +5575,11 @@ export const App: React.FC = () => {
       case 'cust-menu-17':
       case 'cust-menu-18':
       case 'cust-menu-19':
-      case 'cust-menu-20': {
+      case 'cust-menu-20':
+      case 'cust-menu-21':
+      case 'cust-menu-22':
+      case 'cust-menu-23':
+      case 'cust-menu-24': {
         const menuIdx = parseCustMenuCommandIndex(cmdId);
         if (menuIdx !== null) {
           macroCustMenuHandlerRef.current(menuIdx);

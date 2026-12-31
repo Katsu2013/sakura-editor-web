@@ -131,7 +131,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(278);
+    expect(officialCodes.length).toBe(295);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -491,5 +491,37 @@ describe('EditCommands (Command A-batch 1)', () => {
       expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
       expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
     }
+  });
+
+  it('registers all 17 final A-batch 9 official function codes (CustMenu21..24 + 13 Option tabs)', () => {
+    const expected: Array<[string, number, string]> = [
+      ['cust-menu-21', 31521, 'F_CUSTMENU_21'],
+      ['cust-menu-22', 31522, 'F_CUSTMENU_22'],
+      ['cust-menu-23', 31523, 'F_CUSTMENU_23'],
+      ['cust-menu-24', 31524, 'F_CUSTMENU_24'],
+      ['option-file', 32003, 'F_OPTION_FILE'],
+      ['option-backup', 32004, 'F_OPTION_BACKUP'],
+      ['option-format', 32005, 'F_OPTION_FORMAT'],
+      ['option-grep', 32007, 'F_OPTION_GREP'],
+      ['option-keybind', 32008, 'F_OPTION_KEYBIND'],
+      ['option-custmenu', 32009, 'F_OPTION_CUSTMENU'],
+      ['option-toolbar', 32010, 'F_OPTION_TOOLBAR'],
+      ['option-keyword', 32011, 'F_OPTION_KEYWORD'],
+      ['option-helper', 32012, 'F_OPTION_HELPER'],
+      ['option-fname', 32014, 'F_OPTION_FNAME'],
+      ['option-tab', 32015, 'F_OPTION_TAB'],
+      ['option-statusbar', 32016, 'F_OPTION_STATUSBAR'],
+      ['option-mainmenu', 32018, 'F_OPTION_MAINMENU'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+    expect(parseCustMenuCommandIndex('cust-menu-21')).toBe(21);
+    expect(parseCustMenuCommandIndex('cust-menu-24')).toBe(24);
   });
 });
