@@ -39,7 +39,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
 }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const [isTwoPage, setIsTwoPage] = useState(false);
-  const [zoom, setZoom] = useState<number>(80);
+  const [zoom, setZoom] = useState<number>(100);
   const [isPageJumpOpen, setIsPageJumpOpen] = useState(false);
   const [pageJumpInput, setPageJumpInput] = useState('1');
 
@@ -70,8 +70,8 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   };
 
   const isLandscape = pageSetup.orientation === 'landscape';
-  const pageWidthPx = isLandscape ? 960 : 680;
-  const pageMinHeightPx = isLandscape ? 680 : 960;
+  const pageWidthPx = isLandscape ? 1122 : 794;
+  const pageMinHeightPx = isLandscape ? 794 : 1122;
   const paperLabel = `${PAPER_LABELS[pageSetup.paperSize] || pageSetup.paperSize} ${isLandscape ? '横' : '縦'}`;
 
   const renderSinglePage = (pageIndex: number) => {
@@ -252,35 +252,11 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             title="ページ番号を指定して移動"
             onClick={() => {
               setPageJumpInput(String(safeCurrentPage));
-              setIsPageJumpOpen((v) => !v);
+              setIsPageJumpOpen(true);
             }}
           >
             ...
           </button>
-          {isPageJumpOpen && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const n = Math.floor(Number(pageJumpInput));
-                if (Number.isFinite(n) && n >= 1) {
-                  setCurrentPage(Math.min(totalPages, n));
-                }
-                setIsPageJumpOpen(false);
-              }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-            >
-              <input
-                type="number"
-                min={1}
-                max={totalPages}
-                aria-label="移動先ページ"
-                value={pageJumpInput}
-                onChange={(e) => setPageJumpInput(e.target.value)}
-                style={{ width: '48px', padding: '1px 4px', border: '1px solid #7f9db9', fontSize: '12px' }}
-              />
-              <button type="submit" className="sakura-dialog-btn">移動</button>
-            </form>
-          )}
 
           <span style={{ fontSize: '12px', margin: '0 6px', color: '#000000' }}>
             {safeCurrentPage}/{totalPages}頁
@@ -366,6 +342,79 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           renderSinglePage(safeCurrentPage - 1)
         )}
       </div>
+
+      {/* 本家 v2.4.3 準拠「プレビューページ指定」モーダル */}
+      {isPageJumpOpen && (
+        <div
+          className="sakura-dialog-overlay"
+          style={{ zIndex: 100001 }}
+          onClick={() => setIsPageJumpOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setIsPageJumpOpen(false);
+            }
+          }}
+        >
+          <div
+            className="sakura-dialog-window"
+            role="dialog"
+            aria-modal="true"
+            aria-label="プレビューページ指定"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '320px', maxWidth: 'calc(100vw - 24px)' }}
+          >
+            <div className="sakura-dialog-titlebar">
+              <span>プレビューページ指定</span>
+              <span
+                style={{ cursor: 'pointer', padding: '0 4px' }}
+                onClick={() => setIsPageJumpOpen(false)}
+              >
+                ✕
+              </span>
+            </div>
+            <form
+              className="sakura-dialog-body"
+              style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = Math.floor(Number(pageJumpInput));
+                if (Number.isFinite(n) && n >= 1) {
+                  setCurrentPage(Math.min(totalPages, n));
+                }
+                setIsPageJumpOpen(false);
+              }}
+            >
+              <label htmlFor="preview-page-jump-input">
+                表示するページ番号を指定してください。(1 - {totalPages})
+              </label>
+              <input
+                id="preview-page-jump-input"
+                type="number"
+                autoFocus
+                min={1}
+                max={totalPages}
+                value={pageJumpInput}
+                onChange={(e) => setPageJumpInput(e.target.value)}
+                style={{ padding: '3px 6px', border: '1px solid #7f9db9', fontSize: '12px' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '4px' }}>
+                <button type="submit" className="sakura-dialog-btn primary" style={{ minWidth: '72px' }}>
+                  OK
+                </button>
+                <button
+                  type="button"
+                  className="sakura-dialog-btn"
+                  style={{ minWidth: '72px' }}
+                  onClick={() => setIsPageJumpOpen(false)}
+                >
+                  キャンセル(X)
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

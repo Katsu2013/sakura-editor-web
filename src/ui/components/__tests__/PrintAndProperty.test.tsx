@@ -53,7 +53,7 @@ describe('UI: PageSetupDialog (v2.4.3 parity)', () => {
 });
 
 describe('UI: PrintPreviewDialog (v2.4.3 parity)', () => {
-  it('supports 2-row v2.4.3 toolbar, 80% default zoom, 10% zoom steps, page jump, and opens page setup / print without touching files', () => {
+  it('supports 2-row v2.4.3 toolbar, 100% default zoom, 10% zoom steps, page jump modal dialog, and opens page setup / print without touching files', () => {
     const buf = new TextBuffer(
       Array.from({ length: 120 }, (_, i) => `Line ${i + 1}`).join('\n'),
       'LF'
@@ -76,27 +76,38 @@ describe('UI: PrintPreviewDialog (v2.4.3 parity)', () => {
 
     const dialog = screen.getByRole('dialog', { name: '印刷プレビュー' });
     expect(dialog.textContent).toContain('1/2頁');
-    expect(dialog.textContent).toContain('80 %');
+    expect(dialog.textContent).toContain('100 %');
     expect(dialog.textContent).toContain('A4 (210 x 297 mm) 縦');
     // ヘッダー・フッター使用 OFF のため $f や - 1 - は出ない
     expect(dialog.textContent).not.toContain('demo.txt');
     expect(dialog.textContent).not.toContain('- 1 -');
 
-    // 次頁 / 前頁 / ... ジャンプ
+    // 次頁 / 前頁 / ... 「プレビューページ指定」モーダル
     fireEvent.click(screen.getByRole('button', { name: '次(N)' }));
     expect(dialog.textContent).toContain('2/2頁');
     fireEvent.click(screen.getByRole('button', { name: '前(V)' }));
     expect(dialog.textContent).toContain('1/2頁');
+
     fireEvent.click(screen.getByRole('button', { name: '...' }));
-    fireEvent.change(screen.getByLabelText('移動先ページ'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: '移動' }));
+    const jumpDialog = screen.getByRole('dialog', { name: 'プレビューページ指定' });
+    expect(jumpDialog.textContent).toContain('表示するページ番号を指定してください。(1 - 2)');
+    fireEvent.change(screen.getByLabelText(/表示するページ番号を指定してください/), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(screen.queryByRole('dialog', { name: 'プレビューページ指定' })).toBeNull();
+    expect(dialog.textContent).toContain('2/2頁');
+
+    // キャンセル(X) で閉じるとページは変わらない
+    fireEvent.click(screen.getByRole('button', { name: '...' }));
+    fireEvent.change(screen.getByLabelText(/表示するページ番号を指定してください/), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル(X)' }));
+    expect(screen.queryByRole('dialog', { name: 'プレビューページ指定' })).toBeNull();
     expect(dialog.textContent).toContain('2/2頁');
 
     // 拡大/縮小 10% 刻み
     fireEvent.click(screen.getByRole('button', { name: '拡大(I)' }));
-    expect(dialog.textContent).toContain('90 %');
+    expect(dialog.textContent).toContain('110 %');
     fireEvent.click(screen.getByRole('button', { name: '縮小(O)' }));
-    expect(dialog.textContent).toContain('80 %');
+    expect(dialog.textContent).toContain('100 %');
 
     // ページ設定・印刷・戻る
     fireEvent.click(screen.getByRole('button', { name: 'ページ設定(S)...' }));

@@ -53,7 +53,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
   const [supportExtHelp, setSupportExtHelp] = useState('');
   const [supportExtHtmlHelp, setSupportExtHtmlHelp] = useState('');
   const [supportSingleViewer, setSupportSingleViewer] = useState(true);
-  const [supportWarnMixedEol, setSupportWarnMixedEol] = useState(false);
+  const [supportWarnMixedEol, setSupportWarnMixedEol] = useState(true);
   const [supportCppIgnoreString, setSupportCppIgnoreString] = useState(true);
   const [supportCppIgnoreComment, setSupportCppIgnoreComment] = useState(true);
   const [supportCppSplitUndo, setSupportCppSplitUndo] = useState(false);
@@ -68,16 +68,14 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
 
   // キーワードヘルプタブの状態 (media_1791380232055.png準拠)
   const [useKeywordHelp, setUseKeywordHelp] = useState(false);
-  const [dictList, setDictList] = useState<{ id: string; name: string; desc: string; path: string }[]>([
-    { id: '1', name: '辞書ファイル1', desc: 'JavaScript キーワード解説辞書', path: '(内蔵辞書) js.dict' },
-  ]);
-  const [selectedDictId, setSelectedDictId] = useState<string>('1');
+  const [dictList, setDictList] = useState<{ id: string; name: string; desc: string; path: string }[]>([]);
+  const [selectedDictId, setSelectedDictId] = useState<string>('');
   const [dictHitNext, setDictHitNext] = useState(false);
   const [dictShowKeyword, setDictShowKeyword] = useState(false);
   const [dictPrefixMatch, setDictPrefixMatch] = useState(false);
   const [dictContextMenuPos, setDictContextMenuPos] = useState('先頭に表示');
-  const [dictInputDesc, setDictInputDesc] = useState('JavaScript キーワード解説辞書');
-  const [dictInputPath, setDictInputPath] = useState('(内蔵辞書) js.dict');
+  const [dictInputDesc, setDictInputDesc] = useState('');
+  const [dictInputPath, setDictInputPath] = useState('');
   const [isConfigFolderOpen, setIsConfigFolderOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
 
@@ -144,17 +142,16 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
     setSupportExtHelp(typeItem.supportExtHelp ?? '');
     setSupportExtHtmlHelp(typeItem.supportExtHtmlHelp ?? '');
     setSupportSingleViewer(typeItem.supportSingleViewer !== false);
-    setSupportWarnMixedEol(Boolean(typeItem.supportWarnMixedEol));
+    setSupportWarnMixedEol(typeItem.supportWarnMixedEol !== false);
     setUseKeywordHelp(Boolean(typeItem.useKeyWordHelp));
     setDictHitNext(Boolean(typeItem.keyHelpHitNext));
     setDictShowKeyword(Boolean(typeItem.keyHelpShowKeyword));
     setDictPrefixMatch(Boolean(typeItem.keyHelpPrefixMatch));
-    if (typeItem.keyHelpDicts && typeItem.keyHelpDicts.length > 0) {
-      setDictList(typeItem.keyHelpDicts);
-      setSelectedDictId(typeItem.keyHelpDicts[0].id);
-      setDictInputDesc(typeItem.keyHelpDicts[0].desc);
-      setDictInputPath(typeItem.keyHelpDicts[0].path);
-    }
+    const syncedDicts = typeItem.keyHelpDicts ?? [];
+    setDictList(syncedDicts);
+    setSelectedDictId(syncedDicts[0]?.id ?? '');
+    setDictInputDesc(syncedDicts[0]?.desc ?? '');
+    setDictInputPath(syncedDicts[0]?.path ?? '');
     if (initialTab) setActiveTab(initialTab);
     const standardNames = [
       'C/C++', 'HTML', 'JavaScript', 'Python', 'SQL', 'Java', 'C#', 'PHP', 'Ruby', 'Go', 'Rust',
@@ -532,13 +529,16 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
           className="sakura-dialog-window"
           onClick={(e) => e.stopPropagation()}
           style={{
-            width: '630px',
+            width: 'min(700px, calc(100vw - 24px))',
+            maxHeight: 'calc(100vh - 24px)',
+            display: 'flex',
+            flexDirection: 'column',
             fontFamily: 'var(--sakura-ui-font)',
             fontSize: '12px',
           }}
         >
           {/* タイトルバー */}
-          <div className="sakura-dialog-titlebar" style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <div className="sakura-dialog-titlebar" style={{ display: 'flex', justifyContent: 'space-between', flexShrink: 0 }}>
             <span>タイプ別設定</span>
             <div style={{ display: 'flex', gap: '2px' }}>
               <span
@@ -552,9 +552,9 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
             </div>
           </div>
 
-          <div className="sakura-dialog-body" style={{ padding: '8px 10px 10px 10px' }}>
+          <div className="sakura-dialog-body" style={{ padding: '8px 10px 10px 10px', display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
             {/* 6大プロパティシート タブコントロール (実機完全準拠) */}
-            <div className="win32-tab-control">
+            <div className="win32-tab-control" style={{ overflowY: 'auto', minHeight: 0 }}>
               <div className="win32-tab-header">
                 <button
                   className={`win32-tab-btn ${activeTab === 'screen' ? 'active' : ''}`}
@@ -1277,7 +1277,6 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               ...prev,
                               block1: { start: e.target.value, end: prev.block1?.end || '' },
                             }))}
-                            placeholder="/*"
                             style={{ padding: '1px' }}
                           />
                           <span>〜</span>
@@ -1288,7 +1287,6 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               ...prev,
                               block1: { start: prev.block1?.start || '', end: e.target.value },
                             }))}
-                            placeholder="*/"
                             style={{ padding: '1px' }}
                           />
 
@@ -1319,7 +1317,6 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                             type="text"
                             value={commentStyle.line1 || ''}
                             onChange={(e) => setCommentStyle((prev) => ({ ...prev, line1: e.target.value }))}
-                            placeholder="//"
                             style={{ padding: '1px' }}
                           />
                           <label style={{ fontSize: '10px' }}><input type="checkbox" /> 桁(P) @ 1</label>
@@ -1497,7 +1494,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                             改行単位(W)
                           </label>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px', fontSize: '11px' }}>
-                            <span>最小桁数</span>
+                            <span>桁数</span>
                             <input
                               type="number"
                               min={1}
@@ -1557,8 +1554,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               type="text"
                               value={bgImagePath}
                               onChange={(e) => setBgImagePath(e.target.value)}
-                              placeholder="画像ファイル名"
-                              style={{ flex: 1, padding: '1px' }}
+                              style={{ flex: 1, minWidth: 0, padding: '1px' }}
                             />
                             <input
                               ref={fileInputBgImageRef}
@@ -1665,7 +1661,6 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                           type="text"
                           value={supportExtHelp}
                           onChange={(e) => setSupportExtHelp(e.target.value)}
-                          placeholder="ヘルプファイル (.chm, .hlp, .exe)"
                           style={{ flex: 1, minWidth: 0, padding: '1px 3px' }}
                         />
                         <button
@@ -1693,7 +1688,6 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                           type="text"
                           value={supportExtHtmlHelp}
                           onChange={(e) => setSupportExtHtmlHelp(e.target.value)}
-                          placeholder="HTMLヘルプファイル (.html, .chm)"
                           style={{ flex: 1, minWidth: 0, padding: '1px 3px' }}
                         />
                         <button
@@ -1916,7 +1910,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               }
                             }}
                           >
-                            下へ(W)
+                            下へ(G)
                           </button>
                           <button
                             className="sakura-dialog-btn"
@@ -2211,7 +2205,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               }
                             }}
                           >
-                            下へ(V)
+                            下へ(G)
                           </button>
                           <button
                             className="sakura-dialog-btn"

@@ -187,9 +187,14 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
         aria-modal="true"
         aria-label="印刷ページ設定"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: '560px', maxWidth: 'calc(100vw - 20px)', display: 'flex', flexDirection: 'column' }}
+        style={{
+          width: 'min(660px, calc(100vw - 24px))',
+          maxHeight: 'calc(100vh - 24px)',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
       >
-        <div className="sakura-dialog-titlebar">
+        <div className="sakura-dialog-titlebar" style={{ flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <PrintIcon size={14} />
             <span>印刷ページ設定</span>
@@ -197,7 +202,11 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
           <span style={{ cursor: 'pointer', padding: '0 4px' }} onClick={onClose}>✕</span>
         </div>
 
-        <form onSubmit={handleSave} className="sakura-dialog-body" style={{ padding: '10px 12px', fontSize: '12px' }}>
+        <form
+          onSubmit={handleSave}
+          className="sakura-dialog-body"
+          style={{ padding: '10px 12px', fontSize: '12px', overflowY: 'auto', minHeight: 0 }}
+        >
           {/* ページ設定(1) + 設定名変更(2)... */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
             <label style={{ whiteSpace: 'nowrap' }}>ページ設定(1)</label>
@@ -238,7 +247,7 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
           <fieldset style={{ border: '1px solid #7f9db9', padding: '8px 10px', marginBottom: '10px' }}>
             <legend style={{ fontSize: '12px', padding: '0 4px', color: '#1e3a8a' }}>設定</legend>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 220px)', gap: '12px' }}>
               {/* 左列: フォント高・行送り・段数・段の隙間・余白 */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -369,8 +378,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
             </div>
 
             {/* 余白 + ヘッダー・フッター 3 分割 */}
-            <div style={{ display: 'grid', gridTemplateColumns: '185px 1fr', gap: '12px', marginTop: '10px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '185px minmax(0, 1fr)', gap: '12px', marginTop: '10px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: '68px' }}>余白／上(T)</span>
                   <input type="number" min={0} max={100} value={marginTop} onChange={(e) => setMarginTop(Number(e.target.value))} style={numInputStyle} />
@@ -393,8 +402,8 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                 </label>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', minWidth: 0 }}>
+                <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                     <span>ヘッダー(U)</span>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -402,14 +411,14 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                       <span>使用</span>
                     </label>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px' }}>
-                    <input type="text" aria-label="ヘッダー左" value={headerLeft} onChange={(e) => setHeaderLeft(e.target.value)} style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
-                    <input type="text" aria-label="ヘッダー中央" value={headerCenter} onChange={(e) => setHeaderCenter(e.target.value)} style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
-                    <input type="text" aria-label="ヘッダー右" value={headerRight} onChange={(e) => setHeaderRight(e.target.value)} style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '4px' }}>
+                    <input type="text" aria-label="ヘッダー左" value={headerLeft} onChange={(e) => setHeaderLeft(e.target.value)} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
+                    <input type="text" aria-label="ヘッダー中央" value={headerCenter} onChange={(e) => setHeaderCenter(e.target.value)} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
+                    <input type="text" aria-label="ヘッダー右" value={headerRight} onChange={(e) => setHeaderRight(e.target.value)} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
                   </div>
                 </div>
 
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                     <span>フッター(D)</span>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -417,21 +426,21 @@ export const PageSetupDialog: React.FC<PageSetupDialogProps> = ({
                       <span>使用</span>
                     </label>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px' }}>
-                    <input type="text" aria-label="フッター左" value={footerLeft} onChange={(e) => setFooterLeft(e.target.value)} style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
-                    <input type="text" aria-label="フッター中央" value={footerCenter} onChange={(e) => setFooterCenter(e.target.value)} style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
-                    <input type="text" aria-label="フッター右" value={footerRight} onChange={(e) => setFooterRight(e.target.value)} style={{ padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '4px' }}>
+                    <input type="text" aria-label="フッター左" value={footerLeft} onChange={(e) => setFooterLeft(e.target.value)} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
+                    <input type="text" aria-label="フッター中央" value={footerCenter} onChange={(e) => setFooterCenter(e.target.value)} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
+                    <input type="text" aria-label="フッター右" value={footerRight} onChange={(e) => setFooterRight(e.target.value)} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '2px 4px', border: '1px solid #7f9db9', fontSize: '11px' }} />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div style={{ fontSize: '10px', color: '#475569', marginTop: '8px', lineHeight: 1.4 }}>
+            <div style={{ fontSize: '10px', color: '#475569', marginTop: '8px', lineHeight: 1.4, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
               ※ブラウザ版注記: 半角/全角フォント個別指定・カラー印刷・禁則/ぶら下げ個別切替・ヘッダー/フッター別フォントは未対応（禁則処理は標準適用）。特殊記号は <code>$f</code> / <code>$p</code> / <code>$P</code> / <code>$d</code> / <code>$t</code> 等に対応。
             </div>
           </fieldset>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexShrink: 0 }}>
             <button type="submit" className="sakura-dialog-btn primary">
               OK
             </button>

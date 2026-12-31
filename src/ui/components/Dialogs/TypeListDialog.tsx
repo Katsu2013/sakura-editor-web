@@ -32,7 +32,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
   onImportKeywordSets,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(activeTypeId);
-  const [openOnDoubleClick, setOpenOnDoubleClick] = useState(true);
+  const [openOnDoubleClick, setOpenOnDoubleClick] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -354,7 +354,10 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
         }}
         tabIndex={-1}
         style={{
-          width: '500px',
+          width: 'min(580px, calc(100vw - 24px))',
+          maxHeight: 'calc(100vh - 24px)',
+          display: 'flex',
+          flexDirection: 'column',
           fontFamily: 'var(--sakura-ui-font)',
           fontSize: '12px',
           outline: 'none',
@@ -494,7 +497,7 @@ export const TypeListDialog: React.FC<TypeListDialogProps> = ({
                 onClick={handleMoveDown}
                 disabled={selectedIndex >= typeSettingsList.length - 1}
               >
-                ↓ (W)
+                ↓ (O)
               </button>
               <button className="sakura-dialog-btn" style={{ width: '100%' }} onClick={handleAdd}>
                 追加(A)
