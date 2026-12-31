@@ -4,12 +4,12 @@
 - 再集計コマンド: `node scripts/gen_command_doc.js <path/to/Funccode_x.hsrc>`（または `SAKURA_FUNCCODE_HSRC` 環境変数）
 
 ## 集計サマリー
-- `src/core/config/CommandList.ts`（`ALL_COMMANDS`）登録数: **249** 件（重複なし）
-- `src/App.tsx`（`handleExecuteCommand`）実コマンドグループ数: **248** 件（case ラベル総数 **283**、別名統合済み）
+- `src/core/config/CommandList.ts`（`ALL_COMMANDS`）登録数: **269** 件（重複なし）
+- `src/App.tsx`（`handleExecuteCommand`）実コマンドグループ数: **268** 件（case ラベル総数 **303**、別名統合済み）
 - 双方向差分: `CommandList` にあり未実装 = **0** 件 / `handleExecuteCommand` にあり一覧未掲載 = **0** 件
 - 本家 `Funccode_x.hsrc`（`30000..32767`）非コメント定義: **366** 件（ユニークコード **364**、範囲マーカー **5** 件を除く実コマンド **361** 件 / ユニーク **361**）
-- `SakuraFunctionCodes.ts` 登録: 合計 **250** 件（本家域 `30000..32767` 一致 **238** 件 / Web 版独自 `60000+` **12** 件）
-- 本家実コマンド **361** 件に対する機能コード表未登録: **123** 件（A: **73** / B: **16** / C1: **27** / C3: **7**）
+- `SakuraFunctionCodes.ts` 登録: 合計 **270** 件（本家域 `30000..32767` 一致 **258** 件 / Web 版独自 `60000+` **12** 件）
+- 本家実コマンド **361** 件に対する機能コード表未登録: **103** 件（A: **53** / B: **16** / C1: **27** / C3: **7**）
 
 ## 分母・集計差分の説明
 
@@ -25,18 +25,18 @@
 ### 2. `SakuraFunctionCodes.ts` の本家域一致（`115` → `122`、差 7 件）の理由
 - 旧 `gen_command_doc.js` は `/\\b(F_[A-Za-z0-9_]+)\\b[^0-9]*(\\d{5})/g` と「`enumName` の後に `code` がある」前提で抽出していました。
 - 実際の `SakuraFunctionCodes.ts` は `{ webId: '...', code: 30101, enumName: 'F_FILENEW', ... }` のように **`code` が `enumName` より前** に並ぶため、各行の `enumName` を **次の行の `code`** と誤ってペアリングしていました。
-- その 1 行ずれにより、Web 版独自（`60001..60012`）エントリ直前や末尾にあった本家域エントリ **12 件** が漏れ／誤分類され、逆に本家域エントリ直前にあった Web 版独自エントリ **5 件** が本家域に誤計上された結果、`122 - 12 + 5 = 115` 件と表示されていました（構造を正しく読む正規表現へ修正済み、実測 **238** 件＋独自 **12** 件＝合計 **250** 件）。
+- その 1 行ずれにより、Web 版独自（`60001..60012`）エントリ直前や末尾にあった本家域エントリ **12 件** が漏れ／誤分類され、逆に本家域エントリ直前にあった Web 版独自エントリ **5 件** が本家域に誤計上された結果、`122 - 12 + 5 = 115` 件と表示されていました（構造を正しく読む正規表現へ修正済み、実測 **258** 件＋独自 **12** 件＝合計 **270** 件）。
 
 ## 未実装の本家コマンド分類（A / B / C1 / C3）
 | 分類 | 意味 | 件数 |
 | :--- | :--- | ---: |
-| **A** | 配線・UI 追加で可能（既存処理／MacroEngine／ダイアログあり） | **73** |
+| **A** | 配線・UI 追加で可能（既存処理／MacroEngine／ダイアログあり） | **53** |
 | **B** | 機能自体の新規実装が必要 | **16** |
 | **C1** | ブラウザ制約で本当に不可能 | **27** |
 | **C3** | セキュリティ・UX の方針判断が必要 | **7** |
-| 合計 | 未登録の本家実コマンド | **123** |
+| 合計 | 未登録の本家実コマンド | **103** |
 
-### A（配線・UI追加で可能） — 73 件
+### A（配線・UI追加で可能） — 53 件
 | 機能コード | 数値 | 本家説明 | 理由 |
 | :--- | ---: | :--- | :--- |
 | `F_WCHAR` | 30200 | 文字入力 | 引数（WCHAR c）必須のため引数なし単体コマンドとしては見送り（マクロ Char で対応済み） |
@@ -48,23 +48,12 @@
 | `F_GREP` | 30911 | Grep | 条件引数なし単体実行は F_GREP_DIALOG と重複するため見送り |
 | `F_GREP_REPLACE` | 30913 | Grep置換 | 条件引数なし単体実行は F_GREP_REPLACE_DLG と重複（無確認複数ファイル置換は不可）し見送り |
 | `F_JUMP` | 30921 | 指定行へジャンプ | 行番号引数なし単体実行は F_JUMP_DIALOG と重複するため見送り |
-| `F_TAGJUMP_CLOSE` | 30945 | 閉じてタグジャンプ(元ウィンドウclose) | 既存のタグジャンプ＋元タブクローズ組合せ配線で対応可能 |
-| `F_TAGJUMP_KEYWORD` | 30946 | キーワードを指定してダイレクトタグジャンプ | MacroEngine の KeywordTagJump 処理をコマンド配線可能 |
-| `F_COMPARE` | 30950 | ファイル内容比較 | 既存の DIFF 比較ダイアログへの配線で対応可能 |
-| `F_DIFF` | 30977 | DIFF差分表示 | 既存の DIFF 差分実行処理への配線で対応可能 |
-| `F_FUNCLIST_PREV` | 30989 | 前の関数リストマークへ | MacroEngine の FuncListPrev 処理をコマンド配線可能 |
-| `F_CHG_CHARSET` | 31010 | 文字コードセット指定 | MacroEngine の ChgCharSet と同じ設定変更処理を配線可能 |
-| `F_SETFONTSIZE` | 31121 | フォントサイズ設定 | MacroEngine の SetFontSize（1/10pt 単位）をコマンド配線可能 |
-| `F_SETFONTSIZEUP` | 31122 | フォントサイズ拡大 | 既存のフォントサイズ拡大処理への配線で対応可能 |
-| `F_SETFONTSIZEDOWN` | 31123 | フォントサイズ縮小 | 既存のフォントサイズ縮小処理への配線で対応可能 |
-| `F_TYPE_SCREEN` | 31115 | タイプ別設定『スクリーン』 | 既存の TypeSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_TYPE_WINDOW` | 31114 | タイプ別設定『ウィンドウ』 | 既存の TypeSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_TYPE_HELPER` | 31117 | タイプ別設定『支援』 | 既存の TypeSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_TYPE_REGEX_KEYWORD` | 31118 | タイプ別設定『正規表現キーワード』 | 既存の TypeSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_TYPE_KEYHELP` | 31119 | タイプ別設定『キーワードヘルプ』 | 既存の TypeSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_OPTION_GENERAL` | 32000 | 共通設定『全般』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_OPTION_WINDOW` | 32001 | 共通設定『ウィンドウ』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_OPTION_EDIT` | 32002 | 共通設定『編集』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
+| `F_TAGJUMP_CLOSE` | 30945 | 閉じてタグジャンプ(元ウィンドウclose) | handleTagJump が成否を返さないため、失敗時に元タブを閉じるリスクを避けて見送り |
+| `F_TAGJUMP_KEYWORD` | 30946 | キーワードを指定してダイレクトタグジャンプ | キーワード引数必須（単体では prompt 代用になる）ため見送り |
+| `F_COMPARE` | 30950 | ファイル内容比較 | 既存の F_DIFF_DIALOG と同じ DiffDialog 起動で重複するため見送り |
+| `F_DIFF` | 30977 | DIFF差分表示 | 比較対象ファイル引数必須（単体では F_DIFF_DIALOG と重複）のため見送り |
+| `F_CHG_CHARSET` | 31010 | 文字コードセット指定 | 文字コード引数必須（単体では EncodingDialog と重複）のため見送り |
+| `F_SETFONTSIZE` | 31121 | フォントサイズ設定 | サイズ／シフト引数必須のため単体コマンドとしては見送り（マクロ SetFontSize で対応済み） |
 | `F_OPTION_FILE` | 32003 | 共通設定『ファイル』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
 | `F_OPTION_BACKUP` | 32004 | 共通設定『バックアップ』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
 | `F_OPTION_FORMAT` | 32005 | 共通設定『書式』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
@@ -78,16 +67,7 @@
 | `F_OPTION_TAB` | 32015 | 共通設定『タブ』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
 | `F_OPTION_STATUSBAR` | 32016 | 共通設定『ステータスバー』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
 | `F_OPTION_MAINMENU` | 32018 | 共通設定『メインメニュー』 | 既存の CommonSettingDialog の該当タブ初期表示配線で対応可能 |
-| `F_WINCLOSE` | 31320 | 閉じる | 既存のタブを閉じる処理（close）と重複・配線可能 |
-| `F_WINLIST` | 31336 | ウィンドウ一覧 | 既存のタブ一覧ドロップダウン UI への配線で対応可能 |
-| `F_GROUPCLOSE` | 31380 | グループを閉じる | MacroEngine / App.tsx のグループ終了処理と配線可能 |
-| `F_TAB_MOVERIGHT` | 31383 | タブを右に移動 | 既存のタブ並び替え処理への配線で対応可能 |
-| `F_TAB_MOVELEFT` | 31384 | タブを左に移動 | 既存のタブ並び替え処理への配線で対応可能 |
-| `F_TAB_CLOSEOTHER` | 31388 | このタブ以外を閉じる | 既存の「他を閉じる」処理への配線で対応可能 |
-| `F_TAB_CLOSELEFT` | 31389 | 左をすべて閉じる | 既存の「左を閉じる」処理への配線で対応可能 |
-| `F_TAB_CLOSERIGHT` | 31390 | 右をすべて閉じる | 既存の「右を閉じる」処理への配線で対応可能 |
-| `F_TOGGLE_KEY_SEARCH` | 31431 | キーワードヘルプ自動表示 | 既存のキーワードヘルプ表示トグル処理への配線で対応可能 |
-| `F_MENU_ALLFUNC` | 31445 | コマンド一覧 | 既存の command-list コマンド（60012）を本家コード 31445 に統合配線可能 |
+| `F_WINLIST` | 31336 | ウィンドウ一覧 | タブバーのドロップダウン開閉 ref 配線が未整備のため見送り |
 | `F_CUSTMENU_1` | 31501 | カスタムメニュー1 | MacroEngine 実装済みの CustMenu1（共通定義UI）をコマンド表へ配線可能 |
 | `F_CUSTMENU_2` | 31502 | カスタムメニュー2 | MacroEngine 実装済みの CustMenu2（共通定義UI）をコマンド表へ配線可能 |
 | `F_CUSTMENU_3` | 31503 | カスタムメニュー3 | MacroEngine 実装済みの CustMenu3（共通定義UI）をコマンド表へ配線可能 |
@@ -181,11 +161,11 @@
 | ファイル | 30 |
 | 編集 | 85 |
 | 変換 | 29 |
-| 検索 | 56 |
+| 検索 | 57 |
 | ツール | 7 |
-| 設定 | 12 |
-| ウィンドウ | 27 |
-| ヘルプ | 3 |
+| 設定 | 22 |
+| ウィンドウ | 34 |
+| ヘルプ | 5 |
 
 ## 実行可能コマンド一覧（`ALL_COMMANDS`）
 | ID | カテゴリ | コマンド名 |
@@ -439,3 +419,23 @@
 | `bookmark-view` | 検索 | ブックマークの一覧 |
 | `isearch-prev` | 検索 | 後方インクリメンタルサーチ |
 | `funclist-next` | 検索 | 次の関数リストマークへ |
+| `funclist-prev` | 検索 | 前の関数リストマークへ |
+| `type-setting-window` | 設定 | タイプ別設定『ウィンドウ』 |
+| `type-setting-screen` | 設定 | タイプ別設定『スクリーン』 |
+| `type-setting-helper` | 設定 | タイプ別設定『支援』 |
+| `type-setting-regex` | 設定 | タイプ別設定『正規表現キーワード』 |
+| `type-setting-keyhelp` | 設定 | タイプ別設定『キーワードヘルプ』 |
+| `font-size-up` | 設定 | フォントサイズ拡大 |
+| `font-size-down` | 設定 | フォントサイズ縮小 |
+| `win-close` | ウィンドウ | 閉じる (F_WINCLOSE) |
+| `group-close` | ウィンドウ | グループを閉じる |
+| `tab-move-right` | ウィンドウ | タブを右に移動 |
+| `tab-move-left` | ウィンドウ | タブを左に移動 |
+| `tab-close-other` | ウィンドウ | このタブ以外を閉じる |
+| `tab-close-left` | ウィンドウ | 左をすべて閉じる |
+| `tab-close-right` | ウィンドウ | 右をすべて閉じる |
+| `toggle-key-search` | ヘルプ | キーワードヘルプ自動表示 |
+| `menu-allfunc` | ヘルプ | コマンド一覧 (F_MENU_ALLFUNC) |
+| `option-general` | 設定 | 共通設定『全般』 |
+| `option-window` | 設定 | 共通設定『ウィンドウ』 |
+| `option-edit` | 設定 | 共通設定『編集』 |

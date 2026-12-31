@@ -13,6 +13,7 @@ import {
   computeMoveDownCursor,
   computeMoveLeftCursor,
   computeMoveRightCursor,
+  computeMoveTabTargetIndex,
   computeMoveUpCursor,
   computeNextParagraphCursor,
   computePageStepLines,
@@ -29,6 +30,7 @@ import {
   formatKeyBindListText,
   getLineCutStartRange,
   getWordRangeAtCursor,
+  stepFontSizePt,
 } from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
 import { LineMap } from './core/layout/LineMap';
@@ -5462,6 +5464,84 @@ export const App: React.FC = () => {
         });
         break;
       }
+      case 'funclist-prev': {
+        void import('./core/outline/OutlineAnalyzer').then(({ analyzeOutline, outlineKeyToId }) => {
+          const typeId = outlineKeyToId(activeTypeSetting.outlineRule);
+          const items = analyzeOutline(currentDoc.buffer, typeId, activeTypeSetting.outlineRuleContent);
+          if (items.length === 0) {
+            showStatusNotification('アウトライン（関数一覧）項目が見つかりません。');
+            return;
+          }
+          const target = [...items].reverse().find((it) => it.line < activeCursor.line) || items[items.length - 1];
+          setActivePaneState({ cursor: { line: target.line, column: 0 }, selection: null });
+        });
+        break;
+      }
+      case 'type-setting-window':
+        setEditingTypeItem(baseActiveTypeSetting);
+        setTypeSettingInitialTab('window');
+        setIsTypeSettingsOpen(true);
+        break;
+      case 'type-setting-screen':
+        setEditingTypeItem(baseActiveTypeSetting);
+        setTypeSettingInitialTab('screen');
+        setIsTypeSettingsOpen(true);
+        break;
+      case 'type-setting-helper':
+        setEditingTypeItem(baseActiveTypeSetting);
+        setTypeSettingInitialTab('support');
+        setIsTypeSettingsOpen(true);
+        break;
+      case 'type-setting-regex':
+        setEditingTypeItem(baseActiveTypeSetting);
+        setTypeSettingInitialTab('regex');
+        setIsTypeSettingsOpen(true);
+        break;
+      case 'type-setting-keyhelp':
+        setEditingTypeItem(baseActiveTypeSetting);
+        setTypeSettingInitialTab('keyword_help');
+        setIsTypeSettingsOpen(true);
+        break;
+      case 'font-size-up': {
+        const curSize = activeTypeSetting.fontSize || 10;
+        const nextSize = stepFontSizePt(curSize, 1);
+        const targetId = activeTypeSetting.id;
+        setTypeSettingsList((prev) =>
+          prev.map((item) => (item.id === targetId ? { ...item, fontSize: nextSize } : item))
+        );
+        break;
+      }
+      case 'font-size-down': {
+        const curSize = activeTypeSetting.fontSize || 10;
+        const nextSize = stepFontSizePt(curSize, -1);
+        const targetId = activeTypeSetting.id;
+        setTypeSettingsList((prev) =>
+          prev.map((item) => (item.id === targetId ? { ...item, fontSize: nextSize } : item))
+        );
+        break;
+      }
+      case 'win-close': handleCloseTab(activeTabId); break;
+      case 'group-close': void handleCloseAllTabs(); break;
+      case 'tab-move-right': {
+        const idx = tabs.findIndex((t) => t.id === activeTabId);
+        const targetIdx = computeMoveTabTargetIndex(idx, tabs.length, 'right');
+        if (targetIdx !== null) handleReorderTabs(idx, targetIdx);
+        break;
+      }
+      case 'tab-move-left': {
+        const idx = tabs.findIndex((t) => t.id === activeTabId);
+        const targetIdx = computeMoveTabTargetIndex(idx, tabs.length, 'left');
+        if (targetIdx !== null) handleReorderTabs(idx, targetIdx);
+        break;
+      }
+      case 'tab-close-other': void handleCloseOtherTabs(activeTabId); break;
+      case 'tab-close-left': void handleCloseLeftTabs(activeTabId); break;
+      case 'tab-close-right': void handleCloseRightTabs(activeTabId); break;
+      case 'toggle-key-search': setShowKeywordHelp((prev) => !prev); break;
+      case 'menu-allfunc': setIsCommandListOpen(true); break;
+      case 'option-general': setCommonSettingInitialTab('general'); setIsCommonSettingsOpen(true); break;
+      case 'option-window': setCommonSettingInitialTab('win'); setIsCommonSettingsOpen(true); break;
+      case 'option-edit': setCommonSettingInitialTab('edit'); setIsCommonSettingsOpen(true); break;
       case 'ins-num':
         if (currentDoc.isReadOnly) {
           showStatusNotification('ビューモード（読み取り専用）のため編集できません');

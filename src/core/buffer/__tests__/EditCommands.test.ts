@@ -29,6 +29,8 @@ import {
   formatDateTimePattern,
   decodeBase64ToText,
   decodeUuencodeToText,
+  stepFontSizePt,
+  computeMoveTabTargetIndex,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -127,7 +129,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(238);
+    expect(officialCodes.length).toBe(258);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -407,6 +409,53 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['bookmark-view', 30974, 'F_BOOKMARK_VIEW'],
       ['inc-search-prev', 30982, 'F_ISEARCH_PREV'],
       ['funclist-next', 30988, 'F_FUNCLIST_NEXT'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+  });
+
+  it('handles A-batch 7 font size step (8..72pt) and tab move boundary checks', () => {
+    expect(stepFontSizePt(10, 1)).toBe(11);
+    expect(stepFontSizePt(12, 1)).toBe(14);
+    expect(stepFontSizePt(72, 1)).toBe(72);
+    expect(stepFontSizePt(14, -1)).toBe(12);
+    expect(stepFontSizePt(8, -1)).toBe(8);
+
+    expect(computeMoveTabTargetIndex(0, 3, 'left')).toBeNull();
+    expect(computeMoveTabTargetIndex(0, 3, 'right')).toBe(1);
+    expect(computeMoveTabTargetIndex(2, 3, 'right')).toBeNull();
+    expect(computeMoveTabTargetIndex(2, 3, 'left')).toBe(1);
+    expect(computeMoveTabTargetIndex(-1, 3, 'right')).toBeNull();
+  });
+
+  it('registers all 20 A-batch 7 official function codes with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['funclist-prev', 30989, 'F_FUNCLIST_PREV'],
+      ['type-setting-window', 31114, 'F_TYPE_WINDOW'],
+      ['type-setting-screen', 31115, 'F_TYPE_SCREEN'],
+      ['type-setting-helper', 31117, 'F_TYPE_HELPER'],
+      ['type-setting-regex', 31118, 'F_TYPE_REGEX_KEYWORD'],
+      ['type-setting-keyhelp', 31119, 'F_TYPE_KEYHELP'],
+      ['font-size-up', 31122, 'F_SETFONTSIZEUP'],
+      ['font-size-down', 31123, 'F_SETFONTSIZEDOWN'],
+      ['win-close', 31320, 'F_WINCLOSE'],
+      ['group-close', 31380, 'F_GROUPCLOSE'],
+      ['tab-move-right', 31383, 'F_TAB_MOVERIGHT'],
+      ['tab-move-left', 31384, 'F_TAB_MOVELEFT'],
+      ['tab-close-other', 31388, 'F_TAB_CLOSEOTHER'],
+      ['tab-close-left', 31389, 'F_TAB_CLOSELEFT'],
+      ['tab-close-right', 31390, 'F_TAB_CLOSERIGHT'],
+      ['toggle-key-search', 31431, 'F_TOGGLE_KEY_SEARCH'],
+      ['menu-allfunc', 31445, 'F_MENU_ALLFUNC'],
+      ['option-general', 32000, 'F_OPTION_GENERAL'],
+      ['option-window', 32001, 'F_OPTION_WINDOW'],
+      ['option-edit', 32002, 'F_OPTION_EDIT'],
     ];
 
     for (const [webId, code, enumName] of expected) {

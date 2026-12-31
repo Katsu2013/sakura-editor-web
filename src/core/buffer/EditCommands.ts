@@ -435,3 +435,29 @@ export function decodeUuencodeToText(input: string): { ok: true; text: string } 
   const text = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(outBytes));
   return { ok: true, text };
 }
+
+export const FONT_SIZE_STEPS_PT = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72] as const;
+
+export function stepFontSizePt(currentPt: number, deltaStep: 1 | -1): number {
+  const cur = Number.isFinite(currentPt) ? currentPt : 10;
+  if (deltaStep > 0) {
+    const next = FONT_SIZE_STEPS_PT.find((s) => s > cur);
+    return next ?? FONT_SIZE_STEPS_PT[FONT_SIZE_STEPS_PT.length - 1];
+  }
+  for (let i = FONT_SIZE_STEPS_PT.length - 1; i >= 0; i--) {
+    if (FONT_SIZE_STEPS_PT[i] < cur) return FONT_SIZE_STEPS_PT[i];
+  }
+  return FONT_SIZE_STEPS_PT[0];
+}
+
+export function computeMoveTabTargetIndex(
+  currentIndex: number,
+  totalTabs: number,
+  direction: 'left' | 'right'
+): number | null {
+  if (currentIndex < 0 || currentIndex >= totalTabs) return null;
+  if (direction === 'right') {
+    return currentIndex < totalTabs - 1 ? currentIndex + 1 : null;
+  }
+  return currentIndex > 0 ? currentIndex - 1 : null;
+}

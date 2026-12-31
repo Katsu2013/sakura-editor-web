@@ -56,7 +56,7 @@ HTML5 Canvas 2D 仮想レンダリングエンジンと、不可視 Native Input
   * 縦2分割、横2分割、4象限分割（Quad Split）、分割解除
 * **設定保持 & 互換性**:
   * `localStorage` 設定保存（スキーマ検証・破損時フォールバック付き）
-  * 本家形式の設定インポート / エクスポート（`sakura.ini` / タイプ別 `.ini` / `.col` / `.rkw` / `.kwd` / `.rule` / `.khp` / `.key` / `.mnu`、JSON 設定入出力は廃止済み）。ただし本家の全設定キー・全機能コード（機能コード表 250 件中 本家 `v2.4.3` 一致 238 件・Web版独自 12 件／本家 `Funccode_x.hsrc` `30000..32767` 実コマンド 361 件［範囲マーカー 5 件込み 366 件］、コマンド一覧 `ALL_COMMANDS` 249 件・実行ディスパッチ 248 グループ・case ラベル 283・双方向差分 0 件。詳細は `docs/command-compatibility.md`）を網羅しているわけではありません。
+  * 本家形式の設定インポート / エクスポート（`sakura.ini` / タイプ別 `.ini` / `.col` / `.rkw` / `.kwd` / `.rule` / `.khp` / `.key` / `.mnu`、JSON 設定入出力は廃止済み）。ただし本家の全設定キー・全機能コード（機能コード表 270 件中 本家 `v2.4.3` 一致 258 件・Web版独自 12 件／本家 `Funccode_x.hsrc` `30000..32767` 実コマンド 361 件［範囲マーカー 5 件込み 366 件］、コマンド一覧 `ALL_COMMANDS` 269 件・実行ディスパッチ 268 グループ・case ラベル 303・双方向差分 0 件。詳細は `docs/command-compatibility.md`）を網羅しているわけではありません。
   * 文字コードは `Shift_JIS` / `EUC-JP` / `ISO-2022-JP` / `UTF-8` / `UTF-8-BOM` / `UTF-16LE` / `UTF-16BE` / `CESU-8` / `Latin1` に対応。**`UTF-7` は非対応**（ブラウザ標準 API および `encoding-japanese` が非対応であること、また過去の XSS 等のセキュリティ上の制約があるため）。
 
 ---
