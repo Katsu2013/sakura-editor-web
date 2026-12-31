@@ -100,6 +100,7 @@ import type { SaveAsParams } from './ui/components/Dialogs/SaveAsDialog';
 import type { AutoSaveItem } from './ui/components/Dialogs/AutoSaveRecoveryDialog';
 import type { ReplaceExtraOptions } from './ui/components/Dialogs/SearchDialog';
 import type { GrepExecuteParams, GrepFolderSummary, GrepResultItem } from './ui/components/Dialogs/GrepDialog';
+import { MacroInputDialog, MacroYesNoDialog } from './ui/components/Dialogs/MacroPromptDialogs';
 
 const TypeSettingDialog = React.lazy(() => import('./ui/components/Dialogs/TypeSettingDialog').then((m) => ({ default: m.TypeSettingDialog })));
 const TypeListDialog = React.lazy(() => import('./ui/components/Dialogs/TypeListDialog').then((m) => ({ default: m.TypeListDialog })));
@@ -10022,154 +10023,32 @@ export const App: React.FC = () => {
         }}
       />
       {macroYesNoState && (
-        <div
-          className="sakura-dialog-overlay"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              const res = macroYesNoState.resolve;
-              setMacroYesNoState(null);
-              restoreEditorFocus();
-              res(false);
-            }
+        <MacroYesNoDialog
+          mode={macroYesNoState.mode}
+          message={macroYesNoState.message}
+          onResolve={(positive) => {
+            const res = macroYesNoState.resolve;
+            setMacroYesNoState(null);
+            restoreEditorFocus();
+            res(positive);
           }}
-        >
-          <div
-            className="sakura-dialog-window"
-            role="dialog"
-            aria-modal="true"
-            style={{ width: '380px', maxWidth: '90vw' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sakura-dialog-titlebar">
-              <span>マクロ確認</span>
-              <span
-                style={{ cursor: 'pointer', padding: '0 4px' }}
-                onClick={() => {
-                  const res = macroYesNoState.resolve;
-                  setMacroYesNoState(null);
-                  restoreEditorFocus();
-                  res(false);
-                }}
-              >
-                ✕
-              </span>
-            </div>
-            <div style={{ padding: '16px', fontSize: '13px', whiteSpace: 'pre-wrap' }}>
-              {macroYesNoState.message}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '8px 16px 12px' }}>
-              <button
-                className="sakura-dialog-btn primary"
-                autoFocus
-                onClick={() => {
-                  const res = macroYesNoState.resolve;
-                  setMacroYesNoState(null);
-                  restoreEditorFocus();
-                  res(true);
-                }}
-              >
-                {macroYesNoState.mode === 'okcancel' ? 'OK' : 'はい(Y)'}
-              </button>
-              <button
-                className="sakura-dialog-btn"
-                onClick={() => {
-                  const res = macroYesNoState.resolve;
-                  setMacroYesNoState(null);
-                  restoreEditorFocus();
-                  res(false);
-                }}
-              >
-                {macroYesNoState.mode === 'okcancel' ? 'キャンセル' : 'いいえ(N)'}
-              </button>
-            </div>
-          </div>
-        </div>
+        />
       )}
       {macroInputState && (
-        <div
-          className="sakura-dialog-overlay"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              const res = macroInputState.resolve;
-              setMacroInputState(null);
-              restoreEditorFocus();
-              res(null);
-            }
+        <MacroInputDialog
+          message={macroInputState.message}
+          value={macroInputState.value}
+          maxLen={macroInputState.maxLen}
+          onChangeValue={(nextVal) =>
+            setMacroInputState((prev) => (prev ? { ...prev, value: nextVal } : null))
+          }
+          onResolve={(val) => {
+            const res = macroInputState.resolve;
+            setMacroInputState(null);
+            restoreEditorFocus();
+            res(val);
           }}
-        >
-          <div
-            className="sakura-dialog-window"
-            role="dialog"
-            aria-modal="true"
-            style={{ width: '420px', maxWidth: '92vw' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sakura-dialog-titlebar">
-              <span>マクロ入力</span>
-              <span
-                style={{ cursor: 'pointer', padding: '0 4px' }}
-                onClick={() => {
-                  const res = macroInputState.resolve;
-                  setMacroInputState(null);
-                  restoreEditorFocus();
-                  res(null);
-                }}
-              >
-                ✕
-              </span>
-            </div>
-            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '13px', whiteSpace: 'pre-wrap' }}>{macroInputState.message}</div>
-              <input
-                type="text"
-                autoFocus
-                maxLength={macroInputState.maxLen}
-                value={macroInputState.value}
-                onChange={(e) =>
-                  setMacroInputState((prev) => (prev ? { ...prev, value: e.target.value } : null))
-                }
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    const res = macroInputState.resolve;
-                    const val = macroInputState.value;
-                    setMacroInputState(null);
-                    restoreEditorFocus();
-                    res(val);
-                  }
-                }}
-                style={{ padding: '4px 6px', fontSize: '13px' }}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '4px 16px 12px' }}>
-              <button
-                className="sakura-dialog-btn primary"
-                onClick={() => {
-                  const res = macroInputState.resolve;
-                  const val = macroInputState.value;
-                  setMacroInputState(null);
-                  restoreEditorFocus();
-                  res(val);
-                }}
-              >
-                OK
-              </button>
-              <button
-                className="sakura-dialog-btn"
-                onClick={() => {
-                  const res = macroInputState.resolve;
-                  setMacroInputState(null);
-                  restoreEditorFocus();
-                  res(null);
-                }}
-              >
-                キャンセル
-              </button>
-            </div>
-          </div>
-        </div>
+        />
       )}
       {macroPathDialogState && (
         <div

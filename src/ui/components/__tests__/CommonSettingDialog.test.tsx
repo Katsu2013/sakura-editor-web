@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { CommonSettingDialog } from '../Dialogs/CommonSettingDialog';
+import { DEFAULT_COMMON_SETTINGS, type CommonSettingsModel } from '../../../core/config/CommonSettingsModel';
+import { PlatformService } from '../../../core/platform/PlatformService';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function makeSettings(): CommonSettingsModel {
+  return structuredClone(DEFAULT_COMMON_SETTINGS);
+}
+
+describe('UI: CommonSettingDialog', () => {
+  it('toggles macro autoExecOnSave and persists only on OK (never on Cancel)', () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    const base = makeSettings();
+    base.macros = [
+      { id: 1, name: 'save-hook.js', path: 'save-hook.js', shortcut: '', autoExecOnSave: false },
+    ];
+
+    const { rerender } = render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="macro"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    const checkbox = screen.getByLabelText(/ファイル保存前/) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+
+    // キャンセル時は onSave を呼ばない
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 再度開いて ON -> OK で保存される
+    rerender(
+      <CommonSettingDialog
+        isOpen={false}
+        initialTab="macro"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="macro"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    const checkbox2 = screen.getByLabelText(/ファイル保存前/) as HTMLInputElement;
+    expect(checkbox2.checked).toBe(false);
+    fireEvent.click(checkbox2);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].macros[0].autoExecOnSave).toBe(true);
+  });
+
+  it('registers and clears EditorConfig on file tab without calling real pickers', async () => {
+    const ecContent = 'root = true\n[*]\nindent_size = 2\n';
+    const pickSpy = vi.spyOn(PlatformService, 'pickFile').mockResolvedValue({
+      name: '.editorconfig',
+      path: '.editorconfig',
+      content: ecContent,
+      size: ecContent.length,
+    });
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="file"
+        settings={makeSettings()}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '.editorconfig を選択...' }));
+    await waitFor(() => {
+      expect(screen.getByText(new RegExp(`\\.editorconfig（${ecContent.length} 文字）`))).toBeTruthy();
+    });
+    expect(pickSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '解除 / クリア' }));
+    expect(screen.getByText(/登録状態:\s*未登録/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('displays explicit unsupported warning on plugin tab', () => {
+    const { container } = render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="plugin"
+        settings={makeSettings()}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />
+    );
+
+    expect(container.textContent).toContain('ネイティブ Win32 DLL プラグイン');
+    expect(container.textContent).toContain('未対応');
+    expect(container.textContent).toContain('プラグインコードの実行は行いません');
+  });
+});
