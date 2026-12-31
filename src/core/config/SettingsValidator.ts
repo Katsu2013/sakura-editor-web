@@ -216,6 +216,9 @@ function sanitizeMacros(raw: unknown, rejectInlineScripts: boolean): MacroRegist
     if (typeof item.shortcut === 'string' && item.shortcut.length <= 64) {
       entry.shortcut = item.shortcut;
     }
+    if (typeof item.autoExecOnSave === 'boolean') {
+      entry.autoExecOnSave = item.autoExecOnSave;
+    }
     out.push(entry);
   }
   return out.length > 0 ? out : DEFAULT_COMMON_SETTINGS.macros;

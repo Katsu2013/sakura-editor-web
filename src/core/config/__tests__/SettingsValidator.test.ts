@@ -153,4 +153,15 @@ describe('SettingsValidator', () => {
     expect(sanitizeCommonSettings({ file: { defaultLineEnding: 'LS' } }).file.defaultLineEnding).toBe('LS');
     expect(sanitizeCommonSettings({ file: { defaultLineEnding: 'INVALID' } }).file.defaultLineEnding).toBe('CRLF');
   });
+
+  it('preserves boolean autoExecOnSave on macros and drops corrupted values', () => {
+    const res = sanitizeCommonSettings({
+      macros: [
+        { id: 0, name: 'save-hook', path: 'hook.js', autoExecOnSave: true },
+        { id: 1, name: 'corrupt', path: 'x.js', autoExecOnSave: 'yes' },
+      ],
+    });
+    expect(res.macros[0].autoExecOnSave).toBe(true);
+    expect(res.macros[1].autoExecOnSave).toBeUndefined();
+  });
 });

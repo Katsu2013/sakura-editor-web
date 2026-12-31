@@ -839,3 +839,61 @@ export function stepMenuIndex(curIdx: number, length: number, delta: 1 | -1): nu
   const safe = curIdx < 0 || curIdx >= length ? 0 : curIdx;
   return (safe + delta + length) % length;
 }
+
+/**
+ * 保存時自動実行マクロ対象（autoExecOnSave === true）を id 昇順で返す。
+ */
+export function getAutoExecOnSaveMacros<T extends { id: number; autoExecOnSave?: boolean }>(
+  macros: ReadonlyArray<T>
+): T[] {
+  return macros.filter((m) => Boolean(m.autoExecOnSave)).sort((a, b) => a.id - b.id);
+}
+
+/**
+ * 保存時自動実行マクロの実行結果・再入制御。
+ * - 再入中（マクロ内からの保存）はスキップしてそのまま保存を進める（無限再帰防止）。
+ * - 実行エラー／タイムアウト時は保存を中止し、編集内容と元ファイルを保持する。
+ */
+export async function runSaveTimeMacros(params: {
+  macros: ReadonlyArray<{ id: number; name?: string; autoExecOnSave?: boolean }>;
+  isAlreadyRunning: boolean;
+  isReadOnly: boolean;
+  getScript: (macroId: number) => string | null;
+  execute: (script: string, macro: { id: number; name?: string }) => Promise<void>;
+  onSkipNotice?: (message: string) => void;
+}): Promise<{ proceedSave: boolean; ranCount: number; abortedMessage?: string }> {
+  if (params.isAlreadyRunning) {
+    return { proceedSave: true, ranCount: 0 };
+  }
+  const targets = getAutoExecOnSaveMacros(params.macros);
+  if (targets.length === 0) {
+    return { proceedSave: true, ranCount: 0 };
+  }
+  if (params.isReadOnly) {
+    params.onSkipNotice?.('ビューモード（読み取り専用）のため、保存時自動実行マクロはスキップしました。');
+    return { proceedSave: true, ranCount: 0 };
+  }
+
+  let ranCount = 0;
+  for (const macro of targets) {
+    const script = params.getScript(macro.id);
+    if (!script) {
+      params.onSkipNotice?.(
+        `保存時マクロ「${macro.name || macro.id}」のスクリプトが未読込のためスキップしました。`
+      );
+      continue;
+    }
+    try {
+      await params.execute(script, macro);
+      ranCount++;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return {
+        proceedSave: false,
+        ranCount,
+        abortedMessage: `保存時マクロ「${macro.name || macro.id}」でエラーが発生したため保存を中止しました: ${reason}`,
+      };
+    }
+  }
+  return { proceedSave: true, ranCount };
+}

@@ -50,6 +50,8 @@ import {
   switchAdjacentGroup,
   shouldCloseSourceTabAfterTagJump,
   stepMenuIndex,
+  getAutoExecOnSaveMacros,
+  runSaveTimeMacros,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -732,5 +734,69 @@ describe('EditCommands (Command A-batch 1)', () => {
     expect(sakuraTokenToWebEntry(31336)?.enumName).toBe('F_WINLIST');
     // Distinct from F_DLGWINLIST (31337)
     expect(webIdToSakuraEntry('dlg-win-list')?.code).toBe(31337);
+  });
+
+  it('handles save-time auto-execution macros, re-entry guard, missing scripts, and error abort', async () => {
+    const macros = [
+      { id: 5, name: 'second', autoExecOnSave: true },
+      { id: 2, name: 'first', autoExecOnSave: true },
+      { id: 1, name: 'manual', autoExecOnSave: false },
+      { id: 9, name: 'missing', autoExecOnSave: true },
+    ];
+    expect(getAutoExecOnSaveMacros(macros).map((m) => m.id)).toEqual([2, 5, 9]);
+
+    // 1. Normal run executes in id order and skips missing script with notice
+    const executed: number[] = [];
+    const notices: string[] = [];
+    const ok = await runSaveTimeMacros({
+      macros,
+      isAlreadyRunning: false,
+      isReadOnly: false,
+      getScript: (id) => (id === 9 ? null : `// macro ${id}`),
+      execute: async (_script, macro) => {
+        executed.push(macro.id);
+      },
+      onSkipNotice: (msg) => notices.push(msg),
+    });
+    expect(ok).toEqual({ proceedSave: true, ranCount: 2 });
+    expect(executed).toEqual([2, 5]);
+    expect(notices.length).toBe(1);
+
+    // 2. Re-entry guard skips macros and allows nested save to proceed
+    const reExec: number[] = [];
+    const reEntry = await runSaveTimeMacros({
+      macros,
+      isAlreadyRunning: true,
+      isReadOnly: false,
+      getScript: () => '// noop',
+      execute: async (_s, m) => { reExec.push(m.id); },
+    });
+    expect(reEntry).toEqual({ proceedSave: true, ranCount: 0 });
+    expect(reExec).toEqual([]);
+
+    // 3. Read-only doc skips macros cleanly
+    const roNotices: string[] = [];
+    const roRes = await runSaveTimeMacros({
+      macros,
+      isAlreadyRunning: false,
+      isReadOnly: true,
+      getScript: () => '// noop',
+      execute: async () => { throw new Error('should not run'); },
+      onSkipNotice: (msg) => roNotices.push(msg),
+    });
+    expect(roRes).toEqual({ proceedSave: true, ranCount: 0 });
+    expect(roNotices.length).toBe(1);
+
+    // 4. Error/timeout aborts save with clear error message
+    const errRes = await runSaveTimeMacros({
+      macros: [{ id: 1, name: 'boom', autoExecOnSave: true }],
+      isAlreadyRunning: false,
+      isReadOnly: false,
+      getScript: () => 'throw new Error("bad")',
+      execute: async () => { throw new Error('timeout 5s'); },
+    });
+    expect(errRes.proceedSave).toBe(false);
+    expect(errRes.abortedMessage).toContain('boom');
+    expect(errRes.abortedMessage).toContain('timeout 5s');
   });
 });

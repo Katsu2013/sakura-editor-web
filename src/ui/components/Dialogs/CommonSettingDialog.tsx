@@ -3842,6 +3842,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                               onClick={() => setSelectedMacroIdx(idx)}
                             >
                               {idx.toString().padStart(2, '0')}: {item && item.name ? item.name : '(空き)'}
+                              {item?.autoExecOnSave ? ' [保存]' : ''}
                             </div>
                           );
                         })}
@@ -3907,6 +3908,24 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                                 placeholder="例: Ctrl+Shift+1"
                                 style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
                               />
+
+                              <span>自動実行:</span>
+                              <label
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  fontSize: '11px',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(currentMacro.autoExecOnSave)}
+                                  onChange={(e) => updateMacro({ autoExecOnSave: e.target.checked })}
+                                />
+                                <span>ファイル保存前（GetSaveFilename() に保存先名を渡す）</span>
+                              </label>
                             </div>
                           );
                         })()}

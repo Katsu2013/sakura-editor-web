@@ -5,6 +5,8 @@ export interface MacroRegistration {
   name: string;
   path: string;
   shortcut?: string;
+  /** 自動実行マクロ: ファイル保存前（保存先確定後・書込前）に実行する */
+  autoExecOnSave?: boolean;
 }
 
 export interface MenuItemNode {

@@ -40,6 +40,7 @@ import {
   parseCustMenuCommandIndex,
   reorderTabsByGroup,
   resolveSelectCountMode,
+  runSaveTimeMacros,
   separateTabToNewGroup,
   shouldCloseSourceTabAfterTagJump,
   stepFontSizePt,
@@ -2704,34 +2705,6 @@ export const App: React.FC = () => {
           ? true
           : doc.hasBom;
 
-      // S09: 書き込み開始前のバッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
-      const snapshotBuffer = doc.buffer;
-      const snapshotVersion = snapshotBuffer.getVersion();
-
-      // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
-      const textToSave = explicitLineEnding
-        ? snapshotBuffer.getText(explicitLineEnding)
-        : snapshotBuffer.getText();
-
-      // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字を事前検知して警告
-      await CharEncoding.ensureLoaded();
-    const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
-      if (!lossCheck.lossless) {
-        const sampleChar = lossCheck.firstLossyChar || '?';
-        const proceed = window.confirm(
-          `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
-            `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
-            `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
-        );
-        if (!proceed) return false;
-      }
-
-      const encoded = CharEncoding.encode(
-        textToSave,
-        targetEncoding,
-        effectiveBom !== undefined ? { bom: effectiveBom } : undefined
-      );
-
       let handle = doc.fileHandle;
       let pickedViaSavePicker = false;
       if (saveAs || !handle) {
@@ -2756,7 +2729,70 @@ export const App: React.FC = () => {
             if (pickerErr.name === 'AbortError') return false;
             throw pickerErr;
           }
-        } else {
+        }
+      }
+
+      // 保存時自動実行マクロ（保存先確定後・欠落検知／エンコード／書込前）
+      // GetSaveFilename() へ保存先ファイル名のみを渡し、OS フルパスは捏造しない。
+      const resolvedSaveFileName = handle?.name || targetTitle;
+      const saveMacroOutcome = await (async () => {
+        if (isRunningSaveMacroRef.current) {
+          return { proceedSave: true, ranCount: 0 };
+        }
+        isRunningSaveMacroRef.current = true;
+        try {
+          return await runSaveTimeMacros({
+            macros: commonSettings.macros,
+            isAlreadyRunning: false,
+            isReadOnly: Boolean(doc.isReadOnly),
+            getScript: (id) => PlatformService.getMacroCode(id),
+            execute: async (script) => {
+              await runSaveMacroRef.current(script, doc, resolvedSaveFileName);
+            },
+            onSkipNotice: (msg) => showStatusNotification(msg),
+          });
+        } finally {
+          isRunningSaveMacroRef.current = false;
+        }
+      })();
+      if (!saveMacroOutcome.proceedSave) {
+        const extra = pickedViaSavePicker
+          ? '（ブラウザ仕様により選択済みファイルは空になっている可能性があります。編集内容は保持しています）'
+          : '';
+        showStatusNotification(`${saveMacroOutcome.abortedMessage || '保存時マクロエラーにより保存を中止しました。'}${extra}`);
+        return false;
+      }
+
+      // S09: マクロ実行完了後の最新バッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
+      const snapshotBuffer = doc.buffer;
+      const snapshotVersion = snapshotBuffer.getVersion();
+
+      // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
+      const textToSave = explicitLineEnding
+        ? snapshotBuffer.getText(explicitLineEnding)
+        : snapshotBuffer.getText();
+
+      // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字を事前検知して警告
+      await CharEncoding.ensureLoaded();
+      const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
+      if (!lossCheck.lossless) {
+        const sampleChar = lossCheck.firstLossyChar || '?';
+        const proceed = window.confirm(
+          `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
+            `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
+            `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
+        );
+        if (!proceed) return false;
+      }
+
+      const encoded = CharEncoding.encode(
+        textToSave,
+        targetEncoding,
+        effectiveBom !== undefined ? { bom: effectiveBom } : undefined
+      );
+
+      if ((saveAs || !doc.fileHandle) && !handle) {
+        {
           // ダウンロード経路: 保存先の原本取得は不可のため、退避済み rawBytes または今回テキストを退避
           if (commonSettings.backup.createBackup && doc.rawBytes && doc.rawBytes.byteLength > 0) {
             PlatformService.saveBackupBytes(doc.id, targetTitle, doc.rawBytes, {
@@ -4456,6 +4492,10 @@ export const App: React.FC = () => {
     y: number;
   }>({ isOpen: false, items: [], x: 0, y: 0 });
   const macroRecursionDepthRef = useRef(0);
+  const isRunningSaveMacroRef = useRef(false);
+  const runSaveMacroRef = useRef<(script: string, targetDoc: TabDoc, saveFileName: string) => Promise<void>>(
+    async () => {}
+  );
   const [macroYesNoState, setMacroYesNoState] = useState<{
     mode: 'yesno' | 'okcancel';
     message: string;
@@ -5001,8 +5041,13 @@ export const App: React.FC = () => {
   });
 
   // 統合マクロ実行ヘルパー (キーマクロ / 登録マクロ / マクロダイアログ共通で本家完全互換コンテキストを供給)
-  const runMacroScript = useCallback(async (script: string) => {
-    if (currentDoc.isReadOnly) {
+  const executeMacroCore = useCallback(async (
+    script: string,
+    options?: { targetDoc?: TabDoc; saveFileName?: string; rethrow?: boolean }
+  ) => {
+    const targetDoc = options?.targetDoc ?? currentDoc;
+    const isSaveHook = options?.saveFileName !== undefined;
+    if (targetDoc.isReadOnly) {
       showStatusNotification('ビューモード（読み取り専用）のためマクロ編集は実行できません');
       return;
     }
@@ -5023,33 +5068,65 @@ export const App: React.FC = () => {
       }
     }
     if (macroRecursionDepthRef.current >= 5) {
-      showStatusNotification('マクロの再帰呼び出し上限（5階層）に達したため中断しました。');
+      const msg = 'マクロの再帰呼び出し上限（5階層）に達したため中断しました。';
+      showStatusNotification(msg);
+      if (options?.rethrow) throw new Error(msg);
       return;
     }
+    const targetType = isSaveHook
+      ? (typeSettingsList.find((t) => t.id === targetDoc.typeSettingId) ?? activeTypeSetting)
+      : activeTypeSetting;
+    const targetCursor = isSaveHook ? targetDoc.cursor : activeCursor;
+    const targetSelection = isSaveHook ? targetDoc.selection : activeSelection;
+    const updateTargetDoc = (updater: (d: TabDoc) => TabDoc) => {
+      if (isSaveHook) {
+        setTabs((prev) => prev.map((t) => (t.id === targetDoc.id ? updater(t) : t)));
+      } else {
+        updateCurrentDoc(updater);
+      }
+    };
     macroRecursionDepthRef.current += 1;
     try {
-      pushUndoState();
+      if (isSaveHook) {
+        targetDoc.undoManager.pushState({
+          text: targetDoc.buffer.getText(),
+          cursor: { ...targetDoc.cursor },
+          selection: targetDoc.selection ? { ...targetDoc.selection } : null,
+          lineEnding: targetDoc.lineEnding,
+          encoding: targetDoc.encoding,
+          hasBom: targetDoc.hasBom,
+        });
+      } else {
+        pushUndoState();
+      }
       await MacroEngine.executeMacro(script, {
-        buffer: currentDoc.buffer,
-        cursor: activeCursor,
-        selection: activeSelection,
-        bookmarkManager: currentDoc.bookmarkManager,
-        setCursor: (pos) => setActivePaneState({ cursor: pos }),
-        setSelection: (sel) => setActivePaneState({ selection: sel }),
-        triggerChange: () => updateCurrentDoc((d) => ({ ...d, isModified: true })),
+        buffer: targetDoc.buffer,
+        cursor: targetCursor,
+        selection: targetSelection,
+        bookmarkManager: targetDoc.bookmarkManager,
+        setCursor: (pos) =>
+          isSaveHook
+            ? updateTargetDoc((d) => ({ ...d, cursor: pos }))
+            : setActivePaneState({ cursor: pos }),
+        setSelection: (sel) =>
+          isSaveHook
+            ? updateTargetDoc((d) => ({ ...d, selection: sel }))
+            : setActivePaneState({ selection: sel }),
+        triggerChange: () => updateTargetDoc((d) => ({ ...d, isModified: true })),
         undo: handleUndo,
         redo: handleRedo,
-        fileName: currentDoc.title,
-        encoding: currentDoc.encoding,
-        lineEnding: currentDoc.lineEnding,
-        tabSize: activeTypeSetting.wrapConfig.tabSize || 4,
+        fileName: targetDoc.title,
+        ...(isSaveHook ? { saveFileName: options.saveFileName } : {}),
+        encoding: targetDoc.encoding,
+        lineEnding: targetDoc.lineEnding,
+        tabSize: targetType.wrapConfig.tabSize || 4,
         viewLines: activeViewMetricsRef.current.viewLines,
         viewColumns: activeViewMetricsRef.current.viewColumns,
         viewTop: activeViewMetricsRef.current.viewTop,
-        wrapColumn: activeTypeSetting.wrapConfig.wrapColumn,
-        typeExtensions: activeTypeSetting.extensions || '',
+        wrapColumn: targetType.wrapConfig.wrapColumn,
+        typeExtensions: targetType.extensions || '',
         isShownStatus: commonSettings.statusbar.showStatusbar,
-        insertSpacesForTab: Boolean(activeTypeSetting.insertSpacesForTab),
+        insertSpacesForTab: Boolean(targetType.insertSpacesForTab),
         onChangeInsertSpace: (insertSpace) => {
           const targetId = activeTypeSetting.id;
           setTypeSettingsList((prev) =>
@@ -5077,9 +5154,9 @@ export const App: React.FC = () => {
             showStatusNotification('最近使ったファイルの履歴がありません。');
             return;
           }
-          const text = recentFiles.join(lineEndingToString(currentDoc.lineEnding));
-          currentDoc.buffer.insert(activeCursor, text);
-          updateCurrentDoc((d) => ({ ...d, isModified: true }));
+          const text = recentFiles.join(lineEndingToString(targetDoc.lineEnding));
+          targetDoc.buffer.insert(targetCursor, text);
+          updateTargetDoc((d) => ({ ...d, isModified: true }));
         },
         macroCookies: cookieStore,
         onSetCookie: (scope, key, value) => {
@@ -5208,11 +5285,24 @@ export const App: React.FC = () => {
       });
       setBookmarkVersion((v) => v + 1);
     } catch (err: any) {
+      if (options?.rethrow) {
+        throw err;
+      }
       alert(`マクロ実行エラー: ${err.message}`);
     } finally {
       macroRecursionDepthRef.current = Math.max(0, macroRecursionDepthRef.current - 1);
     }
-  }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, commonSettings.statusbar.showStatusbar, commonSettings.keyBindings, recentFiles, showStatusNotification]);
+  }, [pushUndoState, currentDoc, activeCursor, activeSelection, setActivePaneState, updateCurrentDoc, handleUndo, handleRedo, activeTypeSetting, typeSettingsList, commonSettings.statusbar.showStatusbar, commonSettings.keyBindings, recentFiles, showStatusNotification]);
+
+  const runMacroScript = useCallback(async (script: string) => {
+    await executeMacroCore(script);
+  }, [executeMacroCore]);
+
+  useEffect(() => {
+    runSaveMacroRef.current = async (script, targetDoc, saveFileName) => {
+      await executeMacroCore(script, { targetDoc, saveFileName, rethrow: true });
+    };
+  }, [executeMacroCore]);
 
   // キーマクロの直接読み込み (ツール -> キーマクロの読み込み / Ctrl+Shift+L で即実行可能)
   const handleLoadKeyMacroFile = useCallback(() => {
