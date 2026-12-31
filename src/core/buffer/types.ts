@@ -25,6 +25,7 @@ export type CharacterEncoding =
   | 'ISO-2022-JP'
   | 'UTF-16LE'
   | 'UTF-16BE'
+  | 'UTF-7'
   | 'CESU-8'
   | 'Latin1';
 

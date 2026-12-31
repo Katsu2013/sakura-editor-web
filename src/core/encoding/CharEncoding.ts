@@ -1,5 +1,6 @@
 import type EncodingType from 'encoding-japanese';
 import type { CharacterEncoding, LineEnding } from '../buffer/types';
+import { decodeUtf7, encodeUtf7 } from './Utf7Codec';
 
 let loadedEncoding: typeof EncodingType | null = null;
 let encodingLoadPromise: Promise<typeof EncodingType> | null = null;
@@ -106,7 +107,7 @@ export class CharEncoding {
 
   /**
    * 本家サクラエディタ Ver. 2.4.3.7173 の ECodeType 数値を CharacterEncoding へ変換する。
-   * 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(未サポート: null), 6=UTF-16BE, 7=CESU-8, 8=Latin1
+   * 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(RFC 2152、自動判別非対象), 6=UTF-16BE, 7=CESU-8, 8=Latin1
    */
   public static sakuraCodeTypeToEncoding(
     codeType: number,
@@ -124,8 +125,7 @@ export class CharEncoding {
       case 4:
         return bom ? 'UTF-8-BOM' : 'UTF-8';
       case 5:
-        // ECodeType::CODE_UTF7 はブラウザ標準 API / encoding-japanese 非対応かつセキュリティ制約のため未サポート
-        return null;
+        return 'UTF-7';
       case 6:
         return 'UTF-16BE';
       case 7:
@@ -153,6 +153,8 @@ export class CharEncoding {
       case 'UTF-8':
       case 'UTF-8-BOM':
         return 4;
+      case 'UTF-7':
+        return 5;
       case 'UTF-16BE':
         return 6;
       case 'CESU-8':
@@ -244,6 +246,9 @@ export class CharEncoding {
   ): string {
     if (encoding === 'Latin1') {
       return CharEncoding.decodeLatin1(buffer);
+    }
+    if (encoding === 'UTF-7') {
+      return decodeUtf7(buffer);
     }
     if (encoding === 'CESU-8') {
       const data =
@@ -464,6 +469,11 @@ export class CharEncoding {
       return result;
     }
 
+    // UTF-7 (RFC 2152): 自前コーデックで ASCII + Modified Base64 エンコード
+    if (targetEncoding === 'UTF-7') {
+      return encodeUtf7(text);
+    }
+
     // CESU-8: UTF-16 各コード単位を個別に 1..3 バイト UTF-8 化（サロゲートペアは 3+3 バイト）
     if (targetEncoding === 'CESU-8') {
       const bytes: number[] = [];
@@ -593,6 +603,7 @@ export class CharEncoding {
       encoding === 'UTF-8-BOM' ||
       encoding === 'UTF-16LE' ||
       encoding === 'UTF-16BE' ||
+      encoding === 'UTF-7' ||
       encoding === 'CESU-8'
     ) {
       return { lossless: true, lossyCount: 0 };
@@ -682,6 +693,7 @@ export class CharEncoding {
       case 'ISO-2022-JP': return 'JIS';
       case 'UTF-16LE': return 'Unicode (LE)';
       case 'UTF-16BE': return 'Unicode (BE)';
+      case 'UTF-7': return 'UTF-7';
       case 'CESU-8': return 'CESU-8';
       case 'Latin1': return 'Latin1';
     }
@@ -702,9 +714,11 @@ export class CharEncoding {
       | 'CodeCnvUNICODEtoSJIS'
       | 'CodeCnvUNICODEBEtoSJIS'
       | 'UTF8toSJIS'
+      | 'UTF7toSJIS'
       | 'SJIStoJIS'
       | 'SJIStoEUC'
       | 'SJIStoUTF8'
+      | 'SJIStoUTF7'
   ): string {
     if (!text) return text;
     if (mode === 'SJIStoJIS') {
@@ -719,6 +733,10 @@ export class CharEncoding {
       const bytes = CharEncoding.encode(text, 'UTF-8', { bom: false });
       return CharEncoding.decodeWithEncoding(bytes, 'Latin1').text;
     }
+    if (mode === 'SJIStoUTF7') {
+      const bytes = CharEncoding.encode(text, 'UTF-7', { bom: false });
+      return CharEncoding.decodeWithEncoding(bytes, 'Latin1').text;
+    }
     const rawBytes = CharEncoding.encode(text, 'Latin1', { bom: false });
     if (mode === 'AutoToSJIS') {
       return CharEncoding.decode(rawBytes, 'Shift_JIS').text;
@@ -729,6 +747,7 @@ export class CharEncoding {
       CodeCnvUNICODEtoSJIS: 'UTF-16LE',
       CodeCnvUNICODEBEtoSJIS: 'UTF-16BE',
       UTF8toSJIS: 'UTF-8',
+      UTF7toSJIS: 'UTF-7',
     };
     return CharEncoding.decodeWithEncoding(rawBytes, srcMap[mode]).text;
   }

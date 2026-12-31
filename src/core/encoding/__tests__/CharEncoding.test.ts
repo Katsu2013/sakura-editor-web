@@ -92,14 +92,15 @@ describe('CharEncoding', () => {
     expect(CharEncoding.decode(CharEncoding.encode('no-newline', 'UTF-8')).lineEnding).toBe('CRLF');
   });
 
-  it('maps authentic Sakura Editor ECodeType values (6=UTF-16BE, 5=UTF-7 unsupported) (C16)', () => {
+  it('maps authentic Sakura Editor ECodeType values (6=UTF-16BE, 5=UTF-7 RFC 2152)', () => {
     expect(CharEncoding.sakuraCodeTypeToEncoding(0)).toBe('Shift_JIS');
     expect(CharEncoding.sakuraCodeTypeToEncoding(1)).toBe('ISO-2022-JP');
     expect(CharEncoding.sakuraCodeTypeToEncoding(2)).toBe('EUC-JP');
     expect(CharEncoding.sakuraCodeTypeToEncoding(3)).toBe('UTF-16LE');
     expect(CharEncoding.sakuraCodeTypeToEncoding(4, false)).toBe('UTF-8');
     expect(CharEncoding.sakuraCodeTypeToEncoding(4, true)).toBe('UTF-8-BOM');
-    expect(CharEncoding.sakuraCodeTypeToEncoding(5)).toBeNull();
+    expect(CharEncoding.sakuraCodeTypeToEncoding(5)).toBe('UTF-7');
+    expect(CharEncoding.encodingToSakuraCodeType('UTF-7')).toBe(5);
     expect(CharEncoding.sakuraCodeTypeToEncoding(6)).toBe('UTF-16BE');
     expect(CharEncoding.encodingToSakuraCodeType('UTF-16BE')).toBe(6);
   });

@@ -2105,15 +2105,15 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     expect(() => replayMacroOps(actions.map((type) => ({ type })), unwiredCtx)).not.toThrow();
   });
 
-  it('dispatches all 20 file/reopen/print/browse/viewmode macro APIs via onFileAction and safely no-ops when unwired', async () => {
+  it('dispatches all 21 file/reopen/print/browse/viewmode macro APIs via onFileAction and safely no-ops when unwired', async () => {
     const actions = [
       'FileSave', 'FileSaveAll', 'FileSaveAsDialog', 'FileCloseOpen',
       'FileReopen', 'FileReopenSJIS', 'FileReopenJIS', 'FileReopenEUC', 'FileReopenLatin1',
-      'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenCESU8',
+      'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenUTF7', 'FileReopenCESU8',
       'Print', 'PrintDialog', 'PrintPreview', 'PrintPageSetup', 'Browse', 'ViewMode', 'ReadOnly',
     ] as const;
 
-    // 1. Worker sandbox emits all 20 ops cleanly (including optional arg on FileReopen*)
+    // 1. Worker sandbox emits all 21 ops cleanly (including optional arg on FileReopen*)
     const workerSrc = buildMacroWorkerSource();
     const posted: Array<{ ok: boolean; error?: string; ops?: unknown[] }> = [];
     const fakeSelf = {
@@ -2688,7 +2688,7 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     const insertRecent = vi.fn();
     const allCodeOps = [
       'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS',
-      'CodeCnvUNICODEBEtoSJIS', 'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
+      'CodeCnvUNICODEBEtoSJIS', 'UTF8toSJIS', 'UTF7toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8', 'SJIStoUTF7',
     ] as const;
     await MacroEngine.executeMacro(
       [...allCodeOps, 'CopyKeyBindList', 'InsertFileUsedRecently', 'CopyColorHtml'].map((n) => `S_${n}(0);`).join('\n'),

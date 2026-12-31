@@ -2,6 +2,7 @@ import { TextBuffer } from './TextBuffer';
 import { LayoutEngine, type WrapConfig } from '../layout/LayoutEngine';
 import { LineMap } from '../layout/LineMap';
 import type { CharacterEncoding, Position, SelectionRange } from './types';
+import { encodeUtf7 } from '../encoding/Utf7Codec';
 
 const WORD_CHAR_RE = /[a-zA-Z0-9_\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/;
 
@@ -543,6 +544,9 @@ const utf8Encoder = new TextEncoder();
  */
 export function computeSelectedByteLength(text: string, encoding: CharacterEncoding): number {
   if (!text) return 0;
+  if (encoding === 'UTF-7') {
+    return encodeUtf7(text).byteLength;
+  }
   if (encoding === 'UTF-8' || encoding === 'UTF-8-BOM' || encoding === 'CESU-8') {
     return utf8Encoder.encode(text).byteLength;
   }

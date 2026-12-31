@@ -2,15 +2,15 @@
 
 - 一次情報: `sakura-editor/sakura` タグ `v2.4.3` / `sakura_core/macro/CSMacroMgr.cpp`（`//` コメントアウトされた無効 4 名：`PrintDialog` L70 / `OpenHHpp` L74 / `OpenCCpp` L75 / `WordReference` L109 を除外）
 - 再集計コマンド: `node scripts/gen_macro_doc.js <path/to/CSMacroMgr.cpp>`（または `SAKURA_MACRO_MGR_CPP` 環境変数）
-- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **335** 名 / **88.4%**、未実装: **44** 名）
-- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **335/385 = 87.0%**）。
-- 残件内訳: A/B 候補 **13** 名（従来 A/B **13** + C2 移行 **0**）、C1 本当に不可能 **25** 名、C3 方針判断必要 **6** 名
-- 到達可能上限（C1 を除いた最大同名数）: **354 / 379 名（93.4%）**（C3 も見送り維持時は **348 / 379**）
+- 抽出定義数（英字・`_` 始まり）: **379** 名（同名実装: **338** 名 / **89.2%**、未実装: **41** 名）
+- 分母注記: 数字始まりの旧名称 **6** 名（`1PageUp`, `1PageDown`, `1PageUp_Sel`, `1PageDown_Sel`, `1PageUp_BoxSel`, `1PageDown_BoxSel`）を含めた場合は **385** 名（同名実装 **338/385 = 87.8%**）。
+- 残件内訳: A/B 候補 **11** 名（従来 A/B **11** + C2 移行 **0**）、C1 本当に不可能 **24** 名、C3 方針判断必要 **6** 名
+- 到達可能上限（C1 を除いた最大同名数）: **355 / 379 名（93.7%）**（C3 も見送り維持時は **349 / 379**）
 - セキュリティ方針: マクロは隔離 iframe + CSP + Web Worker 内で実行。累積文字数増加上限（1,000,000 文字）および操作回数上限（10,000 回）を適用。
 - タブ・ウィンドウ／ファイル／検索系 API の実行モデル: Worker 内ではマクロ実行開始時点のアクティブ文書スナップショットに対してスクリプトを評価し、記録された `onTabWindowAction` / `onFileAction` / `onSearchAction` 命令をホスト側（`App.tsx`）で順番にリプレイする。ダイアログやファイル操作を伴うものはホスト側で非同期に起動されるため、後続マクロ命令を待たせず既存安全装置（`SaveConfirmDialog` / `confirm` / `SaveAsDialog` / ReDoS ガード）を必ず経由する。
   - **閉じる系 7 API / `FileCloseOpen`**: 未保存内容を無確認で破棄しない。キャンセル時は処理を中断して元文書を保持する。
   - **`FileSave` / `FileSaveAll` / `FileSaveAsDialog`**: `fileHandle` がない文書では既存の保存ダイアログ／ダウンロード保存にフォールバックし、`FileSaveAll` は途中キャンセル・未完了で即中断してステータス通知する。`FileSaveAsDialog` はダイアログ表示までが対象（任意パス指定の `FileSaveAs` は C3 未実装維持）。
-  - **`FileReopen*`（9 API）**: `readSourceBytesForDoc` で元ファイルまたは保存済み原バイト列（`rawBytes`）のみを再デコードし、現在テキストの再エンコードによる見せかけ開き直しは行わない。元データが無い場合は本文を保持しステータス通知する。
+  - **`FileReopen*`（10 API）**: `readSourceBytesForDoc` で元ファイルまたは保存済み原バイト列（`rawBytes`）のみを再デコードし、現在テキストの再エンコードによる見せかけ開き直しは行わない（`FileReopenUTF7` を含む。UTF-7 は自動判別非対象）。元データが無い場合は本文を保持しステータス通知する。
   - **`Print` / `PrintDialog`**: `PrintDialog` は本家 `v2.4.3` `CSMacroMgr.cpp` L70 コメントアウトのため**集計外の互換別名**として保持。ブラウザ制約によりサイレント直接印刷は不可のため、いずれも `window.print()`（ブラウザ印刷ダイアログ）を起動する。
   - **`Browse`**: ブラウザの関連付けアプリ起動や `file://` 相対パス参照は不可のため、アプリ内隔離 `<iframe sandbox>` プレビュー（`HtmlPreviewDialog`）による代替。非 HTML（`.txt` 等）は完全エスケープ＋スクリプト禁止 CSP でプレーンテキスト表示する。
   - **`ViewMode` / `ReadOnly`**: 本家 `CSMacroMgr.cpp` L79–80 のとおり双方とも `F_VIEWMODE` のトグル動作。ビューモード中は編集コマンド・マクロ編集を停止する。
@@ -26,7 +26,7 @@
   - **移動履歴・変更行移動・ホイールスクロール・表示位置系（20 API 実装）**: `MoveHistSet` / `MoveHistPrev` / `MoveHistNext`（マクロ実行をまたいで最大 100 件保持）、`GoModifyLineNext` / `GoModifyLinePrev` / `*_Sel`（`buffer.isLineModified` 準拠・循環探索）、`F_WndScrollDown` / `F_WndScrollUp`（1 行スクロール）、`WheelUp/Down/Left/Right`（`count * 3` 行/桁）、`WheelPageUp/Down/Left/Right`（`count * viewLines / viewColumns`）、`SetViewTop`（1 始まり表示先頭行）、`MoveCursorLayout`（1 始まり座標移動・`sel=1/2` 選択対応）、`GoLogicalLineTop_BoxSel`（矩形選択で論理行頭/インデント先頭へ移動）。スクロール要求は既存 `macroScrollRequest` 経由で全 6 ペインに配線済み。
   - **カスタムメニュー系（`CustMenu1`〜`CustMenu20` 実装）**: 既存 `commonSettings.custMenu.menus[N]`（1 始まり）をそのまま `<ContextMenu />` 経由で表示し、選択項目は `handleExecuteCommand`（全安全装置経由）で実行。未定義・空のメニューはポップアップを出さずステータス通知。マクロからカスタムメニュー経由の再帰実行は最大 5 階層に制限。
   - **追加バッチ（7 API 実装 / 13 API 見送り）**: `CustMenu21`〜`CustMenu24`（`CustMenu1..20` と共通実装・再帰上限 5）、`PropertyFile`（既存 `FilePropertyDialog` を表示。OS プロパティシートはブラウザ不可のため Web 版取得可能項目を表示）、`SetViewLeft`（1 始まり横スクロール位置・全 6 ペイン配線）、`CommitUndoBuffer`（`pushUndoState()` による Undo 区切り）を実装。`TileWinV` / `TileWinH`（単一ブラウザウィンドウ）、`WindowList`（専用一覧 UI 未実装）、`NextGroup` / `PrevGroup`（単一タブグループ）、`AddRefUndoBuffer` / `SetUndoBuffer` / `AppendUndoBufferCursor`（`COpeBuf` 内部構造非対応）、`IsIncludeClipboardFormat` / `GetClipboardByFormat` / `SetClipboardByFormat`（Win32 `CF_*` 同期 API 非対応）、`InsertFolderUsedRecently`（フォルダ履歴未保持・OS フルパス非公開）、`CreateMenu`（選択結果の同期返却不可）は見送り。
-  - **残り A/B 候補 18 名の精査（5 API 実装 / 13 API 見送り確定）**: `Complete`（アクティブペインで実 `WordCompletionPopup` を表示、全 6 ペイン配線）、`TileWinV` / `TileWinH`（単一ウィンドウ SPA の上下／左右分割 `splitMode` 代替）、`CopyTag`（本家書式 `<パス>(<行>,<桁>)` に合わせ、OS フルパスは捏造せず `<ファイル名>(<行>,<桁>)` をクリップボードへコピー）、`TagMake`（ファイル書込・外部 `ctags` 起動なしのメモリ内 `tags` タブ生成代替）を実装。**見送り確定 13 名**: `PutFile`（`str1`=パス, `int2`=文字コード, `int3`=出力オプション［ビット詳細未確認］）/ `InsFile`（`str1`=パス, `int2`=文字コード, `int3`=予約 `0`）（いずれも任意 OS パス I/O＝C3 同等のセキュリティ判断が必要）、`InsertFolderUsedRecently`（OS フォルダ履歴非保持）、`UTF7toSJIS` / `SJIStoUTF7`（UTF-7 非対応）、`CascadeWin`（単一ウィンドウ SPA で重なり表示不可）、`AddRefUndoBuffer` / `SetUndoBuffer` / `AppendUndoBufferCursor`（`COpeBuf` 参照カウンタ構造非対応）、`IsIncludeClipboardFormat` / `GetClipboardByFormat` / `SetClipboardByFormat`（Win32 任意クリップボード形式の同期操作不可）、`IsTextSelectingLock`（選択ロック機能未実装のため固定値 `0` 返却を回避）。
+  - **残り A/B 候補 18 名の精査（5 API 実装 / 13 API 見送り確定 → のち UTF-7 系 3 名を実装）**: `Complete`（アクティブペインで実 `WordCompletionPopup` を表示、全 6 ペイン配線）、`TileWinV` / `TileWinH`（単一ウィンドウ SPA の上下／左右分割 `splitMode` 代替）、`CopyTag`（本家書式 `<パス>(<行>,<桁>)` に合わせ、OS フルパスは捏造せず `<ファイル名>(<行>,<桁>)` をクリップボードへコピー）、`TagMake`（ファイル書込・外部 `ctags` 起動なしのメモリ内 `tags` タブ生成代替）を実装。**さらに自前 RFC 2152 コーデック（`src/core/encoding/Utf7Codec.ts`、自動判別非対象）導入により `UTF7toSJIS` / `SJIStoUTF7`（選択範囲限定）および `FileReopenUTF7`（元ファイルまたは保存済み原バイト列のみを再デコード）を実装**。**見送り確定 11 名**: `PutFile`（`str1`=パス, `int2`=文字コード, `int3`=出力オプション［ビット詳細未確認］）/ `InsFile`（`str1`=パス, `int2`=文字コード, `int3`=予約 `0`）（いずれも任意 OS パス I/O＝C3 同等のセキュリティ判断が必要）、`InsertFolderUsedRecently`（OS フォルダ履歴非保持）、`CascadeWin`（単一ウィンドウ SPA で重なり表示不可）、`AddRefUndoBuffer` / `SetUndoBuffer` / `AppendUndoBufferCursor`（`COpeBuf` 参照カウンタ構造非対応）、`IsIncludeClipboardFormat` / `GetClipboardByFormat` / `SetClipboardByFormat`（Win32 任意クリップボード形式の同期操作不可）、`IsTextSelectingLock`（選択ロック機能未実装のため固定値 `0` 返却を回避）。
   - **仕様照合メモ（本家 `v2.4.3` 一次情報確認）**: `WheelUp`/`WheelDown` コマンドは共通設定 `general.scrollLines`（既定 `3` 行）を参照し、横スクロール `WheelLeft`/`WheelRight` はブラウザから OS 設定 `SPI_GETWHEELSCROLLCHARS` を取得できないため `3` 桁固定。`bEnableExtEol` は本家でも編集中切替が Undo 不整合を招くため非推奨とされており、Web 版では常時有効（トグル UI 未実装）で安全に Unicode 改行を保持する差異を維持。`InsertFileUsedRecently` は本家 C++ 実装本文未確認のため注記付き代替を維持。タブグループ細部（最大数・`TabJointNext/Prev` 端挙動・空グループ・アクティブ選択規則）は `CTabWnd.cpp` 直接未照合のため差異明記を維持。
 
 ## 凡例
@@ -55,7 +55,7 @@
 | `FileReopenUNICODEBE` | `F_FILE_REOPEN_UNICODEBE` | 実装済み |
 | `FileReopenUTF8` | `F_FILE_REOPEN_UTF8` | 実装済み |
 | `FileReopenCESU8` | `F_FILE_REOPEN_CESU8` | 実装済み |
-| `FileReopenUTF7` | `F_FILE_REOPEN_UTF7` | C1(本当に不可能): UTF-7は標準API/ライブラリ非対応かつセキュリティ制約 |
+| `FileReopenUTF7` | `F_FILE_REOPEN_UTF7` | 実装済み |
 | `Print` | `F_PRINT` | 実装済み |
 | `PrintPreview` | `F_PRINT_PREVIEW` | 実装済み |
 | `PrintPageSetup` | `F_PRINT_PAGESETUP` | 実装済み |
@@ -219,11 +219,11 @@
 | `CodeCnvUNICODEtoSJIS` | `F_CODECNV_UNICODE2SJIS` | 実装済み |
 | `CodeCnvUNICODEBEtoSJIS` | `F_CODECNV_UNICODEBE2SJIS` | 実装済み |
 | `UTF8toSJIS` | `F_CODECNV_UTF82SJIS` | 実装済み |
-| `UTF7toSJIS` | `F_CODECNV_UTF72SJIS` | 未実装 |
+| `UTF7toSJIS` | `F_CODECNV_UTF72SJIS` | 実装済み |
 | `SJIStoJIS` | `F_CODECNV_SJIS2JIS` | 実装済み |
 | `SJIStoEUC` | `F_CODECNV_SJIS2EUC` | 実装済み |
 | `SJIStoUTF8` | `F_CODECNV_SJIS2UTF8` | 実装済み |
-| `SJIStoUTF7` | `F_CODECNV_SJIS2UTF7` | 未実装 |
+| `SJIStoUTF7` | `F_CODECNV_SJIS2UTF7` | 実装済み |
 | `Base64Decode` | `F_BASE64DECODE` | 実装済み |
 | `Uudecode` | `F_UUDECODE` | 実装済み |
 | `SearchDialog` | `F_SEARCH_DIALOG` | 実装済み |

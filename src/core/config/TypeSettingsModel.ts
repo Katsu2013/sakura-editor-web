@@ -80,7 +80,7 @@ export interface TypeSettingItem {
   kinsokuHead?: string;     // 本家 szKinsokuHead (行頭禁則文字)
   kinsokuTail?: string;     // 本家 szKinsokuTail (行末禁則文字)
   kinsokuKuto?: string;     // 本家 szKinsokuKuto (句読点ぶら下げ文字)
-  defaultCodetype?: number; // 本家 eDefaultCodetype (0=SJIS,1=JIS,2=EUC,3=UTF-16LE,4=UTF-8,5=UTF-7(未サポート),6=UTF-16BE)
+  defaultCodetype?: number; // 本家 eDefaultCodetype (0=SJIS,1=JIS,2=EUC,3=UTF-16LE,4=UTF-8,5=UTF-7(自動判別非対象),6=UTF-16BE)
   defaultEoltype?: number;  // 本家 eDefaultEoltype (1=CRLF, 2=CR, 3=LF)
   defaultBom?: boolean;     // 本家 bDefaultBom
   priorCesu8?: boolean;     // 本家 bPriorCesu8

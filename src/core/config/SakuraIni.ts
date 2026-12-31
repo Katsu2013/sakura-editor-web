@@ -673,14 +673,14 @@ function serializeTypeExSection(
 
 function parseDefaultEncoding(raw: string | undefined, fallback: CommonSettingsModel['file']['defaultEncoding']) {
   if (!raw) return fallback;
-  // 本家 ECodeType 数値互換: 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(未サポート->fallback), 6=UTF-16BE
+  // 本家 ECodeType 数値互換: 0=SJIS, 1=JIS, 2=EUC, 3=UTF-16LE, 4=UTF-8, 5=UTF-7(RFC 2152、自動判別非対象), 6=UTF-16BE
   switch (raw.trim()) {
     case '0': return 'Shift_JIS';
     case '1': return 'ISO-2022-JP';
     case '2': return 'EUC-JP';
     case '3': return 'UTF-16LE';
     case '4': return 'UTF-8';
-    case '5': return fallback;
+    case '5': return 'UTF-7';
     case '6': return 'UTF-16BE';
     default: return raw;
   }

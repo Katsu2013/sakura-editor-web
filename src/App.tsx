@@ -2668,7 +2668,7 @@ export const App: React.FC = () => {
   }, [commonSettings.file.defaultEncoding, commonSettings.file.defaultBom]);
   const getDefaultNewDocLineEnding = useCallback((): LineEnding => commonSettings.file.defaultLineEnding || 'CRLF', [commonSettings.file.defaultLineEnding]);
 
-  // タイプ別設定のデフォルト文字コード・改行コード解決（未設定・UTF-7等の未サポート時は共通設定へフォールバック）
+  // タイプ別設定のデフォルト文字コード・改行コード解決（未設定・無効値時は共通設定へフォールバック）
   const resolveTypeDefaultEncoding = useCallback((typeItem?: TypeSettingItem): CharacterEncoding => {
     if (!typeItem || typeItem.defaultCodetype === undefined) return getDefaultNewDocEncoding();
     const mapped = CharEncoding.sakuraCodeTypeToEncoding(
@@ -4804,6 +4804,9 @@ export const App: React.FC = () => {
         case 'FileReopenUTF8':
           void handleReopenWithEncoding('UTF-8');
           break;
+        case 'FileReopenUTF7':
+          void handleReopenWithEncoding('UTF-7');
+          break;
         case 'FileReopenCESU8':
           void handleReopenWithEncoding('CESU-8');
           break;
@@ -4991,6 +4994,7 @@ export const App: React.FC = () => {
             2: 'EUC-JP',
             3: 'UTF-16LE',
             4: 'UTF-8',
+            5: 'UTF-7',
             6: 'UTF-16BE',
             7: 'CESU-8',
             8: 'Latin1',
@@ -5168,7 +5172,7 @@ export const App: React.FC = () => {
     // 遅延ロード: マクロ実行時にのみ MacroEngine 本体を読み込む
     const { MacroEngine, loadMacroCookies, saveMacroCookies, resolveMacroFontSizePt } = await import('./core/macro/MacroEngine');
     resolveMacroFontSizePtRef.current = resolveMacroFontSizePt;
-    if (/(?:AutoToSJIS|JIStoSJIS|EUCtoSJIS|CodeCnvUNICODEtoSJIS|CodeCnvUNICODEBEtoSJIS|UTF8toSJIS|SJIStoJIS|SJIStoEUC|SJIStoUTF8)/i.test(script)) {
+    if (/(?:AutoToSJIS|JIStoSJIS|EUCtoSJIS|CodeCnvUNICODEtoSJIS|CodeCnvUNICODEBEtoSJIS|UTF8toSJIS|UTF7toSJIS|SJIStoJIS|SJIStoEUC|SJIStoUTF8|SJIStoUTF7)/i.test(script)) {
       await CharEncoding.ensureLoaded();
     }
     const cookieStore = loadMacroCookies();
@@ -5788,10 +5792,12 @@ export const App: React.FC = () => {
       case 'codecnv-euc2sjis': void applyCodeCnvSelection('EUCtoSJIS'); break;
       case 'codecnv-uni2sjis': void applyCodeCnvSelection('CodeCnvUNICODEtoSJIS'); break;
       case 'codecnv-utf82sjis': void applyCodeCnvSelection('UTF8toSJIS'); break;
+      case 'codecnv-utf72sjis': void applyCodeCnvSelection('UTF7toSJIS'); break;
       case 'codecnv-unibe2sjis': void applyCodeCnvSelection('CodeCnvUNICODEBEtoSJIS'); break;
       case 'codecnv-sjis2jis': void applyCodeCnvSelection('SJIStoJIS'); break;
       case 'codecnv-sjis2euc': void applyCodeCnvSelection('SJIStoEUC'); break;
       case 'codecnv-sjis2utf8': void applyCodeCnvSelection('SJIStoUTF8'); break;
+      case 'codecnv-sjis2utf7': void applyCodeCnvSelection('SJIStoUTF7'); break;
       case 'decode-base64':
       case 'decode-uu': {
         if (currentDoc.isReadOnly) {
@@ -6192,6 +6198,7 @@ export const App: React.FC = () => {
       case 'ro-euc': void handleReopenWithEncoding('EUC-JP'); break;
       case 'ro-unicode': void handleReopenWithEncoding('UTF-16LE'); break;
       case 'ro-utf8': void handleReopenWithEncoding('UTF-8'); break;
+      case 'ro-utf7': void handleReopenWithEncoding('UTF-7'); break;
       case 'ro-unicode-be': void handleReopenWithEncoding('UTF-16BE'); break;
       case 'ro-cesu8': void handleReopenWithEncoding('CESU-8'); break;
       case 'ro-latin1': void handleReopenWithEncoding('Latin1'); break;
@@ -7457,6 +7464,7 @@ export const App: React.FC = () => {
             { id: 'ro-unicode-be', label: 'UnicodeBEで開き直す', action: () => handleReopenWithEncoding('UTF-16BE') },
             { id: 'ro-utf8', label: 'UTF-8で開き直す', action: () => handleReopenWithEncoding('UTF-8') },
             { id: 'ro-utf8-bom', label: 'UTF-8(BOM付)で開き直す', action: () => handleReopenWithEncoding('UTF-8-BOM') },
+            { id: 'ro-utf7', label: 'UTF-7で開き直す', action: () => handleReopenWithEncoding('UTF-7') },
             { id: 'ro-sep', label: '', separator: true },
             { id: 'ro-revert', label: '変更を破棄して開き直す(R)', action: handleRevertDocument, disabled: !currentDoc.isModified },
           ],
@@ -7617,6 +7625,7 @@ export const App: React.FC = () => {
             { id: 'cc-unicode-be', label: 'UnicodeBEに変換', action: () => handleConvertEncoding('UTF-16BE') },
             { id: 'cc-utf8', label: 'UTF-8に変換', action: () => handleConvertEncoding('UTF-8') },
             { id: 'cc-utf8-bom', label: 'UTF-8(BOM付)に変換', action: () => handleConvertEncoding('UTF-8-BOM') },
+            { id: 'cc-utf7', label: 'UTF-7に変換', action: () => handleConvertEncoding('UTF-7') },
             { id: 'cc-sep1', label: '', separator: true },
             { id: 'cc-crlf', label: 'CRLFに変換', action: () => handleConvertLineEnding('CRLF') },
             { id: 'cc-lf', label: 'LFに変換', action: () => handleConvertLineEnding('LF') },

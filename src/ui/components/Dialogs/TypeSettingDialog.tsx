@@ -1428,11 +1428,7 @@ export const TypeSettingDialog: React.FC<TypeSettingDialogProps> = ({
                               <option value={1}>JIS (ISO-2022-JP)</option>
                               <option value={3}>Unicode (UTF-16LE)</option>
                               <option value={6}>UnicodeBE (UTF-16BE)</option>
-                              {data.defaultCodetype === 5 && (
-                                <option value={5} disabled>
-                                  UTF-7 (ブラウザ版未サポート)
-                                </option>
-                              )}
+                              <option value={5}>UTF-7 (RFC 2152 / 自動判別非対象)</option>
                             </select>
                             <label style={{ fontSize: '11px' }}><input type="checkbox" disabled /> CP</label>
                           </div>

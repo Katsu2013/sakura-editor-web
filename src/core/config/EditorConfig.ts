@@ -10,7 +10,8 @@ const MAX_MATCH_OPS = 10_000;
 
 export type EditorConfigIndentStyle = 'tab' | 'space';
 export type EditorConfigEol = 'lf' | 'cr' | 'crlf';
-export type EditorConfigCharset = 'latin1' | 'utf-8' | 'utf-8-bom' | 'utf-16be' | 'utf-16le';
+/** EditorConfig charset。公式 5 種（latin1/utf-8/utf-8-bom/utf-16be/utf-16le）に加え、Web 版拡張として utf-7 を受理 */
+export type EditorConfigCharset = 'latin1' | 'utf-7' | 'utf-8' | 'utf-8-bom' | 'utf-16be' | 'utf-16le';
 
 export interface EditorConfigProperties {
   indent_style?: EditorConfigIndentStyle;
@@ -147,6 +148,7 @@ export function parseEditorConfig(raw: string): ParsedEditorConfig {
       case 'charset':
         if (
           val === 'latin1' ||
+          val === 'utf-7' ||
           val === 'utf-8' ||
           val === 'utf-8-bom' ||
           val === 'utf-16be' ||
@@ -475,6 +477,7 @@ export function resolveEditorConfig(
 export function editorConfigCharsetToEncoding(charset: EditorConfigCharset): CharacterEncoding {
   switch (charset) {
     case 'latin1': return 'Latin1';
+    case 'utf-7': return 'UTF-7';
     case 'utf-8': return 'UTF-8';
     case 'utf-8-bom': return 'UTF-8-BOM';
     case 'utf-16le': return 'UTF-16LE';

@@ -137,6 +137,9 @@ const VALID_ENCODINGS = new Set<CharacterEncoding>([
   'ISO-2022-JP',
   'UTF-16LE',
   'UTF-16BE',
+  'UTF-7',
+  'CESU-8',
+  'Latin1',
 ]);
 
 const VALID_LINE_ENDINGS = new Set<LineEnding>(ALL_LINE_ENDINGS);

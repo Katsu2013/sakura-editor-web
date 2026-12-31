@@ -72,6 +72,7 @@ export type MacroFileAction =
   | 'FileReopenUNICODE'
   | 'FileReopenUNICODEBE'
   | 'FileReopenUTF8'
+  | 'FileReopenUTF7'
   | 'FileReopenCESU8'
   | 'Print'
   | 'PrintDialog'
@@ -139,9 +140,11 @@ export type MacroCodeCnvType =
   | 'CodeCnvUNICODEtoSJIS'
   | 'CodeCnvUNICODEBEtoSJIS'
   | 'UTF8toSJIS'
+  | 'UTF7toSJIS'
   | 'SJIStoJIS'
   | 'SJIStoEUC'
-  | 'SJIStoUTF8';
+  | 'SJIStoUTF8'
+  | 'SJIStoUTF7';
 
 function escapeHtmlSimple(s: string): string {
   return s
@@ -428,6 +431,7 @@ export type MacroOp =
   | { type: 'FileReopenUNICODE' }
   | { type: 'FileReopenUNICODEBE' }
   | { type: 'FileReopenUTF8' }
+  | { type: 'FileReopenUTF7' }
   | { type: 'FileReopenCESU8' }
   | { type: 'Print' }
   | { type: 'PrintDialog' }
@@ -493,9 +497,11 @@ export type MacroOp =
   | { type: 'CodeCnvUNICODEtoSJIS' }
   | { type: 'CodeCnvUNICODEBEtoSJIS' }
   | { type: 'UTF8toSJIS' }
+  | { type: 'UTF7toSJIS' }
   | { type: 'SJIStoJIS' }
   | { type: 'SJIStoEUC' }
   | { type: 'SJIStoUTF8' }
+  | { type: 'SJIStoUTF7' }
   | { type: 'Base64Decode' }
   | { type: 'Uudecode' }
   | { type: 'CtrlCode'; code: number }
@@ -729,6 +735,7 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'FileReopenUNICODE',
   'FileReopenUNICODEBE',
   'FileReopenUTF8',
+  'FileReopenUTF7',
   'FileReopenCESU8',
   'Print',
   'PrintDialog',
@@ -776,9 +783,11 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'CodeCnvUNICODEtoSJIS',
   'CodeCnvUNICODEBEtoSJIS',
   'UTF8toSJIS',
+  'UTF7toSJIS',
   'SJIStoJIS',
   'SJIStoEUC',
   'SJIStoUTF8',
+  'SJIStoUTF7',
   'Base64Decode',
   'Uudecode',
   'CopyColorHtml',
@@ -2464,6 +2473,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'FileReopenUNICODE':
       case 'FileReopenUNICODEBE':
       case 'FileReopenUTF8':
+      case 'FileReopenUTF7':
       case 'FileReopenCESU8':
       case 'Print':
       case 'PrintDialog':
@@ -2552,9 +2562,11 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'CodeCnvUNICODEtoSJIS':
       case 'CodeCnvUNICODEBEtoSJIS':
       case 'UTF8toSJIS':
+      case 'UTF7toSJIS':
       case 'SJIStoJIS':
       case 'SJIStoEUC':
-      case 'SJIStoUTF8': {
+      case 'SJIStoUTF8':
+      case 'SJIStoUTF7': {
         context.onCodeCnvAction?.(op.type);
         break;
       }
@@ -4615,6 +4627,9 @@ export function buildMacroWorkerSource(): string {
       FileReopenUTF8: function () {
         pushOp({ type: 'FileReopenUTF8' });
       },
+      FileReopenUTF7: function () {
+        pushOp({ type: 'FileReopenUTF7' });
+      },
       FileReopenCESU8: function () {
         pushOp({ type: 'FileReopenCESU8' });
       },
@@ -4936,6 +4951,9 @@ export function buildMacroWorkerSource(): string {
       UTF8toSJIS: function () {
         pushOp({ type: 'UTF8toSJIS' });
       },
+      UTF7toSJIS: function () {
+        pushOp({ type: 'UTF7toSJIS' });
+      },
       SJIStoJIS: function () {
         pushOp({ type: 'SJIStoJIS' });
       },
@@ -4944,6 +4962,9 @@ export function buildMacroWorkerSource(): string {
       },
       SJIStoUTF8: function () {
         pushOp({ type: 'SJIStoUTF8' });
+      },
+      SJIStoUTF7: function () {
+        pushOp({ type: 'SJIStoUTF7' });
       },
       Base64Decode: function () {
         pushOp({ type: 'Base64Decode' });
@@ -5625,7 +5646,7 @@ export function buildMacroWorkerSource(): string {
     'ShowToolbar', 'ShowFunckey', 'ShowTab', 'ShowStatusbar', 'ShowMiniMap',
     'FileSave', 'FileSaveAll', 'FileSaveAsDialog', 'FileCloseOpen',
     'FileReopen', 'FileReopenSJIS', 'FileReopenJIS', 'FileReopenEUC', 'FileReopenLatin1',
-    'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenCESU8',
+    'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenUTF7', 'FileReopenCESU8',
     'Print', 'PrintDialog', 'PrintPreview', 'PrintPageSetup', 'Browse', 'ViewMode', 'ReadOnly',
     'SearchDialog', 'ReplaceDialog', 'SearchStartPos', 'Grep', 'GrepReplace', 'Outline',
     'TagJump', 'TagJumpBack', 'DirectTagJump', 'KeywordTagJump',
@@ -5639,7 +5660,7 @@ export function buildMacroWorkerSource(): string {
     'WrapWindowWidth', 'TextWrapMethod', 'SetMsgQuoteStr', 'ToggleKeyHelpSearch',
     'CommandList', 'About', 'CtrlCodeDialog', 'WindowList', 'RMenu', 'SelectCountMode', 'NextGroup', 'PrevGroup', 'Complete', 'TileWinV', 'TileWinH', 'CopyTag', 'TagMake',
     'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS', 'CodeCnvUNICODEBEtoSJIS',
-    'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
+    'UTF8toSJIS', 'UTF7toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8', 'SJIStoUTF7',
     'Base64Decode', 'Uudecode', 'CtrlCode',
     'CopyColorHtml', 'CopyColorHtmlWithLineNumber', 'CopyKeyBindList',
     'PasteBox', 'InsBoxText', 'InsertFileUsedRecently',

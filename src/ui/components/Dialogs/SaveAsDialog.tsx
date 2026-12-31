@@ -25,6 +25,7 @@ type BaseEncodingChoice =
   | 'UTF-16LE'
   | 'UTF-16BE'
   | 'UTF-8'
+  | 'UTF-7'
   | 'CESU-8'
   | 'Latin1';
 
@@ -170,6 +171,7 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
                 <option value="UTF-16LE">Unicode (UTF-16LE)</option>
                 <option value="UTF-16BE">UnicodeBE (UTF-16BE)</option>
                 <option value="UTF-8">UTF-8</option>
+                <option value="UTF-7">UTF-7 (RFC 2152)</option>
                 <option value="CESU-8">CESU-8</option>
                 <option value="Latin1">Latin1 (ISO-8859-1)</option>
               </select>

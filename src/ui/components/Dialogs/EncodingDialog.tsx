@@ -61,6 +61,7 @@ export const EncodingDialog: React.FC<EncodingDialogProps> = ({
               <option value="ISO-2022-JP">JIS (ISO-2022-JP)</option>
               <option value="UTF-16LE">Unicode (UTF-16LE)</option>
               <option value="UTF-16BE">Unicode (UTF-16BE)</option>
+              <option value="UTF-7">UTF-7 (RFC 2152 / 自動判別非対象)</option>
               <option value="CESU-8">CESU-8</option>
               <option value="Latin1">Latin1 (ISO-8859-1)</option>
             </select>

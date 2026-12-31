@@ -150,7 +150,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(315);
+    expect(officialCodes.length).toBe(318);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -812,5 +812,17 @@ describe('EditCommands (Command A-batch 1)', () => {
     expect(findAdjacentOutlineLine(items, 10, 'prev')).toBe(2);
     expect(findAdjacentOutlineLine(items, 2, 'prev')).toBeNull();
     expect(findAdjacentOutlineLine(items, 0, 'prev')).toBeNull();
+  });
+
+  it('registers UTF-7 official function codes (F_FILE_REOPEN_UTF7, F_CODECNV_UTF72SJIS, F_CODECNV_SJIS2UTF7)', () => {
+    const expected: Array<[string, number, string]> = [
+      ['ro-utf7', 30116, 'F_FILE_REOPEN_UTF7'],
+      ['codecnv-utf72sjis', 30855, 'F_CODECNV_UTF72SJIS'],
+      ['codecnv-sjis2utf7', 30863, 'F_CODECNV_SJIS2UTF7'],
+    ];
+    for (const [webId, code, enumName] of expected) {
+      expect(webIdToSakuraEntry(webId)?.code).toBe(code);
+      expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
+    }
   });
 });

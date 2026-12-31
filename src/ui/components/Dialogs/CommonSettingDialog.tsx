@@ -2396,6 +2396,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         <option value="EUC-JP">EUC-JP</option>
                         <option value="UTF-16LE">UTF-16LE</option>
                         <option value="UTF-16BE">UTF-16BE</option>
+                        <option value="UTF-7">UTF-7 (RFC 2152 / 自動判別非対象)</option>
                       </select>
 
                       <span>デフォルト改行コード:</span>

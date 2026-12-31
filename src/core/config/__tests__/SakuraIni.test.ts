@@ -726,7 +726,7 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     expect(reExported).toContain('szHokanFile=custom_words.txt\r\n');
   });
 
-  it('maps nDefaultCharCode=6 to UTF-16BE and falls back on unsupported 5=UTF-7 (C16)', () => {
+  it('maps nDefaultCharCode=6 to UTF-16BE and nDefaultCharCode=5 to UTF-7 (RFC 2152)', () => {
     const iniUtf16Be = '[File]\r\nnDefaultCharCode=6\r\n';
     const resBe = SakuraIni.parseCommonSettingsFromIni(iniUtf16Be);
     expect(resBe.ok).toBe(true);
@@ -738,7 +738,7 @@ describe('SakuraIni (Ver. 2.4.3 authentic compatibility)', () => {
     const resUtf7 = SakuraIni.parseCommonSettingsFromIni(iniUtf7);
     expect(resUtf7.ok).toBe(true);
     if (resUtf7.ok) {
-      expect(resUtf7.settings.file.defaultEncoding).toBe(DEFAULT_COMMON_SETTINGS.file.defaultEncoding);
+      expect(resUtf7.settings.file.defaultEncoding).toBe('UTF-7');
     }
   });
 
