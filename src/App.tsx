@@ -133,6 +133,7 @@ import { IncrementalSearchBar } from './ui/components/IncrementalSearchBar';
 import { FileTreePanel } from './ui/components/FileTreePanel';
 import { TitleBar } from './ui/components/TitleBar';
 import { FunctionKeyBar } from './ui/components/FunctionKeyBar';
+import { buildWindowMenuItems } from './ui/utils/buildWindowMenu';
 import {
   DEFAULT_COMMON_SETTINGS,
   DEFAULT_MAIN_MENU_TREE,
@@ -184,7 +185,6 @@ import {
   FontIcon,
   ExportIniIcon,
   ImportIniIcon,
-  WindowSplitIcon,
   MacroRecIcon,
   MacroPlayIcon,
   AboutIcon,
@@ -224,7 +224,6 @@ import {
   WordCompleteIcon,
   CommandListIcon,
   IncSearchIcon,
-  SplitQuadIcon,
   FnKeyIcon,
   MiniMapIcon,
   HistoryIcon,
@@ -363,22 +362,41 @@ const SAMPLE_TEXT = `【Sakura Editor Web（非公式Webクローン）へよう
 
 サクラエディタと全く同じ操作感・ショートカットキー・クラシックUIでお使いいただけます。`;
 
+function getInitialNewDocEncoding(): CharacterEncoding {
+  try {
+    const saved = localStorage.getItem('sakura_common_settings');
+    if (saved) {
+      const s = sanitizeCommonSettings(JSON.parse(saved));
+      return s.file.defaultEncoding === 'UTF-8' && s.file.defaultBom
+        ? 'UTF-8-BOM'
+        : s.file.defaultEncoding;
+    }
+  } catch {}
+  return DEFAULT_COMMON_SETTINGS.file.defaultEncoding === 'UTF-8' && DEFAULT_COMMON_SETTINGS.file.defaultBom
+    ? 'UTF-8-BOM'
+    : DEFAULT_COMMON_SETTINGS.file.defaultEncoding;
+}
+
 export const App: React.FC = () => {
-  // 初期ドキュメント
-  const [tabs, setTabs] = useState<TabDoc[]>(() => [
-    {
-      id: 'tab-1',
-      title: '(無題)1',
-      buffer: new TextBuffer(SAMPLE_TEXT, 'CRLF'),
-      encoding: 'Shift_JIS',
-      lineEnding: 'CRLF',
-      isModified: false,
-      cursor: { line: 0, column: 0 },
-      selection: null,
-      bookmarkManager: new BookmarkManager(),
-      undoManager: new UndoManager(100, SAMPLE_TEXT),
-    },
-  ]);
+  // 初期ドキュメント（共通設定の既定文字コードを参照、既定 UTF-8）
+  const [tabs, setTabs] = useState<TabDoc[]>(() => {
+    const initEnc = getInitialNewDocEncoding();
+    return [
+      {
+        id: 'tab-1',
+        title: '(無題)1',
+        buffer: new TextBuffer(SAMPLE_TEXT, 'CRLF'),
+        encoding: initEnc,
+        hasBom: initEnc === 'UTF-8-BOM',
+        lineEnding: 'CRLF',
+        isModified: false,
+        cursor: { line: 0, column: 0 },
+        selection: null,
+        bookmarkManager: new BookmarkManager(),
+        undoManager: new UndoManager(100, SAMPLE_TEXT),
+      },
+    ];
+  });
   const [activeTabId, setActiveTabId] = useState<string>('tab-1');
 
   // 最近使ったファイル履歴
@@ -617,6 +635,11 @@ export const App: React.FC = () => {
   const [isTypeSettingsOpen, setIsTypeSettingsOpen] = useState(false);
   const [isGrepOpen, setIsGrepOpen] = useState(false);
   const [isEncodingOpen, setIsEncodingOpen] = useState(false);
+  const [eolMenuState, setEolMenuState] = useState<{ isOpen: boolean; x: number; y: number }>({
+    isOpen: false,
+    x: 0,
+    y: 0,
+  });
   const [isSaveAsOpen, setIsSaveAsOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isCtrlCodeOpen, setIsCtrlCodeOpen] = useState(false);
@@ -4442,11 +4465,13 @@ export const App: React.FC = () => {
     }
     const extracted = bmLines.map((l) => currentDoc.buffer.getLine(l)).join('\r\n');
     const newId = `tab-${Date.now()}`;
+    const defEnc = getDefaultNewDocEncoding();
     const newDoc: TabDoc = {
       id: newId,
       title: `ブックマーク抽出.txt`,
       buffer: new TextBuffer(extracted, 'CRLF'),
-      encoding: 'Shift_JIS',
+      encoding: defEnc,
+      hasBom: defEnc === 'UTF-8-BOM',
       lineEnding: 'CRLF',
       isModified: true,
       cursor: { line: 0, column: 0 },
@@ -7566,7 +7591,7 @@ export const App: React.FC = () => {
         'Ctrl+O': 'open',
         'Ctrl+N': 'new',
         'Ctrl+F': 'find',
-        'F1': 'about',
+        // 本家 v2.4.3 既定: F1（外部HTMLヘルプ）と F10（SQL*Plusで実行）はブラウザ制約により未対応のため既定割当なし
         'Shift+F1': 'command-list',
         'Ctrl+F1': 'prop',
         'F2': 'bm-next',
@@ -7579,13 +7604,15 @@ export const App: React.FC = () => {
         'Shift+Ctrl+F3': 'search-start-pos',
         'F4': 'split-h-toggle',
         'Shift+F4': 'split-v-toggle',
+        'Ctrl+Shift+;': 'split-quad',
+        'Shift+Ctrl+;': 'split-quad',
         'Ctrl+F4': 'close',
         'Alt+F4': 'exit-all-edit',
         'F5': 'redraw',
         'Shift+F5': 'ro-revert',
         'Ctrl+F5': 'ro-revert',
-        'F6': 'select-word',
-        'Shift+F6': 'select-line',
+        'F6': 'begin-sel',
+        'Shift+F6': 'begin-box',
         'Ctrl+F6': 'to-lower',
         'F7': 'cut',
         'Shift+F7': 'diff-prev',
@@ -7596,7 +7623,6 @@ export const App: React.FC = () => {
         'F9': 'paste',
         'Shift+F9': 'copy-wrap-nl',
         'Ctrl+F9': 'to-kana',
-        'F10': 'to-half-kana',
         'Shift+F10': 'command-list',
         'Ctrl+F10': 'to-hira',
         'F11': 'outline',
@@ -8224,48 +8250,51 @@ export const App: React.FC = () => {
     {
       title: 'ウィンドウ',
       accessKey: 'W',
-      items: [
-        { id: 'split-v', label: '縦に分割(V)', icon: <WindowSplitIcon size={16} />, action: () => setSplitMode('vertical') },
-        { id: 'split-h', label: '横に分割(H)', icon: <WindowSplitIcon size={16} />, action: () => setSplitMode('horizontal') },
-        { id: 'split-quad', label: '4分割(4)', icon: <SplitQuadIcon size={16} />, action: () => setSplitMode('quad') },
-        { id: 'split-clear', label: '分割解除(R)', icon: <CloseIcon size={16} />, action: () => setSplitMode('none') },
-        { id: 'w-sep1', label: '', separator: true },
-        {
-          id: 'next-tab',
-          label: '次のタブ',
-          shortcut: 'Ctrl+Tab',
-          icon: <NewWinIcon size={16} />,
-          action: () => {
-            const idx = tabs.findIndex((t) => t.id === activeTabId);
-            const next = tabs[(idx + 1) % tabs.length];
-            setActiveTabId(next.id);
-            setActiveTypeId(next.typeSettingId || detectTypeFromFilename(next.title, next.buffer.getText()));
-          },
+      items: buildWindowMenuItems({
+        splitMode,
+        tabs,
+        activeTabId,
+        isOutputOpen,
+        onToggleSplitHorizontal: () => setSplitMode((prev) => (prev === 'horizontal' ? 'none' : 'horizontal')),
+        onToggleSplitVertical: () => setSplitMode((prev) => (prev === 'vertical' ? 'none' : 'vertical')),
+        onToggleSplitQuad: () => setSplitMode((prev) => (prev === 'quad' ? 'none' : 'quad')),
+        onTileHorizontal: () => {
+          setSplitMode('horizontal');
+          showStatusNotification('上下分割表示に切り替えました（単一ウィンドウSPA代替）。');
         },
-        {
-          id: 'prev-tab',
-          label: '前のタブ',
-          shortcut: 'Shift+Ctrl+Tab',
-          icon: <NewWinIcon size={16} />,
-          action: () => {
-            const idx = tabs.findIndex((t) => t.id === activeTabId);
-            const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
-            setActiveTabId(prev.id);
-            setActiveTypeId(prev.typeSettingId || detectTypeFromFilename(prev.title, prev.buffer.getText()));
-          },
+        onTileVertical: () => {
+          setSplitMode('vertical');
+          showStatusNotification('左右分割表示に切り替えました（単一ウィンドウSPA代替）。');
         },
-        { id: 'close-tab-win', label: '閉じる', shortcut: 'Ctrl+W', icon: <CloseIcon size={16} />, action: () => handleCloseTab(activeTabId) },
-        { id: 'w-sep2', label: '', separator: true },
-        ...tabs.map((tab, idx) => ({
-          id: `w-tab-${tab.id}`,
-          label: `${idx + 1}: ${tab.title}${tab.isModified ? ' *' : ''}`,
-          checked: tab.id === activeTabId,
-          action: () => {
-            setActiveTabId(tab.id);
-            setActiveTypeId(tab.typeSettingId || detectTypeFromFilename(tab.title, tab.buffer.getText()));
-          },
-        })),
-      ],
+        onCloseActive: () => handleCloseTab(activeTabId),
+        onCloseAll: () => { void handleCloseAllTabs(); },
+        onCloseOthers: () => { void handleCloseOtherTabs(activeTabId); },
+        onCloseLeft: () => { void handleCloseLeftTabs(activeTabId); },
+        onCloseRight: () => { void handleCloseRightTabs(activeTabId); },
+        onNextTab: () => {
+          const idx = tabs.findIndex((t) => t.id === activeTabId);
+          const next = tabs[(idx + 1) % tabs.length];
+          setActiveTabId(next.id);
+          setActiveTypeId(next.typeSettingId || detectTypeFromFilename(next.title, next.buffer.getText()));
+        },
+        onPrevTab: () => {
+          const idx = tabs.findIndex((t) => t.id === activeTabId);
+          const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+          setActiveTabId(prev.id);
+          setActiveTypeId(prev.typeSettingId || detectTypeFromFilename(prev.title, prev.buffer.getText()));
+        },
+        onSelectTab: (tabId) => {
+          const target = tabs.find((t) => t.id === tabId);
+          if (!target) return;
+          setActiveTabId(target.id);
+          setActiveTypeId(target.typeSettingId || detectTypeFromFilename(target.title, target.buffer.getText()));
+        },
+        onOpenWindowListDropdown: () => handleExecuteCommand('win-list'),
+        onOpenWindowListDialog: () => setIsWindowListOpen(true),
+        onTabCommand: (cmd) => handleExecuteCommand(cmd),
+        onRedraw: () => handleExecuteCommand('redraw'),
+        onToggleOutput: () => setIsOutputOpen((prev) => !prev),
+      }),
     },
     {
       title: 'ヘルプ',
@@ -8559,6 +8588,7 @@ export const App: React.FC = () => {
           onExecuteCommand={handleExecuteCommand}
           keyBindings={commonSettings.keyBindings}
           multiKeyBindings={commonSettings.multiKeyBindings}
+          unboundKeys={commonSettings.unboundKeys}
           position="top"
           groupCount={commonSettings.window.fnKeyGroupCount}
         />
@@ -9333,6 +9363,7 @@ export const App: React.FC = () => {
           onExecuteCommand={handleExecuteCommand}
           keyBindings={commonSettings.keyBindings}
           multiKeyBindings={commonSettings.multiKeyBindings}
+          unboundKeys={commonSettings.unboundKeys}
           position="bottom"
           groupCount={commonSettings.window.fnKeyGroupCount}
         />
@@ -9382,7 +9413,14 @@ export const App: React.FC = () => {
           statusMessage={statusMessage}
           onPositionClick={() => setIsJumpOpen(true)}
           onEncodingClick={() => setIsEncodingOpen(true)}
-          onLineEndingClick={() => setIsEncodingOpen(true)}
+          onLineEndingClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setEolMenuState({
+              isOpen: true,
+              x: Math.max(0, rect.left),
+              y: Math.max(0, rect.top - 160),
+            });
+          }}
           onMacroRecClick={toggleMacroRecording}
           onOverstrikeClick={() =>
             setCommonSettings((prev) => ({
@@ -9699,9 +9737,10 @@ export const App: React.FC = () => {
               isOpen={isEncodingOpen}
               currentEncoding={currentDoc.encoding}
               currentLineEnding={currentDoc.lineEnding}
+              currentHasBom={currentDoc.hasBom}
               isReadOnly={!!currentDoc.isReadOnly}
               onClose={() => { setIsEncodingOpen(false); restoreEditorFocus(); }}
-              onApply={(newEnc, newEnding) => {
+              onApply={(newEnc, newEnding, newHasBom) => {
                 // S17: ビューモード保護・無変更ガード・文字コードのみ変更時の混在改行保護
                 if (currentDoc.isReadOnly) {
                   showStatusNotification('ビューモード（読み取り専用）のため変換できません');
@@ -9709,23 +9748,25 @@ export const App: React.FC = () => {
                 }
                 const encChanged = newEnc !== currentDoc.encoding;
                 const eolChanged = newEnding !== currentDoc.lineEnding;
-                if (!encChanged && !eolChanged) return;
+                const resolvedBom =
+                  newHasBom !== undefined
+                    ? newHasBom
+                    : newEnc === 'UTF-8-BOM'
+                      ? true
+                      : newEnc === 'UTF-16LE' || newEnc === 'UTF-16BE'
+                        ? currentDoc.hasBom ?? true
+                        : false;
+                const bomChanged = resolvedBom !== (currentDoc.hasBom ?? false);
+                if (!encChanged && !eolChanged && !bomChanged) return;
                 pushUndoState();
                 if (eolChanged) {
                   currentDoc.buffer.convertAllLineEndings(newEnding);
                 }
-                const nextBom = encChanged
-                  ? newEnc === 'UTF-8-BOM'
-                    ? true
-                    : newEnc === 'UTF-16LE' || newEnc === 'UTF-16BE'
-                    ? currentDoc.hasBom ?? true
-                    : false
-                  : currentDoc.hasBom;
                 updateCurrentDoc((d) => ({
                   ...d,
                   encoding: newEnc,
                   lineEnding: newEnding,
-                  hasBom: nextBom,
+                  hasBom: resolvedBom,
                   isModified: true,
                 }));
               }}
@@ -10012,6 +10053,21 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <ContextMenu
+        isOpen={eolMenuState.isOpen}
+        x={eolMenuState.x}
+        y={eolMenuState.y}
+        items={(['CRLF', 'LF', 'CR', 'NEL', 'PS', 'LS'] as LineEnding[]).map((eol) => ({
+          id: `statusbar-eol-${eol}`,
+          label: eol,
+          checked: currentDoc.lineEnding === eol,
+          action: () => handleSetInputLineEnding(eol),
+        }))}
+        onClose={() => {
+          setEolMenuState((prev) => ({ ...prev, isOpen: false }));
+          restoreEditorFocus();
+        }}
+      />
       <ContextMenu
         isOpen={macroCustMenu.isOpen}
         x={macroCustMenu.x}

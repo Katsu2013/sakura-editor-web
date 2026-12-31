@@ -151,7 +151,7 @@ describe('UI: Save-As pre-picker backup warning', () => {
 });
 
 describe('UI: Encoding selection dialogs (including UTF-7)', () => {
-  it('EncodingDialog lists all 10 encodings including UTF-7, respects read-only, and cancels without apply', () => {
+  it('EncodingDialog matches v2.4.3 layout (CP disabled, BOM toggle, 9 base encodings, OK/Cancel) and cancels without apply', () => {
     const onClose = vi.fn();
     const onApply = vi.fn();
     const { rerender } = render(
@@ -159,29 +159,49 @@ describe('UI: Encoding selection dialogs (including UTF-7)', () => {
         isOpen={true}
         currentEncoding="UTF-8"
         currentLineEnding="CRLF"
+        currentHasBom={false}
         onClose={onClose}
         onApply={onApply}
       />
     );
 
-    const encSelect = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
+    const dialog = screen.getByRole('dialog', { name: '文字コードの指定' });
+    expect(dialog.textContent).toContain('文字コードセット(C):');
+    expect(dialog.textContent).not.toContain('改行コード(L):');
+
+    const encSelect = screen.getByLabelText('文字コードセット(C):') as HTMLSelectElement;
     const values = Array.from(encSelect.options).map((o) => o.value);
     expect(values).toEqual(
       expect.arrayContaining([
-        'Shift_JIS', 'UTF-8', 'UTF-8-BOM', 'EUC-JP', 'ISO-2022-JP',
-        'UTF-16LE', 'UTF-16BE', 'UTF-7', 'CESU-8', 'Latin1',
+        'Shift_JIS', 'ISO-2022-JP', 'EUC-JP', 'UTF-16LE',
+        'UTF-8', 'UTF-7', 'UTF-16BE', 'CESU-8', 'Latin1',
       ])
     );
-    expect(values).toHaveLength(10);
+    expect(values).toHaveLength(9);
 
-    fireEvent.change(encSelect, { target: { value: 'UTF-7' } });
-    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    const cpCheckbox = screen.getByLabelText('CP') as HTMLInputElement;
+    const bomCheckbox = screen.getByLabelText('BOM') as HTMLInputElement;
+    expect(cpCheckbox.disabled).toBe(true);
+    expect(bomCheckbox.disabled).toBe(false);
+    expect(bomCheckbox.checked).toBe(false);
+
+    // UTF-8 + BOM チェックで UTF-8-BOM として適用される
+    fireEvent.click(bomCheckbox);
+    expect(bomCheckbox.checked).toBe(true);
+
+    // キャンセル(X) 時は onApply を呼ばない
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル(X)' }));
     expect(onApply).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onApply).toHaveBeenCalledWith('UTF-8-BOM', 'CRLF', true);
+
+    // UTF-7 では BOM 無効
     fireEvent.change(encSelect, { target: { value: 'UTF-7' } });
-    fireEvent.click(screen.getByRole('button', { name: '変更適用' }));
-    expect(onApply).toHaveBeenCalledWith('UTF-7', 'CRLF');
+    expect((screen.getByLabelText('BOM') as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onApply).toHaveBeenLastCalledWith('UTF-7', 'CRLF', false);
 
     rerender(
       <EncodingDialog
@@ -193,7 +213,7 @@ describe('UI: Encoding selection dialogs (including UTF-7)', () => {
         onApply={onApply}
       />
     );
-    expect((screen.getByRole('button', { name: '変更適用' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'OK' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('SaveAsDialog lists all 9 base encodings including UTF-7 and disables BOM for UTF-7', () => {

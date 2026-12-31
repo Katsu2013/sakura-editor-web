@@ -12,6 +12,7 @@ export interface StatusBarConfig {
   showInsOvr?: boolean;
   showZoom?: boolean;
   showMacroRec?: boolean;
+  showTypeName?: boolean;
   widthCursorPos?: number;
   widthCharCount?: number;
   widthEncoding?: number;
@@ -39,7 +40,7 @@ interface StatusBarProps {
   statusMessage?: string;
   onPositionClick?: () => void;
   onEncodingClick?: () => void;
-  onLineEndingClick?: () => void;
+  onLineEndingClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
   onMacroRecClick?: () => void;
   onOverstrikeClick?: () => void;
   onZoomClick?: () => void;
@@ -51,7 +52,6 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   visualCol,
   displayLineNumber,
   lineNumberType = 'logical',
-  totalLines,
   selectedChars,
   selectedBytes,
   selectedLines,
@@ -82,6 +82,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   const showCharCount = config.showCharCount !== false;
   const showZoom = config.showZoom !== false;
   const showMacroRec = config.showMacroRec !== false;
+  const showTypeName = config.showTypeName === true;
   const resolvedLineNumber = displayLineNumber !== undefined ? displayLineNumber : cursor.line + 1;
 
   return (
@@ -99,7 +100,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         boxSizing: 'border-box',
       }}
     >
-      {/* 1. 左側 メッセージエリア (柔軟領域) */}
+      {/* 1. 左側 メッセージエリア（本家既定どおり未選択・通知なし時は空欄） */}
       <div
         className="sakura-status-panel"
         style={{
@@ -120,13 +121,11 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
             ? config.selectCountMode === 'byte'
               ? `選択中: ${selectedBytes ?? selectedChars}バイト (${selectedLines}行)`
               : `選択中: ${selectedChars}文字 (${selectedLines}行)`
-            : totalLines > 1
-            ? `総行数: ${totalLines}行`
             : '')}
       </div>
 
-      {/* 2. タイプ別設定名 (例: "C/C++", "HTML", "テキスト") */}
-      {typeName && (
+      {/* オプション: タイプ別設定名（本家既定では非表示） */}
+      {showTypeName && typeName && (
         <div
           className="sakura-status-panel"
           style={{
@@ -144,7 +143,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         </div>
       )}
 
-      {/* 2. 行・桁 (サクラエディタ標準: "1行  1桁") */}
+      {/* 2. 行・桁（本家標準: "22 行  38 桁"） */}
       {showCursorPos && (
         <div
           className="sakura-status-panel"
@@ -166,35 +165,11 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
               : 'クリックして指定行へジャンプ (Ctrl+J)'
           }
         >
-          {resolvedLineNumber}行  {visualCol + 1}桁
+          {resolvedLineNumber} 行  {visualCol + 1} 桁
         </div>
       )}
 
-      {/* 3. 改行コード (CRLF / LF) */}
-      {showLineEnding && (
-        <div
-          className="sakura-status-panel"
-          style={{
-            width:
-              config.widthLineEnding && config.widthLineEnding > 0
-                ? undefined
-                : '54px',
-            minWidth:
-              config.widthLineEnding && config.widthLineEnding > 0
-                ? `${config.widthLineEnding}px`
-                : undefined,
-            textAlign: 'center',
-            cursor: onLineEndingClick ? 'pointer' : 'default',
-            color: '#000000',
-          }}
-          onClick={onLineEndingClick}
-          title="クリックして改行コードを変更"
-        >
-          {lineEnding}
-        </div>
-      )}
-
-      {/* 4. 文字コード値 (サクラエディタ標準: 16進文字コード表示、絵文字 U+1F338 ('🌸') も省略せず表示) */}
+      {/* 3. 文字コード値（本家 v2.4.3 では行末キャレット時に %4.0 露出不具合 Issue #2778 あり、Web版では再現せず Unicode 値を表示） */}
       {showCharCode && (
         <div
           className="sakura-status-panel"
@@ -213,7 +188,31 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         </div>
       )}
 
-      {/* 5. 文字コードセット (UTF-8 / Shift_JIS) */}
+      {/* 4. 改行コード (CRLF / LF) */}
+      {showLineEnding && (
+        <div
+          className="sakura-status-panel"
+          style={{
+            width:
+              config.widthLineEnding && config.widthLineEnding > 0
+                ? undefined
+                : '54px',
+            minWidth:
+              config.widthLineEnding && config.widthLineEnding > 0
+                ? `${config.widthLineEnding}px`
+                : undefined,
+            textAlign: 'center',
+            cursor: onLineEndingClick ? 'pointer' : 'default',
+            color: '#000000',
+          }}
+          onClick={(e) => onLineEndingClick?.(e)}
+          title="クリックして入力改行コードを変更"
+        >
+          {lineEnding}
+        </div>
+      )}
+
+      {/* 5. 文字コードセット (UTF-8 / SJIS) */}
       {showEncoding && (
         <div
           className="sakura-status-panel"
@@ -273,7 +272,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         </div>
       )}
 
-      {/* 8. ズーム倍率 (100%) */}
+      {/* 8. ズーム倍率 (本家標準: "100 %") */}
       {showZoom && (
         <div
           className="sakura-status-panel"
@@ -286,7 +285,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
           onClick={onZoomClick}
           title="クリックして拡大率を変更"
         >
-          {zoomPercent}%
+          {zoomPercent} %
         </div>
       )}
 
