@@ -156,7 +156,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
             textAlign: 'center',
             color: '#000000',
             cursor: onPositionClick ? 'pointer' : 'default',
-            whiteSpace: 'nowrap',
+            whiteSpace: 'pre',
           }}
           onClick={onPositionClick}
           title={
@@ -165,7 +165,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
               : 'クリックして指定行へジャンプ (Ctrl+J)'
           }
         >
-          {resolvedLineNumber} 行  {visualCol + 1} 桁
+          {`${resolvedLineNumber} 行  ${visualCol + 1} 桁`}
         </div>
       )}
 
@@ -281,11 +281,12 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
             textAlign: 'center',
             color: '#000000',
             cursor: onZoomClick ? 'pointer' : 'default',
+            whiteSpace: 'pre',
           }}
           onClick={onZoomClick}
           title="クリックして拡大率を変更"
         >
-          {zoomPercent} %
+          {`${zoomPercent} %`}
         </div>
       )}
 

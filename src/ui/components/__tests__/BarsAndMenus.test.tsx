@@ -100,12 +100,16 @@ describe('UI: StatusBar (v2.4.3 defaults)', () => {
     expect(container.textContent).not.toContain('総行数');
     expect(container.textContent).not.toContain('テキスト');
     expect(container.textContent).not.toContain('%4.0');
-    expect(container.textContent).toContain('22 行  38 桁');
+    const posEl = screen.getByTitle('クリックして指定行へジャンプ (Ctrl+J)');
+    expect(posEl.textContent).toBe('22 行  38 桁');
+    expect(posEl.style.whiteSpace).toBe('pre');
     expect(container.textContent).toContain('CRLF');
     expect(container.textContent).toContain('UTF-8');
     expect(container.textContent).toContain('REC');
     expect(container.textContent).toContain('挿入');
-    expect(container.textContent).toContain('100 %');
+    const zoomEl = screen.getByTitle('クリックして拡大率を変更');
+    expect(zoomEl.textContent).toBe('100 %');
+    expect(zoomEl.style.whiteSpace).toBe('pre');
 
     fireEvent.click(screen.getByText('CRLF'));
     expect(onEolClick).toHaveBeenCalledTimes(1);
@@ -126,10 +130,11 @@ describe('UI: StatusBar (v2.4.3 defaults)', () => {
         config={{ showTypeName: true }}
       />
     );
+    expect(screen.getByTitle('クリックして指定行へジャンプ (Ctrl+J)').textContent).toBe('1 行  1 桁');
+    expect(screen.getByTitle('クリックして拡大率を変更').textContent).toBe('125 %');
     expect(container.textContent).toContain('選択中: 5文字 (2行)');
     expect(container.textContent).toContain('テキスト');
     expect(container.textContent).toContain('上書');
-    expect(container.textContent).toContain('125 %');
   });
 });
 
