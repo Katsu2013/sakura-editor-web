@@ -85,6 +85,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
     const footerSec = resolveHeaderFooterSections(pageSetup, 'footer', pageIndex + 1, totalPages, title);
     const hasHeader = Boolean(headerSec.left || headerSec.center || headerSec.right);
     const hasFooter = Boolean(footerSec.left || footerSec.center || footerSec.right);
+    const lineHeightRatio = 1 + (pageSetup.lineSpacingPercent ?? 30) / 100;
 
     const scale = zoom / 100;
     const scaledWidth = Math.round(pageWidthPx * scale);
@@ -104,13 +105,13 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
       <div
         style={{
           width: `${pageWidthPx}px`,
-          minHeight: `${pageMinHeightPx}px`,
+          height: `${pageMinHeightPx}px`,
           backgroundColor: '#ffffff',
           boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
-          paddingTop: `${Math.max(16, pageSetup.marginTop * 1.5)}px`,
-          paddingBottom: `${Math.max(16, pageSetup.marginBottom * 1.5)}px`,
-          paddingLeft: `${Math.max(16, pageSetup.marginLeft * 1.5)}px`,
-          paddingRight: `${Math.max(16, pageSetup.marginRight * 1.5)}px`,
+          paddingTop: `${pageSetup.marginTop * MM_TO_PX}px`,
+          paddingBottom: `${pageSetup.marginBottom * MM_TO_PX}px`,
+          paddingLeft: `${pageSetup.marginLeft * MM_TO_PX}px`,
+          paddingRight: `${pageSetup.marginRight * MM_TO_PX}px`,
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
@@ -118,90 +119,98 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           transformOrigin: 'top left',
           fontFamily: resolvedFontFamily,
           fontSize: `${effectiveFontSizePt}pt`,
-          lineHeight: 1 + (pageSetup.lineSpacingPercent ?? 30) / 100,
+          lineHeight: lineHeightRatio,
           color: '#000000',
         }}
       >
-        {hasHeader && (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: '11px',
-              color: '#333333',
-              paddingBottom: '4px',
-              marginBottom: '6px',
-              fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
-            }}
-          >
-            <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {headerSec.left}
-            </span>
-            <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {headerSec.center}
-            </span>
-            <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {headerSec.right}
-            </span>
-          </div>
-        )}
-
-        {/* 本文エリア（本家実機どおり黒枠付き） */}
+        {/* 印刷可能領域（本家実機どおり黒枠内にヘッダー2行領域・本文・フッター2行領域を配置） */}
         <div
+          data-testid="print-page-frame"
           style={{
             flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
             border: '1px solid #000000',
-            padding: '4px 6px',
-            whiteSpace: 'pre',
+            padding: '1px 3px',
+            boxSizing: 'border-box',
             overflow: 'hidden',
           }}
         >
-          {pageLines.map((item, idx) => (
-            <div key={idx} style={{ display: 'flex' }}>
-              {pageSetup.showLineNumbers && (
-                <span
-                  style={{
-                    width: '45px',
-                    textAlign: 'right',
-                    paddingRight: '10px',
-                    color: '#666666',
-                    userSelect: 'none',
-                    flexShrink: 0,
-                  }}
-                >
-                  {item.lineNum > 0 ? item.lineNum : ''}
-                </span>
-              )}
-              <span style={{ flex: 1, wordBreak: 'break-all' }}>{item.text || '\u00A0'}</span>
+          {hasHeader && (
+            <div
+              className="sakura-print-header"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                flexShrink: 0,
+                marginBottom: `${lineHeightRatio}em`,
+              }}
+            >
+              <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {headerSec.left}
+              </span>
+              <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {headerSec.center}
+              </span>
+              <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {headerSec.right}
+              </span>
             </div>
-          ))}
-        </div>
+          )}
 
-        {hasFooter && (
+          {/* 本文エリア */}
           <div
             style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: '11px',
-              color: '#333333',
-              paddingTop: '6px',
-              marginTop: '6px',
-              fontFamily: '"MS UI Gothic", "Meiryo", sans-serif',
+              flex: 1,
+              whiteSpace: 'pre',
+              overflow: 'hidden',
             }}
           >
-            <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {footerSec.left}
-            </span>
-            <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {footerSec.center}
-            </span>
-            <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {footerSec.right}
-            </span>
+            {pageLines.map((item, idx) => (
+              <div key={idx} style={{ display: 'flex' }}>
+                {pageSetup.showLineNumbers && (
+                  <span
+                    style={{
+                      width: '45px',
+                      textAlign: 'right',
+                      paddingRight: '10px',
+                      color: '#666666',
+                      userSelect: 'none',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {item.lineNum > 0 ? item.lineNum : ''}
+                  </span>
+                )}
+                <span style={{ flex: 1, wordBreak: 'break-all' }}>{item.text || '\u00A0'}</span>
+              </div>
+            ))}
           </div>
-        )}
+
+          {hasFooter && (
+            <div
+              className="sakura-print-footer"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                flexShrink: 0,
+                marginTop: `${lineHeightRatio}em`,
+              }}
+            >
+              <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {footerSec.left}
+              </span>
+              <span style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {footerSec.center}
+              </span>
+              <span style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {footerSec.right}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
       </div>
     );

@@ -67,58 +67,72 @@ export const PrintDocument: React.FC<PrintDocumentProps> = React.memo(({
         const footerSec = resolveHeaderFooterSections(pageSetup, 'footer', pIdx + 1, totalPages, title);
         const hasHeader = Boolean(headerSec.left || headerSec.center || headerSec.right);
         const hasFooter = Boolean(footerSec.left || footerSec.center || footerSec.right);
+        const lineHeightRatio = 1 + (pageSetup.lineSpacingPercent ?? 30) / 100;
 
         return (
           <div
             key={pIdx}
             className="sakura-print-page"
             style={{
+              width: `${dims.widthMm}mm`,
+              height: `${dims.heightMm}mm`,
               paddingTop: `${pageSetup.marginTop}mm`,
               paddingBottom: `${pageSetup.marginBottom}mm`,
               paddingLeft: `${pageSetup.marginLeft}mm`,
               paddingRight: `${pageSetup.marginRight}mm`,
               fontFamily: resolvedFontFamily,
               fontSize: `${effectiveFontSizePt}pt`,
-              lineHeight: 1 + (pageSetup.lineSpacingPercent ?? 30) / 100,
+              lineHeight: lineHeightRatio,
             }}
           >
-            {/* ヘッダー（使用 ON かつ非空時のみ出力） */}
-            {hasHeader && (
-              <div
-                className="sakura-print-header"
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              >
-                <span className="sakura-print-header-left" style={{ flex: 1, textAlign: 'left' }}>{headerSec.left}</span>
-                <span className="sakura-print-header-center" style={{ flex: 1, textAlign: 'center' }}>{headerSec.center}</span>
-                <span className="sakura-print-header-right" style={{ flex: 1, textAlign: 'right' }}>{headerSec.right}</span>
-              </div>
-            )}
-
-            {/* 本文エリア */}
-            <div className="sakura-print-body">
-              {pageLines.map((item, lIdx) => (
-                <div key={lIdx} className="sakura-print-line">
-                  {pageSetup.showLineNumbers && (
-                    <span className="sakura-print-linenum">
-                      {item.lineNum > 0 ? String(item.lineNum).padStart(4, ' ') : '    '}
-                    </span>
-                  )}
-                  <span className="sakura-print-text">{item.text || '\u00A0'}</span>
+            {/* 印刷可能領域（ヘッダー2行領域・本文・フッター2行領域を同一領域内に配置） */}
+            <div className="sakura-print-frame">
+              {hasHeader && (
+                <div
+                  className="sakura-print-header"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'baseline',
+                    marginBottom: `${lineHeightRatio}em`,
+                  }}
+                >
+                  <span className="sakura-print-header-left" style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{headerSec.left}</span>
+                  <span className="sakura-print-header-center" style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{headerSec.center}</span>
+                  <span className="sakura-print-header-right" style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{headerSec.right}</span>
                 </div>
-              ))}
-            </div>
+              )}
 
-            {/* フッター（使用 ON かつ非空時のみ出力） */}
-            {hasFooter && (
-              <div
-                className="sakura-print-footer"
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              >
-                <span className="sakura-print-footer-left" style={{ flex: 1, textAlign: 'left' }}>{footerSec.left}</span>
-                <span className="sakura-print-footer-center" style={{ flex: 1, textAlign: 'center' }}>{footerSec.center}</span>
-                <span className="sakura-print-footer-right" style={{ flex: 1, textAlign: 'right' }}>{footerSec.right}</span>
+              {/* 本文エリア */}
+              <div className="sakura-print-body">
+                {pageLines.map((item, lIdx) => (
+                  <div key={lIdx} className="sakura-print-line">
+                    {pageSetup.showLineNumbers && (
+                      <span className="sakura-print-linenum">
+                        {item.lineNum > 0 ? String(item.lineNum).padStart(4, ' ') : '    '}
+                      </span>
+                    )}
+                    <span className="sakura-print-text">{item.text || '\u00A0'}</span>
+                  </div>
+                ))}
               </div>
-            )}
+
+              {hasFooter && (
+                <div
+                  className="sakura-print-footer"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'baseline',
+                    marginTop: `${lineHeightRatio}em`,
+                  }}
+                >
+                  <span className="sakura-print-footer-left" style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{footerSec.left}</span>
+                  <span className="sakura-print-footer-center" style={{ flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{footerSec.center}</span>
+                  <span className="sakura-print-footer-right" style={{ flex: 1, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{footerSec.right}</span>
+                </div>
+              )}
+            </div>
           </div>
         );
       })}

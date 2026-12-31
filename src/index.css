@@ -127,17 +127,22 @@
     break-after: auto !important;
   }
 
+  /* 印刷可能領域（ヘッダー・本文・フッターを同一枠内に配置） */
+  .sakura-print-frame {
+    flex: 1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+  }
+
   /* ヘッダー */
   .sakura-print-header {
     display: flex !important;
     justify-content: space-between !important;
-    align-items: center !important;
-    font-size: 8.5pt !important;
-    color: #333333 !important;
-    border-bottom: 0.5pt solid #555555 !important;
-    padding-bottom: 2mm !important;
-    margin-bottom: 4mm !important;
-    font-family: 'MS UI Gothic', 'Meiryo', sans-serif !important;
+    align-items: baseline !important;
+    flex-shrink: 0 !important;
+    color: #000000 !important;
   }
 
   /* 本文 */
@@ -171,13 +176,9 @@
   /* フッター */
   .sakura-print-footer {
     display: flex !important;
-    justify-content: center !important;
-    align-items: center !important;
-    font-size: 8.5pt !important;
-    color: #333333 !important;
-    border-top: 0.5pt solid #555555 !important;
-    padding-top: 2mm !important;
-    margin-top: 4mm !important;
-    font-family: 'MS UI Gothic', 'Meiryo', sans-serif !important;
+    justify-content: space-between !important;
+    align-items: baseline !important;
+    flex-shrink: 0 !important;
+    color: #000000 !important;
   }
 }

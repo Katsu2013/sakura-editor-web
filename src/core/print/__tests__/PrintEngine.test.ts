@@ -59,10 +59,23 @@ describe('PrintEngine (C14 + C36)', () => {
     expect(sec.center).toMatch(/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
     expect(sec.right).toBe('readme.txt (2/10)');
 
-    // When fullPath is omitted, &F falls back to title
+    // When fullPath is omitted, &F falls back to normalized title
     expect(formatHeaderFooter('&F | &d | &t', 1, 1, 'fallback.txt')).toMatch(
       /^fallback\.txt \| \d{4}\/\d{2}\/\d{2} \| \d{2}:\d{2}$/
     );
+
+    // Untitled tab numbers like (無題)1 normalize to (無題) for $f / $F (v2.4.3 HLP000284)
+    expect(formatHeaderFooter('$f', 1, 2, '(無題)1')).toBe('(無題)');
+    expect(formatHeaderFooter('$F', 1, 2, '(無題)12')).toBe('(無題)');
+    expect(resolveHeaderFooterSections(DEFAULT_PAGE_SETUP_SETTINGS, 'header', 1, 2, '(無題)1')).toEqual({
+      left: '(無題)',
+      center: '',
+      right: '',
+    });
+    // Saved filenames with extensions stay intact
+    expect(formatHeaderFooter('$f', 1, 1, '(無題)1.txt')).toBe('(無題)1.txt');
+    // Explicit fullPath still takes precedence for $F
+    expect(formatHeaderFooter('$F', 1, 1, '(無題)1', 'C:\\tmp\\saved.txt')).toBe('C:\\tmp\\saved.txt');
   });
 
   it('delegates char width to LayoutEngine.getCharWidth including CJK Radicals/Compatibility blocks (C36)', () => {

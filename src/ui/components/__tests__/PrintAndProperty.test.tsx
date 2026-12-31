@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { PageSetupDialog } from '../Dialogs/PageSetupDialog';
 import { PrintPreviewDialog } from '../Dialogs/PrintPreviewDialog';
+import { PrintDocument } from '../PrintDocument';
 import { FilePropertyDialog } from '../Dialogs/FilePropertyDialog';
 import { DEFAULT_PAGE_SETUP_SETTINGS } from '../../../core/print/PrintEngine';
 import { TextBuffer } from '../../../core/buffer/TextBuffer';
@@ -192,6 +193,63 @@ describe('UI: PrintPreviewDialog (v2.4.3 parity)', () => {
     expect(dialog.textContent).toContain('CENTER');
     expect(dialog.textContent).toContain('RIGHT');
     expect(dialog.textContent).toContain('- 1/1 -');
+  });
+
+  it('places header and footer inside the bordered printable frame and expands untitled tab title to (無題) in preview and print DOM', () => {
+    const buf = new TextBuffer('body line 1\nbody line 2', 'LF');
+    render(
+      <PrintPreviewDialog
+        isOpen={true}
+        onClose={vi.fn()}
+        buffer={buf}
+        title="(無題)1"
+        pageSetup={{
+          ...DEFAULT_PAGE_SETUP_SETTINGS,
+          paperSize: 'EnvelopeB6',
+        }}
+      />
+    );
+
+    const frame = screen.getByTestId('print-page-frame');
+    expect(frame.style.border).toBe('1px solid rgb(0, 0, 0)');
+    const header = frame.querySelector('.sakura-print-header');
+    const footer = frame.querySelector('.sakura-print-footer');
+    expect(header).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(frame.contains(header)).toBe(true);
+    expect(frame.contains(footer)).toBe(true);
+    expect(header?.textContent).toBe('(無題)');
+    expect(header?.textContent).not.toContain('(無題)1');
+    expect(footer?.textContent).toBe('- 1 -');
+
+    // 実印刷経路（PrintDocument）でも .sakura-print-frame 内に配置され、同じ $f 正規化が適用される
+    const printArea = document.createElement('div');
+    printArea.id = 'sakura-print-area';
+    document.body.appendChild(printArea);
+    try {
+      render(
+        <PrintDocument
+          buffer={buf}
+          title="(無題)1"
+          pageSetup={{
+            ...DEFAULT_PAGE_SETUP_SETTINGS,
+            paperSize: 'EnvelopeB6',
+          }}
+          enabled={true}
+        />
+      );
+      const printFrame = printArea.querySelector('.sakura-print-frame');
+      expect(printFrame).not.toBeNull();
+      const printHeader = printFrame?.querySelector('.sakura-print-header');
+      const printFooter = printFrame?.querySelector('.sakura-print-footer');
+      expect(printHeader).not.toBeNull();
+      expect(printFooter).not.toBeNull();
+      expect(printHeader?.textContent).toBe('(無題)');
+      expect(printFooter?.textContent).toBe('- 1 -');
+      expect(printFrame?.querySelector('.sakura-print-body')?.textContent).toContain('body line 1');
+    } finally {
+      printArea.remove();
+    }
   });
 });
 

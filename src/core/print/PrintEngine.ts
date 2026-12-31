@@ -499,6 +499,14 @@ function pickUniqueSentinel(sources: string[]): string {
   return '\u0000AMP\u0000';
 }
 
+/**
+ * 本家 v2.4.3 公式ヘルプ（HLP000284）および実機印刷プレビューに合わせ、
+ * 無題タブ連番（例: `(無題)1`）を `$f` / `$F` 展開時に `(無題)` へ正規化する。
+ */
+function normalizeUntitledPrintTitle(title: string): string {
+  return /^\(無題\)\d+$/.test(title) ? '(無題)' : title;
+}
+
 function expandHeaderFooterMacrosInternal(
   escapedTemplate: string,
   page: number,
@@ -516,7 +524,8 @@ function expandHeaderFooterMacrosInternal(
   const ss = String(now.getSeconds()).padStart(2, '0');
   const days = ['日', '月', '火', '水', '木', '金', '土'];
   const dayName = days[now.getDay()];
-  const resolvedFullPath = fullPath || title;
+  const normalizedTitle = normalizeUntitledPrintTitle(title);
+  const resolvedFullPath = fullPath || normalizedTitle;
   const dateStr = `${yyyy}/${mm}/${dd}`;
   const timeShort = `${hh}:${min}`;
   const timeLong = `${hh}:${min}:${ss}`;
@@ -524,7 +533,7 @@ function expandHeaderFooterMacrosInternal(
   return escapedTemplate.replace(/([&$])([fFpPdDtTw])/g, (_, _prefix: string, key: string) => {
     switch (key) {
       case 'F': return resolvedFullPath;
-      case 'f': return title;
+      case 'f': return normalizedTitle;
       case 'p': return String(page);
       case 'P': return String(totalPages);
       case 'D':
