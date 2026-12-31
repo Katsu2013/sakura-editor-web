@@ -141,60 +141,8 @@ function escapeHtmlSimple(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function decodeBase64ToText(input: string): { ok: true; text: string } | { ok: false } {
-  const cleaned = input.replace(/\s+/g, '');
-  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
-    return { ok: false };
-  }
-  try {
-    const bin = atob(cleaned);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-    return { ok: true, text };
-  } catch {
-    return { ok: false };
-  }
-}
-
-export function decodeUuencodeToText(input: string): { ok: true; text: string } | { ok: false } {
-  const rawLines = input.split(/\r?\n/);
-  let inBody = false;
-  const outBytes: number[] = [];
-  let sawBegin = false;
-  let sawEnd = false;
-  for (const line of rawLines) {
-    if (!inBody) {
-      if (/^begin\s+[0-7]{3,4}\s+.+/.test(line)) {
-        inBody = true;
-        sawBegin = true;
-      }
-      continue;
-    }
-    if (line === 'end') {
-      sawEnd = true;
-      break;
-    }
-    if (line === '`' || line.length === 0) continue;
-    const lenChar = line.charCodeAt(0);
-    const byteLen = (lenChar - 32) & 0x3f;
-    if (byteLen === 0) continue;
-    let pos = 1;
-    let written = 0;
-    while (written < byteLen && pos + 3 < line.length) {
-      const c1 = (line.charCodeAt(pos++) - 32) & 0x3f;
-      const c2 = (line.charCodeAt(pos++) - 32) & 0x3f;
-      const c3 = (line.charCodeAt(pos++) - 32) & 0x3f;
-      const c4 = (line.charCodeAt(pos++) - 32) & 0x3f;
-      if (written < byteLen) { outBytes.push(((c1 << 2) | (c2 >> 4)) & 0xff); written++; }
-      if (written < byteLen) { outBytes.push(((c2 << 4) | (c3 >> 2)) & 0xff); written++; }
-      if (written < byteLen) { outBytes.push(((c3 << 6) | c4) & 0xff); written++; }
-    }
-  }
-  if (!sawBegin || !sawEnd) return { ok: false };
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(outBytes));
-  return { ok: true, text };
-}
+import { decodeBase64ToText, decodeUuencodeToText } from '../buffer/EditCommands';
+export { decodeBase64ToText, decodeUuencodeToText };
 
 // 本家サクラエディタ v2.4.3 のフォントサイズ段階ステップ（pt）と範囲（1/10pt では 80..720）
 export const SAKURA_FONT_SIZE_STEPS_PT = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72] as const;

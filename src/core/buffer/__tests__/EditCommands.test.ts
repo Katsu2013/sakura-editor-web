@@ -27,6 +27,8 @@ import {
   escapeHtmlText,
   formatKeyBindListText,
   formatDateTimePattern,
+  decodeBase64ToText,
+  decodeUuencodeToText,
   applyMoveHistoryAction,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
@@ -125,7 +127,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(218);
+    expect(officialCodes.length).toBe(238);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -363,6 +365,48 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['copy-fname', 30622, 'F_COPYFNAME'],
       ['copy-keybind-list', 30630, 'F_CREATEKEYBINDLIST'],
       ['ins-time', 30791, 'F_INS_TIME'],
+    ];
+
+    for (const [webId, code, enumName] of expected) {
+      const byWeb = webIdToSakuraEntry(webId);
+      expect(byWeb?.code).toBe(code);
+      expect(byWeb?.enumName).toBe(enumName);
+      expect(sakuraTokenToWebEntry(code)?.webId).toBe(webId);
+      expect(sakuraTokenToWebEntry(enumName)?.code).toBe(code);
+    }
+  });
+
+  it('handles A-batch 6 Base64/UU decoders cleanly without modifying invalid input', () => {
+    expect(decodeBase64ToText('SGVsbG8=')).toEqual({ ok: true, text: 'Hello' });
+    expect(decodeBase64ToText('!!!not-base64!!!')).toEqual({ ok: false });
+
+    const uuValid = 'begin 644 hi.txt\n":&D`\n`\nend';
+    expect(decodeUuencodeToText(uuValid)).toEqual({ ok: true, text: 'hi' });
+    expect(decodeUuencodeToText('missing header')).toEqual({ ok: false });
+  });
+
+  it('registers all 20 A-batch 6 official function codes with exact v2.4.3 values', () => {
+    const expected: Array<[string, number, string]> = [
+      ['ins-recent-files', 30794, 'F_INS_FILE_USED_RECENTLY'],
+      ['to-zen-kata', 30811, 'F_TOZENKAKUKATA'],
+      ['to-zen-hira', 30812, 'F_TOZENKAKUHIRA'],
+      ['codecnv-auto2sjis', 30850, 'F_CODECNV_AUTO2SJIS'],
+      ['codecnv-jis2sjis', 30851, 'F_CODECNV_EMAIL'],
+      ['codecnv-euc2sjis', 30852, 'F_CODECNV_EUC2SJIS'],
+      ['codecnv-uni2sjis', 30853, 'F_CODECNV_UNICODE2SJIS'],
+      ['codecnv-utf82sjis', 30854, 'F_CODECNV_UTF82SJIS'],
+      ['codecnv-unibe2sjis', 30856, 'F_CODECNV_UNICODEBE2SJIS'],
+      ['codecnv-sjis2jis', 30860, 'F_CODECNV_SJIS2JIS'],
+      ['codecnv-sjis2euc', 30861, 'F_CODECNV_SJIS2EUC'],
+      ['codecnv-sjis2utf8', 30862, 'F_CODECNV_SJIS2UTF8'],
+      ['decode-base64', 30870, 'F_BASE64DECODE'],
+      ['decode-uu', 30880, 'F_UUDECODE'],
+      ['grep-replace-dlg', 30912, 'F_GREP_REPLACE_DLG'],
+      ['outline-toggle', 30931, 'F_OUTLINE_TOGGLE'],
+      ['direct-tag-jump', 30944, 'F_DIRECT_TAGJUMP'],
+      ['bookmark-view', 30974, 'F_BOOKMARK_VIEW'],
+      ['inc-search-prev', 30982, 'F_ISEARCH_PREV'],
+      ['funclist-next', 30988, 'F_FUNCLIST_NEXT'],
     ];
 
     for (const [webId, code, enumName] of expected) {

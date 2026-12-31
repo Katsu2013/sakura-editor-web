@@ -4,12 +4,12 @@
 - 再集計コマンド: `node scripts/gen_command_doc.js <path/to/Funccode_x.hsrc>`（または `SAKURA_FUNCCODE_HSRC` 環境変数）
 
 ## 集計サマリー
-- `src/core/config/CommandList.ts`（`ALL_COMMANDS`）登録数: **229** 件（重複なし）
-- `src/App.tsx`（`handleExecuteCommand`）実コマンドグループ数: **229** 件（case ラベル総数 **263**、別名統合済み）
+- `src/core/config/CommandList.ts`（`ALL_COMMANDS`）登録数: **249** 件（重複なし）
+- `src/App.tsx`（`handleExecuteCommand`）実コマンドグループ数: **248** 件（case ラベル総数 **283**、別名統合済み）
 - 双方向差分: `CommandList` にあり未実装 = **0** 件 / `handleExecuteCommand` にあり一覧未掲載 = **0** 件
 - 本家 `Funccode_x.hsrc`（`30000..32767`）非コメント定義: **366** 件（ユニークコード **364**、範囲マーカー **5** 件を除く実コマンド **361** 件 / ユニーク **361**）
-- `SakuraFunctionCodes.ts` 登録: 合計 **230** 件（本家域 `30000..32767` 一致 **218** 件 / Web 版独自 `60000+` **12** 件）
-- 本家実コマンド **361** 件に対する機能コード表未登録: **143** 件（A: **93** / B: **16** / C1: **27** / C3: **7**）
+- `SakuraFunctionCodes.ts` 登録: 合計 **250** 件（本家域 `30000..32767` 一致 **238** 件 / Web 版独自 `60000+` **12** 件）
+- 本家実コマンド **361** 件に対する機能コード表未登録: **123** 件（A: **73** / B: **16** / C1: **27** / C3: **7**）
 
 ## 分母・集計差分の説明
 
@@ -25,53 +25,33 @@
 ### 2. `SakuraFunctionCodes.ts` の本家域一致（`115` → `122`、差 7 件）の理由
 - 旧 `gen_command_doc.js` は `/\\b(F_[A-Za-z0-9_]+)\\b[^0-9]*(\\d{5})/g` と「`enumName` の後に `code` がある」前提で抽出していました。
 - 実際の `SakuraFunctionCodes.ts` は `{ webId: '...', code: 30101, enumName: 'F_FILENEW', ... }` のように **`code` が `enumName` より前** に並ぶため、各行の `enumName` を **次の行の `code`** と誤ってペアリングしていました。
-- その 1 行ずれにより、Web 版独自（`60001..60012`）エントリ直前や末尾にあった本家域エントリ **12 件** が漏れ／誤分類され、逆に本家域エントリ直前にあった Web 版独自エントリ **5 件** が本家域に誤計上された結果、`122 - 12 + 5 = 115` 件と表示されていました（構造を正しく読む正規表現へ修正済み、実測 **218** 件＋独自 **12** 件＝合計 **230** 件）。
+- その 1 行ずれにより、Web 版独自（`60001..60012`）エントリ直前や末尾にあった本家域エントリ **12 件** が漏れ／誤分類され、逆に本家域エントリ直前にあった Web 版独自エントリ **5 件** が本家域に誤計上された結果、`122 - 12 + 5 = 115` 件と表示されていました（構造を正しく読む正規表現へ修正済み、実測 **238** 件＋独自 **12** 件＝合計 **250** 件）。
 
 ## 未実装の本家コマンド分類（A / B / C1 / C3）
 | 分類 | 意味 | 件数 |
 | :--- | :--- | ---: |
-| **A** | 配線・UI 追加で可能（既存処理／MacroEngine／ダイアログあり） | **93** |
+| **A** | 配線・UI 追加で可能（既存処理／MacroEngine／ダイアログあり） | **73** |
 | **B** | 機能自体の新規実装が必要 | **16** |
 | **C1** | ブラウザ制約で本当に不可能 | **27** |
 | **C3** | セキュリティ・UX の方針判断が必要 | **7** |
-| 合計 | 未登録の本家実コマンド | **143** |
+| 合計 | 未登録の本家実コマンド | **123** |
 
-### A（配線・UI追加で可能） — 93 件
+### A（配線・UI追加で可能） — 73 件
 | 機能コード | 数値 | 本家説明 | 理由 |
 | :--- | ---: | :--- | :--- |
 | `F_WCHAR` | 30200 | 文字入力 | 引数（WCHAR c）必須のため引数なし単体コマンドとしては見送り（マクロ Char で対応済み） |
 | `F_IME_CHAR` | 30201 | 全角文字入力 | 引数（WORD c）必須のため引数なし単体コマンドとしては見送り（IME 入力経路で処理） |
 | `F_INSTEXT_W` | 30606 | テキストを貼り付け | 引数（const WCHAR* text）必須のため引数なし単体コマンドとしては見送り（マクロ InsText で対応済み） |
 | `F_CTRL_CODE` | 30793 | コントロールコードの入力 | 引数（wchar_t code）必須のため引数なし単体コマンドとしては見送り（マクロ CtrlCode で対応済み） |
-| `F_INS_FILE_USED_RECENTLY` | 30794 | 最近使ったファイル挿入 | MacroEngine 実装済みの履歴挿入処理への配線で対応可能（注記付き代替） |
-| `F_TOZENKAKUKATA` | 30811 | 半角＋全ひら→全角・カタカナ | 既存の全角変換ロジック（半角＋ひらがな→全角カタカナ）を配線可能 |
-| `F_TOZENKAKUHIRA` | 30812 | 半角＋全カタ→全角・ひらがな | 既存の全角変換ロジック（半角＋カタカナ→全角ひらがな）を配線可能 |
-| `F_CODECNV_AUTO2SJIS` | 30850 | 自動判別→SJISコード変換 | MacroEngine の AutoToSJIS（選択範囲限定）と既存のため配線可能 |
-| `F_CODECNV_EMAIL` | 30851 | E-Mail(JIS→SJIS)コード変換 | MacroEngine の JIStoSJIS（選択範囲限定）と既存のため配線可能 |
-| `F_CODECNV_EUC2SJIS` | 30852 | EUC→SJISコード変換 | MacroEngine の EUCtoSJIS（選択範囲限定）と既存のため配線可能 |
-| `F_CODECNV_UNICODE2SJIS` | 30853 | Unicode→SJISコード変換 | MacroEngine の CodeCnvUNICODEtoSJIS と既存のため配線可能 |
-| `F_CODECNV_UNICODEBE2SJIS` | 30856 | UnicodeBE→SJISコード変換 | MacroEngine の CodeCnvUNICODEBEtoSJIS と既存のため配線可能 |
-| `F_CODECNV_UTF82SJIS` | 30854 | UTF-8→SJISコード変換 | MacroEngine の UTF8toSJIS（選択範囲限定）と既存のため配線可能 |
-| `F_CODECNV_SJIS2JIS` | 30860 | SJIS→JISコード変換 | MacroEngine の SJIStoJIS（選択範囲限定）と既存のため配線可能 |
-| `F_CODECNV_SJIS2EUC` | 30861 | SJIS→EUCコード変換 | MacroEngine の SJIStoEUC（選択範囲限定）と既存のため配線可能 |
-| `F_CODECNV_SJIS2UTF8` | 30862 | SJIS→UTF-8コード変換 | MacroEngine の SJIStoUTF8（選択範囲限定）と既存のため配線可能 |
-| `F_BASE64DECODE` | 30870 | Base64デコードして保存 | MacroEngine の Base64Decode と既存のため配線可能 |
-| `F_UUDECODE` | 30880 | uudecodeして保存 | MacroEngine の Uudecode と既存のため配線可能 |
-| `F_REPLACE` | 30906 | 置換(実行) | 既存の置換実行ロジックへの配線で対応可能 |
-| `F_REPLACE_ALL` | 30907 | すべて置換(実行) | 既存のすべて置換ロジックへの配線で対応可能 |
-| `F_GREP` | 30911 | Grep | 既存の Grep 実行処理／ダイアログへの配線で対応可能 |
-| `F_GREP_REPLACE_DLG` | 30912 | Grep置換 | 既存の GrepDialog（置換モード）への配線で対応可能 |
-| `F_GREP_REPLACE` | 30913 | Grep置換 | 既存の Grep 置換実行処理への配線で対応可能 |
-| `F_JUMP` | 30921 | 指定行へジャンプ | 既存の行ジャンプ処理への配線で対応可能 |
-| `F_OUTLINE_TOGGLE` | 30931 | アウトライン解析(toggle) | 既存のアウトライン表示トグル処理への配線で対応可能 |
-| `F_DIRECT_TAGJUMP` | 30944 | ダイレクトタグジャンプ | MacroEngine の DirectTagJump 処理をコマンド配線可能 |
+| `F_REPLACE` | 30906 | 置換(実行) | 置換文字列状態をダイアログ外に保持していないため単体実行は F_REPLACE_DIALOG と重複し見送り |
+| `F_REPLACE_ALL` | 30907 | すべて置換(実行) | 置換文字列状態をダイアログ外に保持していないため単体実行は F_REPLACE_DIALOG と重複し見送り |
+| `F_GREP` | 30911 | Grep | 条件引数なし単体実行は F_GREP_DIALOG と重複するため見送り |
+| `F_GREP_REPLACE` | 30913 | Grep置換 | 条件引数なし単体実行は F_GREP_REPLACE_DLG と重複（無確認複数ファイル置換は不可）し見送り |
+| `F_JUMP` | 30921 | 指定行へジャンプ | 行番号引数なし単体実行は F_JUMP_DIALOG と重複するため見送り |
 | `F_TAGJUMP_CLOSE` | 30945 | 閉じてタグジャンプ(元ウィンドウclose) | 既存のタグジャンプ＋元タブクローズ組合せ配線で対応可能 |
 | `F_TAGJUMP_KEYWORD` | 30946 | キーワードを指定してダイレクトタグジャンプ | MacroEngine の KeywordTagJump 処理をコマンド配線可能 |
 | `F_COMPARE` | 30950 | ファイル内容比較 | 既存の DIFF 比較ダイアログへの配線で対応可能 |
-| `F_BOOKMARK_VIEW` | 30974 | ブックマークの一覧 | 既存のブックマーク一覧ダイアログへの配線で対応可能 |
 | `F_DIFF` | 30977 | DIFF差分表示 | 既存の DIFF 差分実行処理への配線で対応可能 |
-| `F_ISEARCH_PREV` | 30982 | 後方インクリメンタルサーチ | 既存のインクリメンタルサーチ（後方指定）への配線で対応可能 |
-| `F_FUNCLIST_NEXT` | 30988 | 次の関数リストマークへ | MacroEngine の FuncListNext 処理をコマンド配線可能 |
 | `F_FUNCLIST_PREV` | 30989 | 前の関数リストマークへ | MacroEngine の FuncListPrev 処理をコマンド配線可能 |
 | `F_CHG_CHARSET` | 31010 | 文字コードセット指定 | MacroEngine の ChgCharSet と同じ設定変更処理を配線可能 |
 | `F_SETFONTSIZE` | 31121 | フォントサイズ設定 | MacroEngine の SetFontSize（1/10pt 単位）をコマンド配線可能 |
@@ -199,9 +179,9 @@
 | カテゴリ | 件数 |
 | :--- | ---: |
 | ファイル | 30 |
-| 編集 | 84 |
-| 変換 | 16 |
-| 検索 | 50 |
+| 編集 | 85 |
+| 変換 | 29 |
+| 検索 | 56 |
 | ツール | 7 |
 | 設定 | 12 |
 | ウィンドウ | 27 |
@@ -439,3 +419,23 @@
 | `copy-fname` | 編集 | このファイル名をクリップボードにコピー |
 | `copy-keybind-list` | 編集 | キー割り当て一覧をコピー |
 | `ins-time` | 編集 | 時刻挿入 |
+| `ins-recent-files` | 編集 | 最近使ったファイル挿入 |
+| `to-zen-kata` | 変換 | 半角＋全ひら→全角・カタカナ |
+| `to-zen-hira` | 変換 | 半角＋全カタ→全角・ひらがな |
+| `codecnv-auto2sjis` | 変換 | 自動判別→SJISコード変換 |
+| `codecnv-jis2sjis` | 変換 | E-Mail(JIS→SJIS)コード変換 |
+| `codecnv-euc2sjis` | 変換 | EUC→SJISコード変換 |
+| `codecnv-uni2sjis` | 変換 | Unicode→SJISコード変換 |
+| `codecnv-utf82sjis` | 変換 | UTF-8→SJISコード変換 |
+| `codecnv-unibe2sjis` | 変換 | UnicodeBE→SJISコード変換 |
+| `codecnv-sjis2jis` | 変換 | SJIS→JISコード変換 |
+| `codecnv-sjis2euc` | 変換 | SJIS→EUCコード変換 |
+| `codecnv-sjis2utf8` | 変換 | SJIS→UTF-8コード変換 |
+| `decode-base64` | 変換 | Base64デコード |
+| `decode-uu` | 変換 | uudecode |
+| `grep-replace-dlg` | 検索 | Grep置換... |
+| `outline-toggle` | 検索 | アウトライン解析(トグル) |
+| `direct-tag-jump` | 検索 | ダイレクトタグジャンプ |
+| `bookmark-view` | 検索 | ブックマークの一覧 |
+| `isearch-prev` | 検索 | 後方インクリメンタルサーチ |
+| `funclist-next` | 検索 | 次の関数リストマークへ |

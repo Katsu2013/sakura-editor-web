@@ -250,13 +250,13 @@ const CLASSIFY = {
   F_UUDECODE: { cat: 'A', reason: 'MacroEngine の Uudecode と既存のため配線可能' },
 
   // === 検索・解析・DIFF系 ===
-  F_REPLACE: { cat: 'A', reason: '既存の置換実行ロジックへの配線で対応可能' },
-  F_REPLACE_ALL: { cat: 'A', reason: '既存のすべて置換ロジックへの配線で対応可能' },
+  F_REPLACE: { cat: 'A', reason: '置換文字列状態をダイアログ外に保持していないため単体実行は F_REPLACE_DIALOG と重複し見送り' },
+  F_REPLACE_ALL: { cat: 'A', reason: '置換文字列状態をダイアログ外に保持していないため単体実行は F_REPLACE_DIALOG と重複し見送り' },
   F_SEARCH_BOX: { cat: 'B', reason: 'ツールバー検索ボックス UI とフォーカス制御の新規実装が必要' },
-  F_GREP: { cat: 'A', reason: '既存の Grep 実行処理／ダイアログへの配線で対応可能' },
+  F_GREP: { cat: 'A', reason: '条件引数なし単体実行は F_GREP_DIALOG と重複するため見送り' },
   F_GREP_REPLACE_DLG: { cat: 'A', reason: '既存の GrepDialog（置換モード）への配線で対応可能' },
-  F_GREP_REPLACE: { cat: 'A', reason: '既存の Grep 置換実行処理への配線で対応可能' },
-  F_JUMP: { cat: 'A', reason: '既存の行ジャンプ処理への配線で対応可能' },
+  F_GREP_REPLACE: { cat: 'A', reason: '条件引数なし単体実行は F_GREP_REPLACE_DLG と重複（無確認複数ファイル置換は不可）し見送り' },
+  F_JUMP: { cat: 'A', reason: '行番号引数なし単体実行は F_JUMP_DIALOG と重複するため見送り' },
   F_OUTLINE_TOGGLE: { cat: 'A', reason: '既存のアウトライン表示トグル処理への配線で対応可能' },
   F_TAGJUMP_LIST: { cat: 'B', reason: 'タグファイル候補一覧ダイアログ UI の新規実装が必要' },
   F_DIRECT_TAGJUMP: { cat: 'A', reason: 'MacroEngine の DirectTagJump 処理をコマンド配線可能' },

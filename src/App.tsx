@@ -22,6 +22,8 @@ import {
   computeWordLeftCursor,
   computeWordRightCursor,
   computeWrappedLineEdgeCursor,
+  decodeBase64ToText,
+  decodeUuencodeToText,
   findModifiedLine,
   formatDateTimePattern,
   formatKeyBindListText,
@@ -4897,16 +4899,7 @@ export const App: React.FC = () => {
           macroModeActionHandlerRef.current(action);
         },
         onCodeCnvAction: (mode) => {
-          if (!activeSelection) {
-            showStatusNotification(`${mode}: 変換対象のテキストが選択されていません。`);
-            return;
-          }
-          const target = currentDoc.buffer.getTextInRange(activeSelection);
-          const converted = CharEncoding.convertCodeText(target, mode);
-          const { newPos } = currentDoc.buffer.deleteRange(activeSelection);
-          currentDoc.buffer.insert(newPos, converted);
-          setActivePaneState({ selection: null, cursor: { ...activeSelection.start } });
-          updateCurrentDoc((d) => ({ ...d, isModified: true }));
+          void applyCodeCnvSelectionRef.current(mode);
         },
         onCopyKeyBindList: () => {
           const text = formatKeyBindListText(commonSettings.keyBindings || {});
@@ -5223,6 +5216,47 @@ export const App: React.FC = () => {
     setActivePaneState({ cursor: newPos, selection: null, isModified: true });
   };
 
+  // 選択範囲の文字コード再解釈変換（読み取り専用・未選択・版数検証・Undo ガード付き）
+  const applyCodeCnvSelection = async (
+    mode: Parameters<typeof CharEncoding.convertCodeText>[1]
+  ) => {
+    if (currentDoc.isReadOnly) {
+      showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+      return;
+    }
+    if (!activeSelection) {
+      showStatusNotification(`${mode}: 変換対象のテキストが選択されていません。`);
+      return;
+    }
+    const targetDocId = currentDoc.id;
+    const targetBuffer = currentDoc.buffer;
+    const expectedVersion = targetBuffer.getVersion();
+    const selSnapshot = {
+      ...activeSelection,
+      start: { ...activeSelection.start },
+      end: { ...activeSelection.end },
+    };
+    await CharEncoding.ensureLoaded();
+    const latestDoc = tabsRef.current.find((t) => t.id === targetDocId);
+    if (!latestDoc || latestDoc.isReadOnly || latestDoc.buffer !== targetBuffer || targetBuffer.getVersion() !== expectedVersion) {
+      return;
+    }
+    const target = targetBuffer.getTextInRange(selSnapshot);
+    const converted = CharEncoding.convertCodeText(target, mode);
+    if (converted === target) return;
+    pushUndoState();
+    const { newPos } = targetBuffer.deleteRange(selSnapshot);
+    const endPos = targetBuffer.insert(newPos, converted);
+    setActivePaneState({ cursor: endPos, selection: { start: newPos, end: endPos, isBoxSelect: false }, isModified: true });
+  };
+
+  const applyCodeCnvSelectionRef = useRef<(mode: Parameters<typeof CharEncoding.convertCodeText>[1]) => Promise<void>>(
+    async () => {}
+  );
+  useEffect(() => {
+    applyCodeCnvSelectionRef.current = applyCodeCnvSelection;
+  });
+
   // コマンド一覧からの全コマンド直接実行ハンドラ
   const handleExecuteCommand = (cmdId: string) => {
     switch (cmdId) {
@@ -5350,6 +5384,82 @@ export const App: React.FC = () => {
         const formattedTime = formatDateTimePattern(formatStr, new Date());
         const newPos = currentDoc.buffer.insert(activeCursor, formattedTime);
         setActivePaneState({ cursor: newPos, selection: null, isModified: true });
+        break;
+      }
+      case 'ins-recent-files': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        if (recentFiles.length === 0) {
+          showStatusNotification('最近使ったファイルの履歴がありません。');
+          break;
+        }
+        pushUndoState();
+        const eol = currentDoc.lineEnding === 'LF' ? '\n' : currentDoc.lineEnding === 'CR' ? '\r' : '\r\n';
+        const text = recentFiles.join(eol);
+        const newPos = currentDoc.buffer.insert(activeCursor, text);
+        setActivePaneState({ cursor: newPos, selection: null, isModified: true });
+        break;
+      }
+      case 'to-zen-kata':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_ToZenKata(0);');
+        applyTransform(TextTransform.hanPlusZenHiraToZenKata);
+        break;
+      case 'to-zen-hira':
+        if (isRecordingMacro) macroRecorderRef.current.record('S_ToZenHira(0);');
+        applyTransform(TextTransform.hanPlusZenKataToZenHira);
+        break;
+      case 'codecnv-auto2sjis': void applyCodeCnvSelection('AutoToSJIS'); break;
+      case 'codecnv-jis2sjis': void applyCodeCnvSelection('JIStoSJIS'); break;
+      case 'codecnv-euc2sjis': void applyCodeCnvSelection('EUCtoSJIS'); break;
+      case 'codecnv-uni2sjis': void applyCodeCnvSelection('CodeCnvUNICODEtoSJIS'); break;
+      case 'codecnv-utf82sjis': void applyCodeCnvSelection('UTF8toSJIS'); break;
+      case 'codecnv-unibe2sjis': void applyCodeCnvSelection('CodeCnvUNICODEBEtoSJIS'); break;
+      case 'codecnv-sjis2jis': void applyCodeCnvSelection('SJIStoJIS'); break;
+      case 'codecnv-sjis2euc': void applyCodeCnvSelection('SJIStoEUC'); break;
+      case 'codecnv-sjis2utf8': void applyCodeCnvSelection('SJIStoUTF8'); break;
+      case 'decode-base64':
+      case 'decode-uu': {
+        if (currentDoc.isReadOnly) {
+          showStatusNotification('ビューモード（読み取り専用）のため編集できません');
+          break;
+        }
+        if (!activeSelection) {
+          showStatusNotification(`${cmdId}: 変換対象のテキストが選択されていません。`);
+          break;
+        }
+        const src = currentDoc.buffer.getTextInRange(activeSelection);
+        const res = cmdId === 'decode-base64' ? decodeBase64ToText(src) : decodeUuencodeToText(src);
+        if (!res.ok) {
+          showStatusNotification(`${cmdId}: デコードに失敗したため本文を変更しませんでした。`);
+          break;
+        }
+        pushUndoState();
+        const { newPos } = currentDoc.buffer.deleteRange(activeSelection);
+        const endPos = currentDoc.buffer.insert(newPos, res.text);
+        setActivePaneState({ cursor: endPos, selection: { start: newPos, end: endPos, isBoxSelect: false }, isModified: true });
+        break;
+      }
+      case 'grep-replace-dlg': openGrepDialog(true); break;
+      case 'outline-toggle': setIsOutlineOpen((prev) => !prev); break;
+      case 'direct-tag-jump': handleTagJump(); break;
+      case 'bookmark-view': extractBookmarksToNewTab(); break;
+      case 'isearch-prev':
+        setIsIncSearchOpen(true);
+        if (incSearchQuery) handleIncSearchPrev();
+        break;
+      case 'funclist-next': {
+        void import('./core/outline/OutlineAnalyzer').then(({ analyzeOutline, outlineKeyToId }) => {
+          const typeId = outlineKeyToId(activeTypeSetting.outlineRule);
+          const items = analyzeOutline(currentDoc.buffer, typeId, activeTypeSetting.outlineRuleContent);
+          if (items.length === 0) {
+            showStatusNotification('アウトライン（関数一覧）項目が見つかりません。');
+            return;
+          }
+          const target = items.find((it) => it.line > activeCursor.line) || items[0];
+          setActivePaneState({ cursor: { line: target.line, column: 0 }, selection: null });
+        });
         break;
       }
       case 'ins-num':
