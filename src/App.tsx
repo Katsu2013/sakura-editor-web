@@ -28,6 +28,7 @@ import {
   computeWrappedLineEdgeCursor,
   decodeBase64ToText,
   decodeUuencodeToText,
+  findAdjacentOutlineLine,
   findModifiedLine,
   formatDateTimePattern,
   formatKeyBindListText,
@@ -4847,10 +4848,14 @@ export const App: React.FC = () => {
               return;
             }
             const curLine = activeCursor.line;
-            const target = isNext
-              ? items.find((it) => it.line > curLine) || items[0]
-              : [...items].reverse().find((it) => it.line < curLine) || items[items.length - 1];
-            setActivePaneState({ cursor: { line: target.line, column: 0 }, selection: null });
+            const targetLine = findAdjacentOutlineLine(items, curLine, isNext ? 'next' : 'prev');
+            if (targetLine === null) {
+              showStatusNotification(
+                isNext ? '最後のアウトライン項目です。' : '最初のアウトライン項目です。'
+              );
+              return;
+            }
+            setActivePaneState({ cursor: { line: targetLine, column: 0 }, selection: null });
           });
           break;
         }
@@ -4918,8 +4923,15 @@ export const App: React.FC = () => {
           break;
         }
         case 'ChgmodEOL': {
-          // 本家 EEolType: 1=CRLF, 2=CR, 3=LF
-          const eolMap: Record<number, LineEnding> = { 1: 'CRLF', 2: 'CR', 3: 'LF' };
+          // 本家 v2.4.3 準拠: 0=変更なし, 1=CRLF, 3=LF, 4=CR, 5=NEL, 6=LS, 7=PS (2=廃止LFCR は無操作)
+          const eolMap: Record<number, LineEnding> = {
+            1: 'CRLF',
+            3: 'LF',
+            4: 'CR',
+            5: 'NEL',
+            6: 'LS',
+            7: 'PS',
+          };
           const targetEol = eolMap[action.eol];
           if (!targetEol) break;
           currentDoc.buffer.setDefaultLineEnding(targetEol);
@@ -6372,16 +6384,20 @@ export const App: React.FC = () => {
         setActivePaneState({ cursor: nextPos, selection: null });
         break;
       }
-      case 'wheel-up':
+      case 'wheel-up': {
         if (isRecordingMacro) macroRecorderRef.current.record('S_WheelUp(0);');
+        const step = commonSettings.general.scrollLines || 3;
         macroScrollSeqRef.current += 1;
-        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: -3, deltaCols: 0 });
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: -step, deltaCols: 0 });
         break;
-      case 'wheel-down':
+      }
+      case 'wheel-down': {
         if (isRecordingMacro) macroRecorderRef.current.record('S_WheelDown(0);');
+        const step = commonSettings.general.scrollLines || 3;
         macroScrollSeqRef.current += 1;
-        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: 3, deltaCols: 0 });
+        setMacroScrollRequest({ seq: macroScrollSeqRef.current, mode: 'delta', deltaLines: step, deltaCols: 0 });
         break;
+      }
       case 'wheel-left':
         if (isRecordingMacro) macroRecorderRef.current.record('S_WheelLeft(0);');
         macroScrollSeqRef.current += 1;

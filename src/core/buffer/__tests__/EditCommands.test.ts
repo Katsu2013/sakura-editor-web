@@ -52,6 +52,7 @@ import {
   stepMenuIndex,
   getAutoExecOnSaveMacros,
   runSaveTimeMacros,
+  findAdjacentOutlineLine,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -798,5 +799,18 @@ describe('EditCommands (Command A-batch 1)', () => {
     expect(errRes.proceedSave).toBe(false);
     expect(errRes.abortedMessage).toContain('boom');
     expect(errRes.abortedMessage).toContain('timeout 5s');
+  });
+
+  it('findAdjacentOutlineLine stops at boundaries without wrapping (official v2.4.3 FuncListNext/Prev)', () => {
+    const items = [{ line: 2 }, { line: 10 }, { line: 25 }];
+    expect(findAdjacentOutlineLine([], 0, 'next')).toBeNull();
+    expect(findAdjacentOutlineLine(items, 0, 'next')).toBe(2);
+    expect(findAdjacentOutlineLine(items, 2, 'next')).toBe(10);
+    expect(findAdjacentOutlineLine(items, 25, 'next')).toBeNull();
+    expect(findAdjacentOutlineLine(items, 30, 'next')).toBeNull();
+    expect(findAdjacentOutlineLine(items, 30, 'prev')).toBe(25);
+    expect(findAdjacentOutlineLine(items, 10, 'prev')).toBe(2);
+    expect(findAdjacentOutlineLine(items, 2, 'prev')).toBeNull();
+    expect(findAdjacentOutlineLine(items, 0, 'prev')).toBeNull();
   });
 });

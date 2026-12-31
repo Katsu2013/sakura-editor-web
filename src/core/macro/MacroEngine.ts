@@ -5386,7 +5386,12 @@ export function buildMacroWorkerSource(): string {
         return fileName;
       },
       GetLineCode: function () {
-        return lineEnding === 'CR' ? 1 : (lineEnding === 'LF' ? 2 : 0);
+        if (lineEnding === 'CR') return 1;
+        if (lineEnding === 'LF') return 3;
+        if (lineEnding === 'NEL') return 5;
+        if (lineEnding === 'LS') return 6;
+        if (lineEnding === 'PS') return 7;
+        return 0;
       },
       GetCharCode: function () {
         switch (encoding) {

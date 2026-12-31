@@ -390,8 +390,8 @@ describe('MacroEngine', () => {
       lineEnding: 'LF',
     };
     replayMacroOps(validateMacroOps(posted[0].ops), context);
-    // LF -> GetLineCode()=2, UTF-8 -> GetCharCode()=4
-    expect(buffer.getLine(2)).toBe('1|sample.txt:2:3|2,4|Second|First');
+    // LF -> GetLineCode()=3 (本家 v2.4.3 準拠), UTF-8 -> GetCharCode()=4
+    expect(buffer.getLine(2)).toBe('1|sample.txt:2:3|3,4|Second|First');
   });
 
   it('keeps Worker virtual state in sync across SearchNext -> GetSelectedString -> InsText, ReplaceAll(0x40), BracketPair, and ExpandParameter($C/$b)', () => {
@@ -3378,5 +3378,34 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
       onModeAction: (a) => actions.push(a),
     });
     expect(actions).toEqual(ops);
+  });
+
+  it('returns official v2.4.3 GetLineCode values (0=CRLF, 1=CR, 3=LF, 5=NEL, 6=LS, 7=PS)', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const runGetLineCode = (lineEnding: 'CRLF' | 'CR' | 'LF' | 'NEL' | 'LS' | 'PS') => {
+      const posted: Array<{ ok?: boolean; ops?: Array<{ type: string; text?: string }> }> = [];
+      const fakeSelf = {
+        onmessage: null as ((ev: { data: unknown }) => void) | null,
+        postMessage(msg: unknown) {
+          posted.push(msg as { ok?: boolean; ops?: Array<{ type: string; text?: string }> });
+        },
+      };
+      new Function('self', workerSrc)(fakeSelf);
+      fakeSelf.onmessage!({
+        data: {
+          script: 'Editor.InsText(String(Editor.GetLineCode()));',
+          snapshot: { lines: ['a'], lineEnding, encoding: 'UTF-8', cursor: { line: 0, column: 0 } },
+          dialogSab: null,
+        },
+      });
+      return posted[0]?.ops?.[0]?.text;
+    };
+
+    expect(runGetLineCode('CRLF')).toBe('0');
+    expect(runGetLineCode('CR')).toBe('1');
+    expect(runGetLineCode('LF')).toBe('3');
+    expect(runGetLineCode('NEL')).toBe('5');
+    expect(runGetLineCode('LS')).toBe('6');
+    expect(runGetLineCode('PS')).toBe('7');
   });
 });

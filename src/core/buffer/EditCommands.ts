@@ -897,3 +897,22 @@ export async function runSaveTimeMacros(params: {
   }
   return { proceedSave: true, ranCount };
 }
+
+/**
+ * 本家 v2.4.3 準拠: FuncListNext / FuncListPrev は先頭・末尾で循環せず境界で停止する。
+ */
+export function findAdjacentOutlineLine(
+  items: ReadonlyArray<{ line: number }>,
+  curLine: number,
+  direction: 'next' | 'prev'
+): number | null {
+  if (items.length === 0) return null;
+  if (direction === 'next') {
+    const found = items.find((it) => it.line > curLine);
+    return found ? found.line : null;
+  }
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].line < curLine) return items[i].line;
+  }
+  return null;
+}
