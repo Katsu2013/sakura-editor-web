@@ -37,6 +37,7 @@ import {
   getWordRangeAtCursor,
   isActionableCustMenu,
   moveTabToAdjacentGroup,
+  findMatchingHeaderOrSourceTabIndex,
   normalizeGroupId,
   parseCustMenuCommandIndex,
   reorderTabsByGroup,
@@ -2766,9 +2767,17 @@ export const App: React.FC = () => {
   const saveDocument = async (
     doc: TabDoc,
     saveAs: boolean = false,
-    overrides?: { fileName?: string; encoding?: CharacterEncoding; lineEnding?: LineEnding; bom?: boolean }
+    overrides?: {
+      fileName?: string;
+      encoding?: CharacterEncoding;
+      lineEnding?: LineEnding;
+      bom?: boolean;
+      contentOverride?: string;
+      exportOnly?: boolean;
+    }
   ): Promise<boolean> => {
     try {
+      const exportOnly = Boolean(overrides?.exportOnly);
       const targetEncoding: CharacterEncoding = overrides?.encoding ?? doc.encoding;
       const explicitLineEnding: LineEnding | undefined = overrides?.lineEnding;
       const targetLineEnding: LineEnding = explicitLineEnding ?? doc.lineEnding;
@@ -2781,7 +2790,7 @@ export const App: React.FC = () => {
           ? true
           : doc.hasBom;
 
-      let handle = doc.fileHandle;
+      let handle = exportOnly ? undefined : doc.fileHandle;
       let pickedViaSavePicker = false;
       if (saveAs || !handle) {
         if ('showSaveFilePicker' in window) {
@@ -2810,33 +2819,36 @@ export const App: React.FC = () => {
 
       // 保存時自動実行マクロ（保存先確定後・欠落検知／エンコード／書込前）
       // GetSaveFilename() へ保存先ファイル名のみを渡し、OS フルパスは捏造しない。
+      // exportOnly（PutFile 代替）時は現在文書保存ではないため保存時マクロを呼ばない。
       const resolvedSaveFileName = handle?.name || targetTitle;
-      const saveMacroOutcome = await (async () => {
-        if (isRunningSaveMacroRef.current) {
-          return { proceedSave: true, ranCount: 0 };
+      if (!exportOnly) {
+        const saveMacroOutcome = await (async () => {
+          if (isRunningSaveMacroRef.current) {
+            return { proceedSave: true, ranCount: 0 };
+          }
+          isRunningSaveMacroRef.current = true;
+          try {
+            return await runSaveTimeMacros({
+              macros: commonSettings.macros,
+              isAlreadyRunning: false,
+              isReadOnly: Boolean(doc.isReadOnly),
+              getScript: (id) => PlatformService.getMacroCode(id),
+              execute: async (script) => {
+                await runSaveMacroRef.current(script, doc, resolvedSaveFileName);
+              },
+              onSkipNotice: (msg) => showStatusNotification(msg),
+            });
+          } finally {
+            isRunningSaveMacroRef.current = false;
+          }
+        })();
+        if (!saveMacroOutcome.proceedSave) {
+          const extra = pickedViaSavePicker
+            ? '（ブラウザ仕様により選択済みファイルは空になっている可能性があります。編集内容は保持しています）'
+            : '';
+          showStatusNotification(`${saveMacroOutcome.abortedMessage || '保存時マクロエラーにより保存を中止しました。'}${extra}`);
+          return false;
         }
-        isRunningSaveMacroRef.current = true;
-        try {
-          return await runSaveTimeMacros({
-            macros: commonSettings.macros,
-            isAlreadyRunning: false,
-            isReadOnly: Boolean(doc.isReadOnly),
-            getScript: (id) => PlatformService.getMacroCode(id),
-            execute: async (script) => {
-              await runSaveMacroRef.current(script, doc, resolvedSaveFileName);
-            },
-            onSkipNotice: (msg) => showStatusNotification(msg),
-          });
-        } finally {
-          isRunningSaveMacroRef.current = false;
-        }
-      })();
-      if (!saveMacroOutcome.proceedSave) {
-        const extra = pickedViaSavePicker
-          ? '（ブラウザ仕様により選択済みファイルは空になっている可能性があります。編集内容は保持しています）'
-          : '';
-        showStatusNotification(`${saveMacroOutcome.abortedMessage || '保存時マクロエラーにより保存を中止しました。'}${extra}`);
-        return false;
       }
 
       // S09: マクロ実行完了後の最新バッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
@@ -2844,13 +2856,17 @@ export const App: React.FC = () => {
       const snapshotVersion = snapshotBuffer.getVersion();
 
       // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
-      const rawTextToSave = explicitLineEnding
-        ? snapshotBuffer.getText(explicitLineEnding)
-        : snapshotBuffer.getText();
+      const rawTextToSave =
+        overrides?.contentOverride !== undefined
+          ? overrides.contentOverride
+          : explicitLineEnding
+          ? snapshotBuffer.getText(explicitLineEnding)
+          : snapshotBuffer.getText();
       // 保存時処理順: 保存時自動実行マクロ -> EditorConfig (trim_trailing_whitespace -> insert_final_newline) -> 欠落検知
-      const ecSaveProps = parsedEditorConfig
-        ? resolveEditorConfig(parsedEditorConfig, resolvedSaveFileName)
-        : null;
+      const ecSaveProps =
+        !exportOnly && parsedEditorConfig
+          ? resolveEditorConfig(parsedEditorConfig, resolvedSaveFileName)
+          : null;
       const textToSave = ecSaveProps
         ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
         : rawTextToSave;
@@ -2891,6 +2907,8 @@ export const App: React.FC = () => {
           a.download = targetTitle;
           a.click();
           URL.revokeObjectURL(url);
+
+          if (exportOnly) return true;
 
           const editedDuringSave = snapshotBuffer.getVersion() !== snapshotVersion;
           // S01: 明示改行変換は保存成功後にのみバッファへ反映
@@ -2981,6 +2999,7 @@ export const App: React.FC = () => {
         const writable = await handle.createWritable();
         await writable.write(encoded);
         await writable.close();
+        if (exportOnly) return true;
         const file = await handle.getFile();
 
         // S09: 書き込み完了後に最新バッファ版数を検証し、保存中に追加編集があれば未保存状態を維持
@@ -4763,6 +4782,203 @@ export const App: React.FC = () => {
 
   // マクロのファイル保存・開き直し・印刷・表示モード操作を最新クロージャで実行する ref（useEffect 内で更新）
   const macroFileActionHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroFileAction) => void>(() => {});
+  const macroPathIoActionHandlerRef = useRef<(action: import('./core/macro/MacroEngine').MacroPathIoAction) => void>(() => {});
+  useEffect(() => {
+    macroPathIoActionHandlerRef.current = (action) => {
+      switch (action.type) {
+        case 'FileOpen': {
+          if (action.pathHint) {
+            showStatusNotification(
+              `FileOpen: ブラウザ制約により引数パス「${action.pathHint}」は直接開けないため、ファイル選択ダイアログを開きます。`
+            );
+          }
+          void handleOpen();
+          break;
+        }
+        case 'FileSaveAs': {
+          if (action.pathHint) {
+            showStatusNotification(
+              `FileSaveAs: ブラウザ制約により引数パス「${action.pathHint}」へ直接書き込めないため、名前を付けて保存ダイアログを開きます。`
+            );
+          }
+          void handleSave(true);
+          break;
+        }
+        case 'OpenHfromtoC': {
+          const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+          const matchedIdx = findMatchingHeaderOrSourceTabIndex(
+            tabs.map((t) => t.title),
+            curIdx
+          );
+          if (matchedIdx < 0) {
+            showStatusNotification('OpenHfromtoC: 開いているタブ内に対応するヘッダー／ソースが見つかりませんでした。');
+            break;
+          }
+          const matchedTab = tabs[matchedIdx];
+          setActiveTabId(matchedTab.id);
+          setActiveTypeId(
+            matchedTab.typeSettingId || detectTypeFromFilename(matchedTab.title, matchedTab.buffer.getText())
+          );
+          break;
+        }
+        case 'PutFile': {
+          const isSelectionOnly = action.option === 1;
+          if (isSelectionOnly && !activeSelection) {
+            showStatusNotification('PutFile: 選択範囲出力（option=1）ですがテキストが選択されていません。');
+            break;
+          }
+          const contentOverride =
+            isSelectionOnly && activeSelection
+              ? currentDoc.buffer.getTextInRange(activeSelection)
+              : currentDoc.buffer.getText();
+          const label = isSelectionOnly ? '選択範囲' : '本文全体';
+          const hintLine = action.pathHint
+            ? `引数パス「${action.pathHint}」へは直接書き込めないため、参照情報として無視します。\n`
+            : '';
+          if (
+            !window.confirm(
+              `マクロ PutFile によるファイル出力\n\n${hintLine}ユーザーがピッカーで選択したファイルへ「${label}」を書き出します。続けますか？`
+            )
+          ) {
+            break;
+          }
+          const mappedEnc =
+            action.charCode !== undefined && action.charCode !== 99
+              ? CharEncoding.sakuraCodeTypeToEncoding(action.charCode) ?? currentDoc.encoding
+              : currentDoc.encoding;
+          const suggested = action.pathHint
+            ? action.pathHint.split(/[\\/]/).pop() || currentDoc.title
+            : currentDoc.title;
+          void saveDocument(currentDoc, true, {
+            fileName: suggested,
+            encoding: mappedEnc,
+            contentOverride,
+            exportOnly: true,
+          });
+          break;
+        }
+        case 'InsFile': {
+          if (currentDoc.isReadOnly) {
+            showStatusNotification('ビューモード（読み取り専用）のためファイル内容を挿入できません。');
+            break;
+          }
+          if (action.pathHint) {
+            showStatusNotification(
+              `InsFile: ブラウザ制約により引数パス「${action.pathHint}」は直接読めないため、ファイル選択ダイアログを開きます。`
+            );
+          }
+          const targetDocId = currentDoc.id;
+          const targetBuffer = currentDoc.buffer;
+          const expectedVersion = targetBuffer.getVersion();
+          const selSnapshot = activeSelection
+            ? {
+                ...activeSelection,
+                start: { ...activeSelection.start },
+                end: { ...activeSelection.end },
+              }
+            : null;
+          const cursorSnapshot = { ...activeCursor };
+
+          void (async () => {
+            let file: File | null = null;
+            if ('showOpenFilePicker' in window) {
+              try {
+                const [fh] = await (window as any).showOpenFilePicker({
+                  types: [
+                    {
+                      description: 'テキストファイル (*.*)',
+                      accept: { 'text/*': ['.txt', '.c', '.cpp', '.h', '.js', '.ts', '.py', '.html', '.md', '.log', '.ini', '.mac'] },
+                    },
+                  ],
+                });
+                file = await fh.getFile();
+              } catch (err: any) {
+                if (err?.name === 'AbortError') return;
+                showStatusNotification(`InsFile: ファイル選択に失敗しました（${err?.message || err}）。`);
+                return;
+              }
+            } else {
+              file = await new Promise<File | null>((resolve) => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                let settled = false;
+                const done = (f: File | null) => {
+                  if (settled) return;
+                  settled = true;
+                  resolve(f);
+                };
+                input.onchange = () => done(input.files?.[0] ?? null);
+                input.addEventListener('cancel', () => done(null), { once: true });
+                input.click();
+              });
+            }
+            if (!file) return;
+            if (!confirmEditorFileSize(file)) return;
+            const rawBytes = new Uint8Array(await file.arrayBuffer());
+            if (CharEncoding.checkHasNullBytes(rawBytes)) {
+              if (!window.confirm(`「${file.name}」には NULL(0x00) が含まれています。挿入を続けますか？`)) {
+                return;
+              }
+            }
+            await CharEncoding.ensureLoaded();
+            const requestedEnc =
+              action.charCode !== undefined && action.charCode !== 99
+                ? CharEncoding.sakuraCodeTypeToEncoding(action.charCode)
+                : null;
+            if (action.charCode !== undefined && action.charCode !== 99 && !requestedEnc) {
+              showStatusNotification(`InsFile: 未対応の文字コード指定 (${action.charCode}) のため自動判別で読み込みます。`);
+            }
+            const decoded = requestedEnc
+              ? CharEncoding.decodeWithEncoding(rawBytes, requestedEnc)
+              : CharEncoding.decode(rawBytes, commonSettings.file.defaultEncoding);
+            if (decoded.text.length > 1_000_000) {
+              showStatusNotification('InsFile: 挿入テキストが上限（1,000,000 文字）を超えているため中止しました。');
+              return;
+            }
+            const latestDoc = tabsRef.current.find((t) => t.id === targetDocId);
+            if (
+              !latestDoc ||
+              latestDoc.isReadOnly ||
+              latestDoc.buffer !== targetBuffer ||
+              targetBuffer.getVersion() !== expectedVersion
+            ) {
+              showStatusNotification('InsFile: 対象文書が変更または閉じられたため挿入を中止しました。');
+              return;
+            }
+            pushUndoState();
+            let insertPos = cursorSnapshot;
+            if (selSnapshot) {
+              if (selSnapshot.isBoxSelect && selSnapshot.boxStartCol !== undefined && selSnapshot.boxEndCol !== undefined) {
+                const sLine = Math.min(selSnapshot.start.line, selSnapshot.end.line);
+                const eLine = Math.max(selSnapshot.start.line, selSnapshot.end.line);
+                const sCol = Math.min(selSnapshot.boxStartCol, selSnapshot.boxEndCol);
+                const eCol = Math.max(selSnapshot.boxStartCol, selSnapshot.boxEndCol);
+                const ts = latestDoc.wrapConfigOverride?.tabSize ?? activeTypeSetting?.wrapConfig.tabSize ?? 4;
+                for (let l = eLine; l >= sLine; l--) {
+                  const lineText = targetBuffer.getLine(l);
+                  const r = TextBuffer.visualColsToCharRange(lineText, sCol, eCol, ts);
+                  if (r.endIdx > r.startIdx) {
+                    targetBuffer.deleteRange({
+                      start: { line: l, column: r.startIdx },
+                      end: { line: l, column: r.endIdx },
+                      isBoxSelect: false,
+                    });
+                  }
+                }
+                const firstR = TextBuffer.visualColsToCharRange(targetBuffer.getLine(sLine), sCol, sCol, ts);
+                insertPos = { line: sLine, column: firstR.startIdx };
+              } else {
+                insertPos = targetBuffer.deleteRange(selSnapshot).newPos;
+              }
+            }
+            const endPos = targetBuffer.insert(insertPos, decoded.text);
+            setActivePaneState({ cursor: endPos, selection: null, isModified: true });
+          })();
+          break;
+        }
+      }
+    };
+  });
   useEffect(() => {
     macroFileActionHandlerRef.current = (action) => {
       switch (action) {
@@ -5172,7 +5388,7 @@ export const App: React.FC = () => {
     // 遅延ロード: マクロ実行時にのみ MacroEngine 本体を読み込む
     const { MacroEngine, loadMacroCookies, saveMacroCookies, resolveMacroFontSizePt } = await import('./core/macro/MacroEngine');
     resolveMacroFontSizePtRef.current = resolveMacroFontSizePt;
-    if (/(?:AutoToSJIS|JIStoSJIS|EUCtoSJIS|CodeCnvUNICODEtoSJIS|CodeCnvUNICODEBEtoSJIS|UTF8toSJIS|UTF7toSJIS|SJIStoJIS|SJIStoEUC|SJIStoUTF8|SJIStoUTF7)/i.test(script)) {
+    if (/(?:AutoToSJIS|JIStoSJIS|EUCtoSJIS|CodeCnvUNICODEtoSJIS|CodeCnvUNICODEBEtoSJIS|UTF8toSJIS|UTF7toSJIS|SJIStoJIS|SJIStoEUC|SJIStoUTF8|SJIStoUTF7|InsFile|PutFile)/i.test(script)) {
       await CharEncoding.ensureLoaded();
     }
     const cookieStore = loadMacroCookies();
@@ -5379,6 +5595,9 @@ export const App: React.FC = () => {
         },
         onFileAction: (action) => {
           macroFileActionHandlerRef.current(action);
+        },
+        onPathIoAction: (action) => {
+          macroPathIoActionHandlerRef.current(action);
         },
         onSearchAction: (action) => {
           macroSearchActionHandlerRef.current(action);
@@ -5647,6 +5866,7 @@ export const App: React.FC = () => {
       case 'save-as':
       case 'file-save-as': handleSave(true); break;
       case 'save-all': handleSaveAll(); break;
+      case 'save-quiet': handleSave(false); break;
       case 'save-close': {
         saveDocument(currentDoc, false).then((ok) => {
           if (ok) handleCloseTab(activeTabId, true);
@@ -5936,6 +6156,7 @@ export const App: React.FC = () => {
       case 'option-fname': setCommonSettingInitialTab('fname'); setIsCommonSettingsOpen(true); break;
       case 'option-tab': setCommonSettingInitialTab('tabbar'); setIsCommonSettingsOpen(true); break;
       case 'option-statusbar': setCommonSettingInitialTab('statusbar'); setIsCommonSettingsOpen(true); break;
+      case 'option-plugin': setCommonSettingInitialTab('plugin'); setIsCommonSettingsOpen(true); break;
       case 'option-mainmenu': setCommonSettingInitialTab('mainmenu'); setIsCommonSettingsOpen(true); break;
       case 'cust-menu-1':
       case 'cust-menu-2':
@@ -7143,9 +7364,11 @@ export const App: React.FC = () => {
       case 'export-ini': handleExportIni(); break;
       case 'import-ini': handleImportIni(); break;
       case 'win-vsplit':
+      case 'tile-v':
       case 'split-v': setSplitMode('vertical'); break;
       case 'split-v-toggle': setSplitMode((prev) => (prev === 'vertical' ? 'none' : 'vertical')); break;
       case 'win-hsplit':
+      case 'tile-h':
       case 'split-h': setSplitMode('horizontal'); break;
       case 'split-h-toggle': setSplitMode((prev) => (prev === 'horizontal' ? 'none' : 'horizontal')); break;
       case 'split-vh':

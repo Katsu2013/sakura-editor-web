@@ -381,4 +381,10 @@ export const ALL_COMMANDS: CommandItem[] = [
   // A見送り回収（2 件: F_WINLIST / F_TAGJUMP_CLOSE）
   { id: 'win-list', category: 'ウィンドウ', name: 'ウィンドウ一覧', shortcut: '', description: 'タブバー右端のウィンドウ一覧ドロップダウンを開きます（上下・Enter・Esc・IME対応）。モーダル一覧は「ウィンドウ一覧ダイアログ」を使用します。' },
   { id: 'tag-jump-close', category: '検索', name: '閉じてタグジャンプ', shortcut: '', description: '別タブへのタグジャンプ成功時に元タブを保存確認付きで閉じます（失敗時・同一タブ内移動・キャンセル時は閉じません）。' },
+
+  // C3 安全代替（3 件: F_FILESAVE_QUIET / F_OPTION_PLUGIN / F_TILE_V / F_TILE_H → 4 件）
+  { id: 'save-quiet', category: 'ファイル', name: '上書き保存(限定動作)', shortcut: '', description: '通常の上書き保存経路へ読み替えます（欠落検知・バックアップ・保存時マクロ等の安全確認は省略しません）。' },
+  { id: 'option-plugin', category: '設定', name: '共通設定『プラグイン』', shortcut: '', description: '共通設定のプラグインタブを開きます（ネイティブ DLL および JS プラグイン実行はブラウザ構造上未対応である旨を明示）。' },
+  { id: 'tile-v', category: 'ウィンドウ', name: '上下に並べて表示', shortcut: '', description: '単一ウィンドウ SPA 代替として上下分割表示に切り替えます。' },
+  { id: 'tile-h', category: 'ウィンドウ', name: '左右に並べて表示', shortcut: '', description: '単一ウィンドウ SPA 代替として左右分割表示に切り替えます。' },
 ];

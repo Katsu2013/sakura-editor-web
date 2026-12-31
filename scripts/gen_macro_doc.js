@@ -73,12 +73,9 @@ const c1Reasons = {
 };
 
 const c3Reasons = {
-  FileOpen: 'C3(方針判断が必要): 任意パスのファイル読込（File System Access/UX・セキュリティ方針要検討）',
-  FileSaveAs: 'C3(方針判断が必要): 任意パスへのファイル書込（セキュリティ方針要検討）',
-  OpenHfromtoC: 'C3(方針判断が必要): 兄弟ファイルの自動探索・オープン（ブラウザ権限・UX方針要検討）',
-  ExecExternalMacro: 'C3(方針判断が必要): 外部マクロの読込・実行（隔離/確認UI方針要検討）',
-  ExecCommand: 'C3(方針判断が必要): 外部コマンド実行（OSシェル非対応・内蔵コマンド限定方針要検討）',
-  ExecCommandDialog: 'C3(方針判断が必要): 外部コマンドダイアログ起動（セキュリティ方針要検討）',
+  ExecExternalMacro: 'C3(見送り確定): 外部マクロの読込・実行はブラウザ制約とセキュリティ方針のため見送り確定',
+  ExecCommand: 'C3(見送り確定): 外部コマンド実行はブラウザ制約とセキュリティ方針のため見送り確定',
+  ExecCommandDialog: 'C3(見送り確定): 外部コマンドダイアログ起動はブラウザ制約とセキュリティ方針のため見送り確定',
 };
 
 const c2Names = new Set([
@@ -158,7 +155,9 @@ const lines = [
   '  - **移動履歴・変更行移動・ホイールスクロール・表示位置系（20 API 実装）**: `MoveHistSet` / `MoveHistPrev` / `MoveHistNext`（マクロ実行をまたいで最大 100 件保持）、`GoModifyLineNext` / `GoModifyLinePrev` / `*_Sel`（`buffer.isLineModified` 準拠・循環探索）、`F_WndScrollDown` / `F_WndScrollUp`（1 行スクロール）、`WheelUp/Down/Left/Right`（`count * 3` 行/桁）、`WheelPageUp/Down/Left/Right`（`count * viewLines / viewColumns`）、`SetViewTop`（1 始まり表示先頭行）、`MoveCursorLayout`（1 始まり座標移動・`sel=1/2` 選択対応）、`GoLogicalLineTop_BoxSel`（矩形選択で論理行頭/インデント先頭へ移動）。スクロール要求は既存 `macroScrollRequest` 経由で全 6 ペインに配線済み。',
   '  - **カスタムメニュー系（`CustMenu1`〜`CustMenu20` 実装）**: 既存 `commonSettings.custMenu.menus[N]`（1 始まり）をそのまま `<ContextMenu />` 経由で表示し、選択項目は `handleExecuteCommand`（全安全装置経由）で実行。未定義・空のメニューはポップアップを出さずステータス通知。マクロからカスタムメニュー経由の再帰実行は最大 5 階層に制限。',
   '  - **追加バッチ（7 API 実装 / 13 API 見送り）**: `CustMenu21`〜`CustMenu24`（`CustMenu1..20` と共通実装・再帰上限 5）、`PropertyFile`（既存 `FilePropertyDialog` を表示。OS プロパティシートはブラウザ不可のため Web 版取得可能項目を表示）、`SetViewLeft`（1 始まり横スクロール位置・全 6 ペイン配線）、`CommitUndoBuffer`（`pushUndoState()` による Undo 区切り）を実装。`TileWinV` / `TileWinH`（単一ブラウザウィンドウ）、`WindowList`（専用一覧 UI 未実装）、`NextGroup` / `PrevGroup`（単一タブグループ）、`AddRefUndoBuffer` / `SetUndoBuffer` / `AppendUndoBufferCursor`（`COpeBuf` 内部構造非対応）、`IsIncludeClipboardFormat` / `GetClipboardByFormat` / `SetClipboardByFormat`（Win32 `CF_*` 同期 API 非対応）、`InsertFolderUsedRecently`（フォルダ履歴未保持・OS フルパス非公開）、`CreateMenu`（選択結果の同期返却不可）は見送り。',
-  '  - **残り A/B 候補 18 名の精査（5 API 実装 / 13 API 見送り確定 → のち UTF-7 系 3 名を実装）**: `Complete`（アクティブペインで実 `WordCompletionPopup` を表示、全 6 ペイン配線）、`TileWinV` / `TileWinH`（単一ウィンドウ SPA の上下／左右分割 `splitMode` 代替）、`CopyTag`（本家書式 `<パス>(<行>,<桁>)` に合わせ、OS フルパスは捏造せず `<ファイル名>(<行>,<桁>)` をクリップボードへコピー）、`TagMake`（ファイル書込・外部 `ctags` 起動なしのメモリ内 `tags` タブ生成代替）を実装。**さらに自前 RFC 2152 コーデック（`src/core/encoding/Utf7Codec.ts`、自動判別非対象）導入により `UTF7toSJIS` / `SJIStoUTF7`（選択範囲限定）および `FileReopenUTF7`（元ファイルまたは保存済み原バイト列のみを再デコード）を実装**。**見送り確定 11 名**: `PutFile`（`str1`=パス, `int2`=文字コード, `int3`=出力オプション［ビット詳細未確認］）/ `InsFile`（`str1`=パス, `int2`=文字コード, `int3`=予約 `0`）（いずれも任意 OS パス I/O＝C3 同等のセキュリティ判断が必要）、`InsertFolderUsedRecently`（OS フォルダ履歴非保持）、`CascadeWin`（単一ウィンドウ SPA で重なり表示不可）、`AddRefUndoBuffer` / `SetUndoBuffer` / `AppendUndoBufferCursor`（`COpeBuf` 参照カウンタ構造非対応）、`IsIncludeClipboardFormat` / `GetClipboardByFormat` / `SetClipboardByFormat`（Win32 任意クリップボード形式の同期操作不可）、`IsTextSelectingLock`（選択ロック機能未実装のため固定値 `0` 返却を回避）。',
+  '  - **C3 任意パス I/O 安全代替（`FileOpen` / `FileSaveAs` / `OpenHfromtoC` / `PutFile` / `InsFile` 実装済み）**: いずれも引数の OS パスでは一切ファイルを開かず・書き込まず（パスは通知表示用の参考情報のみ）、ユーザー操作起点のピッカー選択または開いているタブに限定。`FileOpen` はピッカーで開く（キャンセル無操作）、`FileSaveAs` は既存の別名保存経路（`SaveAsDialog`→事前バックアップ警告→保存時マクロ→EditorConfig整形→欠落検知）を再利用し `showSaveFilePicker()` 呼び出し箇所を増やさない、`OpenHfromtoC` は開いているタブ内のみで同名（拡張子違い）の C/C++ ヘッダー／ソースを検索・切替（未検出時は通知のみ）、`PutFile` は事前確認後に既存保存経路（`exportOnly`）で選択範囲／本文を書き出し（`showSaveFilePicker()` 増設なし・現在タブ不変更）、`InsFile` はピッカー選択ファイルを指定文字コード（省略/99=自動判別）でデコードしカーソル位置へ挿入（読み取り専用・版数変化・サイズ上限・累積 100 万文字上限・矩形選択置換に対応）。ピッカー起動 4 API は 1 マクロ最大 20 回上限の対象。',
+  '  - **外部実行系 3 名（見送り確定）**: `ExecExternalMacro` / `ExecCommand` / `ExecCommandDialog` はブラウザ制約とセキュリティのため見送り確定（実装なし・コマンド文字列コピー提示等の代替も行わない）。',
+  '  - **残り A/B 候補 18 名の精査（5 API 実装 / 13 API 見送り確定 → のち UTF-7 系 3 名・`PutFile`/`InsFile` 2 名を実装）**: `Complete`（アクティブペインで実 `WordCompletionPopup` を表示、全 6 ペイン配線）、`TileWinV` / `TileWinH`（単一ウィンドウ SPA の上下／左右分割 `splitMode` 代替）、`CopyTag`（本家書式 `<パス>(<行>,<桁>)` に合わせ、OS フルパスは捏造せず `<ファイル名>(<行>,<桁>)` をクリップボードへコピー）、`TagMake`（ファイル書込・外部 `ctags` 起動なしのメモリ内 `tags` タブ生成代替）、UTF-7 系 3 名（`UTF7toSJIS` / `SJIStoUTF7` / `FileReopenUTF7`）、および安全代替 2 名（`PutFile` / `InsFile`）を実装。**見送り確定 9 名**: `InsertFolderUsedRecently`（OS フォルダ履歴非保持）、`CascadeWin`（単一ウィンドウ SPA で重なり表示不可）、`AddRefUndoBuffer` / `SetUndoBuffer` / `AppendUndoBufferCursor`（`COpeBuf` 参照カウンタ構造非対応）、`IsIncludeClipboardFormat` / `GetClipboardByFormat` / `SetClipboardByFormat`（Win32 任意クリップボード形式の同期操作不可）、`IsTextSelectingLock`（選択ロック機能未実装のため固定値 `0` 返却を回避）。',
   '  - **仕様照合メモ（本家 `v2.4.3` 一次情報確認）**: `WheelUp`/`WheelDown` コマンドは共通設定 `general.scrollLines`（既定 `3` 行）を参照し、横スクロール `WheelLeft`/`WheelRight` はブラウザから OS 設定 `SPI_GETWHEELSCROLLCHARS` を取得できないため `3` 桁固定。`bEnableExtEol` は本家でも編集中切替が Undo 不整合を招くため非推奨とされており、Web 版では常時有効（トグル UI 未実装）で安全に Unicode 改行を保持する差異を維持。`InsertFileUsedRecently` は本家 C++ 実装本文未確認のため注記付き代替を維持。タブグループ細部（最大数・`TabJointNext/Prev` 端挙動・空グループ・アクティブ選択規則）は `CTabWnd.cpp` 直接未照合のため差異明記を維持。',
   '',
   '## 凡例',

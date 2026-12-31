@@ -3408,4 +3408,69 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     expect(runGetLineCode('LS')).toBe('6');
     expect(runGetLineCode('PS')).toBe('7');
   });
+
+  it('dispatches C3 safe path-IO macros via onPathIoAction, caps dialogs at 20, and keeps external exec unavailable', () => {
+    const workerSrc = buildMacroWorkerSource();
+    const posted: Array<{ ok?: boolean; ops?: Array<Record<string, unknown>> }> = [];
+    const fakeSelf = {
+      onmessage: null as ((ev: { data: unknown }) => void) | null,
+      postMessage(msg: unknown) {
+        posted.push(msg as { ok?: boolean; ops?: Array<Record<string, unknown>> });
+      },
+    };
+    new Function('self', workerSrc)(fakeSelf);
+
+    const script = [
+      'Editor.FileOpen("C:\\\\secret\\\\a.txt", 4, 1);',
+      'Editor.FileSaveAs("C:\\\\secret\\\\b.txt", 0, 1);',
+      'Editor.OpenHfromtoC();',
+      'Editor.PutFile("C:\\\\secret\\\\c.txt", 4, 1);',
+      'Editor.InsFile("C:\\\\secret\\\\d.txt", 4, 0);',
+      'Editor.InsText(typeof Editor.ExecCommand + "," + typeof Editor.ExecCommandDialog + "," + typeof Editor.ExecExternalMacro);',
+    ].join('\n');
+
+    fakeSelf.onmessage!({
+      data: {
+        script,
+        snapshot: { lines: ['hello'], lineEnding: 'LF', encoding: 'UTF-8', cursor: { line: 0, column: 0 } },
+        dialogSab: null,
+      },
+    });
+
+    expect(posted[0]?.ok).toBe(true);
+    const ops = posted[0]?.ops ?? [];
+    expect(ops[0]).toMatchObject({ type: 'FileOpen', pathHint: 'C:\\secret\\a.txt', charCode: 4, viewMode: 1 });
+    expect(ops[1]).toMatchObject({ type: 'FileSaveAs', pathHint: 'C:\\secret\\b.txt', charCode: 0, eol: 1 });
+    expect(ops[2]).toMatchObject({ type: 'OpenHfromtoC' });
+    expect(ops[3]).toMatchObject({ type: 'PutFile', pathHint: 'C:\\secret\\c.txt', charCode: 4, option: 1 });
+    expect(ops[4]).toMatchObject({ type: 'InsFile', pathHint: 'C:\\secret\\d.txt', charCode: 4, reserved: 0 });
+    // External execution APIs remain permanently unimplemented
+    expect(ops[5]).toMatchObject({ type: 'InsText', text: 'undefined,undefined,undefined' });
+
+    // Dialog cap (20) enforced on picker-opening path-IO actions; OpenHfromtoC does not consume budget
+    const seen: string[] = [];
+    const notices: string[] = [];
+    const spamOps = [
+      { type: 'OpenHfromtoC' as const },
+      ...Array.from({ length: 22 }, () => ({ type: 'FileOpen' as const, pathHint: 'x.txt' })),
+    ];
+    replayMacroOps(spamOps, {
+      buffer: new TextBuffer('orig', 'LF'),
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: new BookmarkManager(),
+      setCursor: vi.fn(),
+      setSelection: vi.fn(),
+      triggerChange: vi.fn(),
+      onPathIoAction: (a) => seen.push(a.type),
+      onStatusMessage: (m) => notices.push(m),
+    });
+    expect(seen[0]).toBe('OpenHfromtoC');
+    expect(seen.filter((t) => t === 'FileOpen')).toHaveLength(20);
+    expect(notices.length).toBe(2);
+
+    // Oversized pathHint is truncated cleanly during validateMacroOps
+    const validated = validateMacroOps([{ type: 'PutFile', pathHint: 'a'.repeat(2000), charCode: 4, option: 0 }], 100, 1000, 1000);
+    expect((validated[0] as { pathHint?: string }).pathHint?.length).toBe(1024);
+  });
 });

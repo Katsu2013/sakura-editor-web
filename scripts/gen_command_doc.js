@@ -306,7 +306,7 @@ const CLASSIFY = {
   F_OPTION_MAINMENU: { cat: 'A', reason: '既存の CommonSettingDialog の該当タブ初期表示配線で対応可能' },
 
   // === マクロ・外部コマンド系 ===
-  F_EXECMD: { cat: 'C3', reason: '任意 OS シェルコマンドの直接実行はブラウザ不可・内蔵コマンド代替の是非判断が必要' },
+  F_EXECMD: { cat: 'C3', reason: '見送り確定: 外部実行（任意 OS シェルコマンド実行）はブラウザ制約とセキュリティのため実装しない' },
 
   // === ウィンドウ・グループ・タブ系 ===
   F_WINCLOSE: { cat: 'A', reason: '既存のタブを閉じる処理（close）と重複・配線可能' },

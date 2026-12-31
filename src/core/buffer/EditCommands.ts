@@ -920,3 +920,35 @@ export function findAdjacentOutlineLine(
   }
   return null;
 }
+
+const C_SOURCE_EXTS = ['c', 'cpp', 'cxx', 'cc', 'cp', 'c++'] as const;
+const C_HEADER_EXTS = ['h', 'hpp', 'hxx', 'hh', 'hp', 'h++'] as const;
+
+/**
+ * 本家 v2.4.3 OpenHfromtoC の Web 版安全代替:
+ * 開いているタブの中からのみ同名（拡張子違い）の C/C++ ヘッダー／ソースを検索する。
+ * 任意パスへのファイル探索・新規タブ捏造は行わない。
+ */
+export function findMatchingHeaderOrSourceTabIndex(
+  titles: ReadonlyArray<string>,
+  currentIndex: number
+): number {
+  if (currentIndex < 0 || currentIndex >= titles.length) return -1;
+  const curTitle = titles[currentIndex];
+  const dotIdx = curTitle.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === curTitle.length - 1) return -1;
+  const baseLower = curTitle.slice(0, dotIdx).toLowerCase();
+  const extLower = curTitle.slice(dotIdx + 1).toLowerCase();
+
+  const isSource = (C_SOURCE_EXTS as readonly string[]).includes(extLower);
+  const isHeader = (C_HEADER_EXTS as readonly string[]).includes(extLower);
+  if (!isSource && !isHeader) return -1;
+
+  const candidates = isSource ? C_HEADER_EXTS : C_SOURCE_EXTS;
+  for (const candExt of candidates) {
+    const targetLower = `${baseLower}.${candExt}`;
+    const idx = titles.findIndex((t, i) => i !== currentIndex && t.toLowerCase() === targetLower);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}

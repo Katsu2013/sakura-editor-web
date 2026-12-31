@@ -53,6 +53,7 @@ import {
   getAutoExecOnSaveMacros,
   runSaveTimeMacros,
   findAdjacentOutlineLine,
+  findMatchingHeaderOrSourceTabIndex,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -150,7 +151,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(318);
+    expect(officialCodes.length).toBe(322);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -824,5 +825,28 @@ describe('EditCommands (Command A-batch 1)', () => {
       expect(webIdToSakuraEntry(webId)?.code).toBe(code);
       expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
     }
+  });
+
+  it('registers C3 safe alternative official codes (F_FILESAVE_QUIET, F_OPTION_PLUGIN, F_TILE_V, F_TILE_H)', () => {
+    const expected: Array<[string, number, string]> = [
+      ['save-quiet', 30121, 'F_FILESAVE_QUIET'],
+      ['option-plugin', 32017, 'F_OPTION_PLUGIN'],
+      ['tile-v', 31331, 'F_TILE_V'],
+      ['tile-h', 31332, 'F_TILE_H'],
+    ];
+    for (const [webId, code, enumName] of expected) {
+      expect(webIdToSakuraEntry(webId)?.code).toBe(code);
+      expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
+    }
+  });
+
+  it('findMatchingHeaderOrSourceTabIndex switches only among open tabs with official v2.4.3 extensions', () => {
+    const tabs = ['main.cpp', 'other.txt', 'Main.hpp', 'util.h', 'util.c++'];
+    expect(findMatchingHeaderOrSourceTabIndex(tabs, 0)).toBe(2); // main.cpp -> Main.hpp
+    expect(findMatchingHeaderOrSourceTabIndex(tabs, 2)).toBe(0); // Main.hpp -> main.cpp
+    expect(findMatchingHeaderOrSourceTabIndex(tabs, 3)).toBe(4); // util.h -> util.c++
+    expect(findMatchingHeaderOrSourceTabIndex(tabs, 4)).toBe(3); // util.c++ -> util.h
+    expect(findMatchingHeaderOrSourceTabIndex(tabs, 1)).toBe(-1); // non-C/C++
+    expect(findMatchingHeaderOrSourceTabIndex(['solo.cpp'], 0)).toBe(-1); // no matching tab
   });
 });

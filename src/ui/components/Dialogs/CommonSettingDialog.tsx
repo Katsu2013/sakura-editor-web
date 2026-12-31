@@ -4018,9 +4018,21 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                 </div>
               )}
 
-              {/* ==================== 16. プラグイン タブ ==================== */}
+            {/* プラグイン タブ */}
               {activeTab === 'plugin' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      color: '#7c2d12',
+                      background: '#fffbeb',
+                      border: '1px solid #f59e0b',
+                      padding: '6px 8px',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    ネイティブ Win32 DLL プラグイン（<code>.dll</code>）および外部 <code>.js</code> プラグインの自動実行はブラウザ構造上・セキュリティ方針上 <strong>未対応</strong> です（この画面は一覧メタデータの管理のみ行います）。
+                  </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr 60px', gap: '6px', alignItems: 'center' }}>
                     <span>プラグインフォルダー:</span>
                     <input
@@ -4080,7 +4092,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       ))}
                     </div>
                     <div style={{ fontSize: '10px', color: '#666', marginTop: '6px' }}>
-                      ※ブラウザ版: プラグインファイル (.js) を読み込んでエディタに追加拡張できます。
+                      ※ブラウザ版: 登録項目はメタデータ一覧として保存されます（プラグインコードの実行は行いません）。
                     </div>
                   </fieldset>
                 </div>

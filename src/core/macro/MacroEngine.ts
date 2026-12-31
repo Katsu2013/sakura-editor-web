@@ -82,6 +82,13 @@ export type MacroFileAction =
   | 'ViewMode'
   | 'ReadOnly';
 
+export type MacroPathIoAction =
+  | { type: 'FileOpen'; pathHint?: string; charCode?: number; viewMode?: number }
+  | { type: 'FileSaveAs'; pathHint?: string; charCode?: number; eol?: number }
+  | { type: 'OpenHfromtoC' }
+  | { type: 'PutFile'; pathHint?: string; charCode?: number; option?: number }
+  | { type: 'InsFile'; pathHint?: string; charCode?: number; reserved?: number };
+
 export type MacroSearchAction =
   | { type: 'SearchDialog' }
   | { type: 'ReplaceDialog' }
@@ -289,6 +296,7 @@ export interface MacroContext {
   onChangeWrapColumn?: (col: number) => void;
   onTabWindowAction?: (action: MacroTabWindowAction) => void;
   onFileAction?: (action: MacroFileAction) => void;
+  onPathIoAction?: (action: MacroPathIoAction) => void;
   onSearchAction?: (action: MacroSearchAction) => void;
   isShownStatus?: boolean;
   insertSpacesForTab?: boolean;
@@ -422,6 +430,11 @@ export type MacroOp =
   | { type: 'FileSave' }
   | { type: 'FileSaveAll' }
   | { type: 'FileSaveAsDialog' }
+  | { type: 'FileOpen'; pathHint?: string; charCode?: number; viewMode?: number }
+  | { type: 'FileSaveAs'; pathHint?: string; charCode?: number; eol?: number }
+  | { type: 'OpenHfromtoC' }
+  | { type: 'PutFile'; pathHint?: string; charCode?: number; option?: number }
+  | { type: 'InsFile'; pathHint?: string; charCode?: number; reserved?: number }
   | { type: 'FileCloseOpen' }
   | { type: 'FileReopen' }
   | { type: 'FileReopenSJIS' }
@@ -726,6 +739,7 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'FileSave',
   'FileSaveAll',
   'FileSaveAsDialog',
+  'OpenHfromtoC',
   'FileCloseOpen',
   'FileReopen',
   'FileReopenSJIS',
@@ -1306,6 +1320,26 @@ export function validateMacroOps(
       const col = typeof op.col === 'number' && Number.isFinite(op.col) ? Math.floor(op.col) : 1;
       const sel = typeof op.sel === 'number' && Number.isFinite(op.sel) ? Math.floor(op.sel) : 0;
       validated.push({ type: 'MoveCursorLayout', row, col, sel });
+    } else if (type === 'FileOpen') {
+      const pathHint = typeof op.pathHint === 'string' ? op.pathHint.slice(0, 1024) : undefined;
+      const charCode = typeof op.charCode === 'number' && Number.isFinite(op.charCode) ? Math.floor(op.charCode) : undefined;
+      const viewMode = typeof op.viewMode === 'number' && Number.isFinite(op.viewMode) ? Math.floor(op.viewMode) : undefined;
+      validated.push({ type: 'FileOpen', pathHint, charCode, viewMode });
+    } else if (type === 'FileSaveAs') {
+      const pathHint = typeof op.pathHint === 'string' ? op.pathHint.slice(0, 1024) : undefined;
+      const charCode = typeof op.charCode === 'number' && Number.isFinite(op.charCode) ? Math.floor(op.charCode) : undefined;
+      const eol = typeof op.eol === 'number' && Number.isFinite(op.eol) ? Math.floor(op.eol) : undefined;
+      validated.push({ type: 'FileSaveAs', pathHint, charCode, eol });
+    } else if (type === 'PutFile') {
+      const pathHint = typeof op.pathHint === 'string' ? op.pathHint.slice(0, 1024) : undefined;
+      const charCode = typeof op.charCode === 'number' && Number.isFinite(op.charCode) ? Math.floor(op.charCode) : undefined;
+      const option = typeof op.option === 'number' && Number.isFinite(op.option) ? Math.floor(op.option) : undefined;
+      validated.push({ type: 'PutFile', pathHint, charCode, option });
+    } else if (type === 'InsFile') {
+      const pathHint = typeof op.pathHint === 'string' ? op.pathHint.slice(0, 1024) : undefined;
+      const charCode = typeof op.charCode === 'number' && Number.isFinite(op.charCode) ? Math.floor(op.charCode) : undefined;
+      const reserved = typeof op.reserved === 'number' && Number.isFinite(op.reserved) ? Math.floor(op.reserved) : undefined;
+      validated.push({ type: 'InsFile', pathHint, charCode, reserved });
     } else if (type === 'SetViewTop') {
       const line = typeof op.line === 'number' && Number.isFinite(op.line) ? Math.floor(op.line) : 1;
       validated.push({ type: 'SetViewTop', line });
@@ -1420,6 +1454,7 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
   const eol = eolStringFor(context.lineEnding);
   let clipboard = context.clipboardText ?? '';
   let messageCount = 0;
+  let pathIoDialogCount = 0;
 
   // 低1: ホスト適用側の累積文書増加文字数上限 (DuplicateLine / Paste / ReplaceAll の肥大化攻撃・フリーズ防止)
   const MAX_HOST_GROWTH_CHARS = 1_000_000;
@@ -2483,6 +2518,24 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'ViewMode':
       case 'ReadOnly': {
         context.onFileAction?.(op.type);
+        break;
+      }
+      case 'OpenHfromtoC': {
+        context.onPathIoAction?.(op);
+        break;
+      }
+      case 'FileOpen':
+      case 'FileSaveAs':
+      case 'PutFile':
+      case 'InsFile': {
+        pathIoDialogCount += 1;
+        if (pathIoDialogCount > MAX_MACRO_DIALOGS_PER_RUN) {
+          context.onStatusMessage?.(
+            `マクロ内のダイアログ表示回数が上限（${MAX_MACRO_DIALOGS_PER_RUN}回）を超えたため ${op.type} を中止しました。`
+          );
+          break;
+        }
+        context.onPathIoAction?.(op);
         break;
       }
       case 'SearchDialog':
@@ -4600,6 +4653,41 @@ export function buildMacroWorkerSource(): string {
       FileSaveAsDialog: function () {
         pushOp({ type: 'FileSaveAsDialog' });
       },
+      FileOpen: function (path, charCode, viewMode) {
+        pushOp({
+          type: 'FileOpen',
+          pathHint: path !== undefined && path !== null ? String(path) : undefined,
+          charCode: charCode !== undefined && charCode !== null ? Math.floor(Number(charCode)) : undefined,
+          viewMode: viewMode !== undefined && viewMode !== null ? Math.floor(Number(viewMode)) : undefined,
+        });
+      },
+      FileSaveAs: function (path, charCode, eol) {
+        pushOp({
+          type: 'FileSaveAs',
+          pathHint: path !== undefined && path !== null ? String(path) : undefined,
+          charCode: charCode !== undefined && charCode !== null ? Math.floor(Number(charCode)) : undefined,
+          eol: eol !== undefined && eol !== null ? Math.floor(Number(eol)) : undefined,
+        });
+      },
+      OpenHfromtoC: function () {
+        pushOp({ type: 'OpenHfromtoC' });
+      },
+      PutFile: function (path, charCode, option) {
+        pushOp({
+          type: 'PutFile',
+          pathHint: path !== undefined && path !== null ? String(path) : undefined,
+          charCode: charCode !== undefined && charCode !== null ? Math.floor(Number(charCode)) : undefined,
+          option: option !== undefined && option !== null ? Math.floor(Number(option)) : undefined,
+        });
+      },
+      InsFile: function (path, charCode, reserved) {
+        pushOp({
+          type: 'InsFile',
+          pathHint: path !== undefined && path !== null ? String(path) : undefined,
+          charCode: charCode !== undefined && charCode !== null ? Math.floor(Number(charCode)) : undefined,
+          reserved: reserved !== undefined && reserved !== null ? Math.floor(Number(reserved)) : undefined,
+        });
+      },
       FileCloseOpen: function () {
         pushOp({ type: 'FileCloseOpen' });
       },
@@ -5644,7 +5732,7 @@ export function buildMacroWorkerSource(): string {
     'TabMoveRight', 'TabMoveLeft', 'TabCloseOther', 'TabCloseLeft', 'TabCloseRight',
     'NextWindow', 'PrevWindow', 'SplitWinV', 'SplitWinH', 'SplitWinVH',
     'ShowToolbar', 'ShowFunckey', 'ShowTab', 'ShowStatusbar', 'ShowMiniMap',
-    'FileSave', 'FileSaveAll', 'FileSaveAsDialog', 'FileCloseOpen',
+    'FileSave', 'FileSaveAll', 'FileSaveAsDialog', 'FileOpen', 'FileSaveAs', 'OpenHfromtoC', 'PutFile', 'InsFile', 'FileCloseOpen',
     'FileReopen', 'FileReopenSJIS', 'FileReopenJIS', 'FileReopenEUC', 'FileReopenLatin1',
     'FileReopenUNICODE', 'FileReopenUNICODEBE', 'FileReopenUTF8', 'FileReopenUTF7', 'FileReopenCESU8',
     'Print', 'PrintDialog', 'PrintPreview', 'PrintPageSetup', 'Browse', 'ViewMode', 'ReadOnly',
