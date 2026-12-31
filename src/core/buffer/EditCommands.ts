@@ -815,3 +815,27 @@ export function switchAdjacentGroup(
     targetTabId: remembered ? remembered.id : groupTabs[0].id,
   };
 }
+
+export type TagJumpResult =
+  | { jumped: true; targetTabId: string }
+  | { jumped: false };
+
+/**
+ * F_TAGJUMP_CLOSE（閉じてタグジャンプ）実行後にジャンプ元タブを閉じるか判定する。
+ * - ジャンプ失敗時は閉じない。
+ * - ジャンプ先が同一タブ（sourceTabId === targetTabId）の場合は、編集中のタブを意図せず
+ *   閉じる事故を防ぐため閉じない。
+ */
+export function shouldCloseSourceTabAfterTagJump(
+  sourceTabId: string,
+  result: TagJumpResult
+): boolean {
+  return result.jumped && result.targetTabId !== sourceTabId;
+}
+
+/** ウィンドウ一覧ドロップダウン等の循環インデックス移動 */
+export function stepMenuIndex(curIdx: number, length: number, delta: 1 | -1): number {
+  if (length <= 0) return 0;
+  const safe = curIdx < 0 || curIdx >= length ? 0 : curIdx;
+  return (safe + delta + length) % length;
+}

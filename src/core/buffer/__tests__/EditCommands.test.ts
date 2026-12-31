@@ -48,6 +48,8 @@ import {
   separateTabToNewGroup,
   moveTabToAdjacentGroup,
   switchAdjacentGroup,
+  shouldCloseSourceTabAfterTagJump,
+  stepMenuIndex,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -145,7 +147,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(313);
+    expect(officialCodes.length).toBe(315);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -708,5 +710,27 @@ describe('EditCommands (Command A-batch 1)', () => {
       expect(webIdToSakuraEntry(webId)?.code).toBe(code);
       expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
     }
+  });
+
+  it('handles F_WINLIST dropdown index wrapping and F_TAGJUMP_CLOSE safety decision', () => {
+    // F_WINLIST dropdown keyboard navigation wraps cleanly
+    expect(stepMenuIndex(0, 3, 1)).toBe(1);
+    expect(stepMenuIndex(2, 3, 1)).toBe(0);
+    expect(stepMenuIndex(0, 3, -1)).toBe(2);
+    expect(stepMenuIndex(-1, 3, 1)).toBe(1);
+    expect(stepMenuIndex(0, 0, 1)).toBe(0);
+
+    // F_TAGJUMP_CLOSE only closes source tab when jump succeeded to a DIFFERENT tab
+    expect(shouldCloseSourceTabAfterTagJump('tab-a', { jumped: false })).toBe(false);
+    expect(shouldCloseSourceTabAfterTagJump('tab-a', { jumped: true, targetTabId: 'tab-a' })).toBe(false);
+    expect(shouldCloseSourceTabAfterTagJump('tab-a', { jumped: true, targetTabId: 'tab-b' })).toBe(true);
+
+    // Exact v2.4.3 function code registrations
+    expect(webIdToSakuraEntry('tag-jump-close')?.code).toBe(30945);
+    expect(sakuraTokenToWebEntry(30945)?.enumName).toBe('F_TAGJUMP_CLOSE');
+    expect(webIdToSakuraEntry('win-list')?.code).toBe(31336);
+    expect(sakuraTokenToWebEntry(31336)?.enumName).toBe('F_WINLIST');
+    // Distinct from F_DLGWINLIST (31337)
+    expect(webIdToSakuraEntry('dlg-win-list')?.code).toBe(31337);
   });
 });

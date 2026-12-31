@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { ChevronDown, FileText, X } from 'lucide-react';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { CloseIcon, SaveIcon, CopyIcon } from './Icons/SakuraIcons';
+import { stepMenuIndex } from '../../core/buffer/EditCommands';
 
 export interface TabItem {
   id: string;
@@ -59,7 +60,9 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
   onExecuteCommand,
 }) => {
   const [isTabMenuOpen, setIsTabMenuOpen] = useState(false);
+  const [menuSelectedIdx, setMenuSelectedIdx] = useState(0);
   const tabMenuRef = useRef<HTMLDivElement>(null);
+  const dropdownListRef = useRef<HTMLDivElement>(null);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
@@ -102,6 +105,22 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
       a.tab.title.localeCompare(b.tab.title, undefined, { numeric: true, sensitivity: 'base' })
     );
   }, [tabs, sortTabs]);
+
+  useEffect(() => {
+    const onOpenWinList = () => {
+      const idx = displayedTabs.findIndex((entry) => entry.tab.id === activeTabId);
+      setMenuSelectedIdx(idx >= 0 ? idx : 0);
+      setIsTabMenuOpen(true);
+    };
+    window.addEventListener('sakura-open-winlist', onOpenWinList);
+    return () => window.removeEventListener('sakura-open-winlist', onOpenWinList);
+  }, [displayedTabs, activeTabId]);
+
+  useEffect(() => {
+    if (!isTabMenuOpen) return;
+    const id = window.setTimeout(() => dropdownListRef.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [isTabMenuOpen]);
 
   const groupOrder = useMemo(() => {
     const seen = new Set<number>();
@@ -418,7 +437,13 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
             color: '#444444',
             borderRadius: '2px',
           }}
-          onClick={() => setIsTabMenuOpen(!isTabMenuOpen)}
+          onClick={() => {
+            if (!isTabMenuOpen) {
+              const idx = displayedTabs.findIndex((entry) => entry.tab.id === activeTabId);
+              setMenuSelectedIdx(idx >= 0 ? idx : 0);
+            }
+            setIsTabMenuOpen(!isTabMenuOpen);
+          }}
           onMouseEnter={(e) => (e.currentTarget.style.background = '#d8d8d8')}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
@@ -447,10 +472,38 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
           </button>
         )}
 
-        {/* タブ一覧ドロップダウン */}
+        {/* タブ一覧ドロップダウン (F_WINLIST: キーボード上下・Enter・Esc・IME対応) */}
         {isTabMenuOpen && (
           <div
+            ref={dropdownListRef}
+            tabIndex={-1}
+            role="menu"
+            aria-label="ウィンドウ一覧"
             className="sakura-dropdown"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuSelectedIdx((prev) => stepMenuIndex(prev, displayedTabs.length, 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuSelectedIdx((prev) => stepMenuIndex(prev, displayedTabs.length, -1));
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                const target = displayedTabs[Math.min(menuSelectedIdx, Math.max(0, displayedTabs.length - 1))];
+                if (target) {
+                  onSelectTab(target.tab.id);
+                }
+                setIsTabMenuOpen(false);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsTabMenuOpen(false);
+              }
+            }}
             style={{
               position: 'absolute',
               ...(isBottom ? { bottom: '100%' } : { top: '100%' }),
@@ -460,21 +513,33 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
               background: '#ffffff',
               border: '1px solid #808080',
               boxShadow: '2px 2px 4px rgba(0,0,0,0.2)',
+              outline: 'none',
             }}
           >
-            {displayedTabs.map(({ tab }, idx) => (
-              <div
-                key={tab.id}
-                className={`sakura-dropdown-item ${tab.id === activeTabId ? 'active' : ''}`}
-                style={{ padding: '3px 12px', fontSize: '11px', cursor: 'pointer' }}
-                onClick={() => {
-                  onSelectTab(tab.id);
-                  setIsTabMenuOpen(false);
-                }}
-              >
-                <span>{idx + 1}: {tab.title}{tab.isModified ? ' *' : ''}</span>
-              </div>
-            ))}
+            {displayedTabs.map(({ tab }, idx) => {
+              const isHighlighted = idx === menuSelectedIdx;
+              return (
+                <div
+                  key={tab.id}
+                  role="menuitem"
+                  className={`sakura-dropdown-item ${tab.id === activeTabId ? 'active' : ''}`}
+                  style={{
+                    padding: '3px 12px',
+                    fontSize: '11px',
+                    cursor: 'pointer',
+                    background: isHighlighted ? '#0078d7' : undefined,
+                    color: isHighlighted ? '#ffffff' : undefined,
+                  }}
+                  onMouseEnter={() => setMenuSelectedIdx(idx)}
+                  onClick={() => {
+                    onSelectTab(tab.id);
+                    setIsTabMenuOpen(false);
+                  }}
+                >
+                  <span>{idx + 1}: {tab.title}{tab.isModified ? ' *' : ''}</span>
+                </div>
+              );
+            })}
             <div className="sakura-dropdown-separator" />
             <div
               className="sakura-dropdown-item"

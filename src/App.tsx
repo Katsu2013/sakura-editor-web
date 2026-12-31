@@ -41,9 +41,11 @@ import {
   reorderTabsByGroup,
   resolveSelectCountMode,
   separateTabToNewGroup,
+  shouldCloseSourceTabAfterTagJump,
   stepFontSizePt,
   switchAdjacentGroup,
   type TagJumpCandidate,
+  type TagJumpResult,
 } from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
 import { LineMap } from './core/layout/LineMap';
@@ -1611,9 +1613,9 @@ export const App: React.FC = () => {
   }, [currentDoc.buffer, activeCursor, setActivePaneState, isRecordingMacro]);
 
   // C07: Grep結果行やタグ行からの直接ジャンプ (文書ID・ハンドル・相対パス優先で同名別フォルダーの誤ジャンプを防止)
-  const handleJumpFromGrepOrTag = useCallback(async (lineText: string, lineIndex?: number) => {
+  const handleJumpFromGrepOrTag = useCallback(async (lineText: string, lineIndex?: number): Promise<TagJumpResult> => {
     const match = lineText.match(/^(.+?)\((\d+)(?:,\s*(\d+))?\)/);
-    if (!match) return;
+    if (!match) return { jumped: false };
     const targetFilename = match[1].trim();
     const targetLine = Math.max(0, parseInt(match[2], 10) - 1);
     const targetCol = match[3] ? Math.max(0, parseInt(match[3], 10) - 1) : 0;
@@ -1648,7 +1650,7 @@ export const App: React.FC = () => {
       const exactTab = tabs.find((t) => t.id === meta.tabId);
       if (exactTab) {
         focusTabAtLine(exactTab);
-        return;
+        return { jumped: true, targetTabId: exactTab.id };
       }
     }
 
@@ -1659,14 +1661,14 @@ export const App: React.FC = () => {
           try {
             if (await t.fileHandle.isSameEntry(meta.fileHandle)) {
               focusTabAtLine(t);
-              return;
+              return { jumped: true, targetTabId: t.id };
             }
           } catch {}
         }
       }
       try {
         const file = await meta.fileHandle.getFile();
-        if (!confirmEditorFileSize(file)) return;
+        if (!confirmEditorFileSize(file)) return { jumped: false };
         const arrayBuf = await file.arrayBuffer();
         const rawBytes = new Uint8Array(arrayBuf);
         await CharEncoding.ensureLoaded();
@@ -1699,7 +1701,7 @@ export const App: React.FC = () => {
         setTagJumpStack((prev) => [...prev, currentDoc.cursor]);
         addOrReplaceTab(newDoc);
         addRecentFile(file.name, meta.fileHandle);
-        return;
+        return { jumped: true, targetTabId: newId };
       } catch (e) {
         console.warn('Failed to open Grep target handle:', e);
       }
@@ -1713,11 +1715,11 @@ export const App: React.FC = () => {
     });
     if (matchingTabs.length === 1) {
       focusTabAtLine(matchingTabs[0]);
-      return;
+      return { jumped: true, targetTabId: matchingTabs[0].id };
     }
     if (matchingTabs.length > 1) {
       showStatusNotification(`同名ファイル「${targetFilename}」が複数開かれているため、元の検索結果から対象を特定できませんでした。`);
-      return;
+      return { jumped: false };
     }
 
     // 未オープンファイルへのジャンプフォールバック
@@ -1725,7 +1727,7 @@ export const App: React.FC = () => {
       const handle = await FileHandleStore.getHandle(targetFilename);
       if (handle) {
         const file = await handle.getFile();
-        if (!confirmEditorFileSize(file)) return;
+        if (!confirmEditorFileSize(file)) return { jumped: false };
         const arrayBuf = await file.arrayBuffer();
         const rawBytes = new Uint8Array(arrayBuf);
         await CharEncoding.ensureLoaded();
@@ -1758,16 +1760,17 @@ export const App: React.FC = () => {
         setTagJumpStack((prev) => [...prev, currentDoc.cursor]);
         addOrReplaceTab(newDoc);
         addRecentFile(file.name, handle);
-        return;
+        return { jumped: true, targetTabId: newId };
       }
     } catch (e) {
       console.warn('Failed to open file from handle during Grep jump:', e);
     }
     alert(`ファイル「${targetFilename}」は現在開かれていません。\n[ファイル] - [開く] から該当ファイルを開いてください。`);
+    return { jumped: false };
   }, [tabs, currentDoc, commonSettings.file.defaultEncoding, commonSettings.edit.maxUndoCount, detectTypeFromFilename, addOrReplaceTab, addRecentFile, showStatusNotification]);
 
   // C06: タグジャンプ (F12) - 現在タブだけでなく全タブおよび tags タブの定義を検索してジャンプ
-  const jumpToSymbolDefinition = useCallback((word: string): boolean => {
+  const jumpToSymbolDefinition = useCallback((word: string): TagJumpResult => {
     const escapedWord = SearchEngine.escapeRegExp(word);
     const defRegex = new RegExp(`\\b(function|def|class|struct|interface|type|enum)\\s+${escapedWord}\\b|^#+\\s+.*${escapedWord}`, 'i');
 
@@ -1798,7 +1801,7 @@ export const App: React.FC = () => {
             setTagJumpStack((prev) => [...prev, currentDoc.cursor]);
             setActiveTabId(targetTab.id);
             setTabs((prev) => prev.map((t) => (t.id === targetTab.id ? { ...t, cursor: { line: foundLine, column: 0 }, selection: null } : t)));
-            return true;
+            return { jumped: true, targetTabId: targetTab.id };
           }
         }
       }
@@ -1814,21 +1817,20 @@ export const App: React.FC = () => {
           setTagJumpStack((prev) => [...prev, currentDoc.cursor]);
           if (doc.id !== currentDoc.id) setActiveTabId(doc.id);
           setTabs((prev) => prev.map((t) => (t.id === doc.id ? { ...t, cursor: { line: i, column: 0 }, selection: null } : t)));
-          return true;
+          return { jumped: true, targetTabId: doc.id };
         }
       }
     }
-    return false;
+    return { jumped: false };
   }, [tabs, currentDoc]);
 
-  const handleTagJump = useCallback(() => {
+  const handleTagJump = useCallback(async (): Promise<TagJumpResult> => {
     const lineText = currentDoc.buffer.getLine(currentDoc.cursor.line);
 
     // 1. Grep 結果行またはコンパイラ出力行形式の判定
     const grepMatch = lineText.match(/^(.+?)\((\d+)(?:,\s*(\d+))?\)/);
     if (grepMatch) {
-      void handleJumpFromGrepOrTag(lineText, currentDoc.cursor.line);
-      return;
+      return await handleJumpFromGrepOrTag(lineText, currentDoc.cursor.line);
     }
 
     let startCol = currentDoc.cursor.column;
@@ -1839,10 +1841,11 @@ export const App: React.FC = () => {
     const word = lineText.substring(startCol, endCol);
     if (!word) {
       alert('タグジャンプ対象のシンボル（関数名・クラス名等）にカーソルを合わせてください。');
-      return;
+      return { jumped: false };
     }
 
-    if (jumpToSymbolDefinition(word)) return;
+    const defRes = jumpToSymbolDefinition(word);
+    if (defRes.jumped) return defRes;
 
     const totalLines = currentDoc.buffer.getLineCount();
     for (let i = 0; i < totalLines; i++) {
@@ -1850,10 +1853,11 @@ export const App: React.FC = () => {
       if (currentDoc.buffer.getLine(i).includes(word)) {
         setTagJumpStack((prev) => [...prev, currentDoc.cursor]);
         updateCurrentDoc((d) => ({ ...d, cursor: { line: i, column: 0 }, selection: null }));
-        return;
+        return { jumped: true, targetTabId: currentDoc.id };
       }
     }
     alert(`タグ「${word}」の定義先が見つかりませんでした。`);
+    return { jumped: false };
   }, [currentDoc, updateCurrentDoc, handleJumpFromGrepOrTag, jumpToSymbolDefinition]);
 
   // タグファイル (tags) 作成
@@ -1903,7 +1907,7 @@ export const App: React.FC = () => {
   const handleKeywordTagJump = useCallback((initialWord?: string) => {
     const word = initialWord !== undefined ? initialWord : prompt('ジャンプするキーワード（シンボル名）を入力してください:');
     if (!word) return;
-    if (jumpToSymbolDefinition(word)) return;
+    if (jumpToSymbolDefinition(word).jumped) return;
     const totalLines = currentDoc.buffer.getLineCount();
     for (let i = 0; i < totalLines; i++) {
       if (currentDoc.buffer.getLine(i).includes(word)) {
@@ -3297,15 +3301,16 @@ export const App: React.FC = () => {
     }
   };
 
-  // タブ強制即時クローズ (S05: タブ固有 ID で自動保存をクリーンアップし同名他タブを消さない)
+  // タブ強制即時クローズ (S05: タブ固有 ID で自動保存をクリーンアップし同名他タブを消さない / 関数型更新で直前のタブ追加を失わない)
   const closeTabDirect = (id: string) => {
-    const target = tabs.find((t) => t.id === id);
+    const currentTabs = tabsRef.current;
+    const target = currentTabs.find((t) => t.id === id);
     if (target) {
       PlatformService.clearAutoSave(target.id);
     }
     void FileHandleStore.removeTabHandle(id);
 
-    if (tabs.length === 1) {
+    if (currentTabs.length === 1) {
       const defEncoding = getDefaultNewDocEncoding();
       const defEol = getDefaultNewDocLineEnding();
       const freshId = `tab-${Date.now()}`;
@@ -3330,10 +3335,15 @@ export const App: React.FC = () => {
       return;
     }
 
-    const filtered = tabs.filter((t) => t.id !== id);
-    setTabs(filtered);
-    if (activeTabId === id) {
-      setActiveTabId(filtered[0].id);
+    setTabs((prev) => {
+      const filtered = prev.filter((t) => t.id !== id);
+      return filtered.length > 0 ? filtered : prev;
+    });
+    if (activeTabIdRef.current === id) {
+      const remaining = currentTabs.filter((t) => t.id !== id);
+      if (remaining.length > 0) {
+        setActiveTabId(remaining[0].id);
+      }
     }
   };
 
@@ -5777,6 +5787,13 @@ export const App: React.FC = () => {
       case 'dlg-win-list':
         setIsWindowListOpen(true);
         break;
+      case 'win-list':
+        if (!commonSettings.tabbar.showTabbar) {
+          showStatusNotification('タブバーが非表示のため、ウィンドウ一覧ドロップダウンを開けませんでした（ウィンドウ一覧ダイアログをご利用ください）。');
+          break;
+        }
+        window.dispatchEvent(new Event('sakura-open-winlist'));
+        break;
       case 'menu-rbutton':
         window.dispatchEvent(new Event('sakura-trigger-context-menu'));
         break;
@@ -6737,7 +6754,20 @@ export const App: React.FC = () => {
       case 'search-jump': setIsJumpOpen(true); break;
       case 'outline': setIsOutlineOpen(true); break;
       case 'file-tree': setIsTreeOpen((prev) => !prev); break;
-      case 'tag-jump': handleTagJump(); break;
+      case 'tag-jump': void handleTagJump(); break;
+      case 'tag-jump-close': {
+        const sourceTabId = activeTabId;
+        void handleTagJump().then((res) => {
+          if (!shouldCloseSourceTabAfterTagJump(sourceTabId, res)) {
+            if (res.jumped && res.targetTabId === sourceTabId) {
+              showStatusNotification('同一タブ内へのタグジャンプのため、元タブは閉じませんでした。');
+            }
+            return;
+          }
+          handleCloseTab(sourceTabId);
+        });
+        break;
+      }
       case 'tag-jump-back': handleTagJumpBack(); break;
       case 'tag-file-create': handleCreateTagsFile(); break;
       case 'toggle-header': handleToggleHeaderSource(); break;

@@ -374,4 +374,8 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'tab-joint-prev', category: 'ウィンドウ', name: '前のグループに移動', shortcut: '', description: '現在のタブを前のタブグループへ循環移動します（グループが1つのみの場合は無効）。' },
   { id: 'next-group', category: 'ウィンドウ', name: '次のグループ', shortcut: '', description: '次のタブグループへ循環切替します（最後に使ったタブを優先してアクティブ化）。' },
   { id: 'prev-group', category: 'ウィンドウ', name: '前のグループ', shortcut: '', description: '前のタブグループへ循環切替します（最後に使ったタブを優先してアクティブ化）。' },
+
+  // A見送り回収（2 件: F_WINLIST / F_TAGJUMP_CLOSE）
+  { id: 'win-list', category: 'ウィンドウ', name: 'ウィンドウ一覧', shortcut: '', description: 'タブバー右端のウィンドウ一覧ドロップダウンを開きます（上下・Enter・Esc・IME対応）。モーダル一覧は「ウィンドウ一覧ダイアログ」を使用します。' },
+  { id: 'tag-jump-close', category: '検索', name: '閉じてタグジャンプ', shortcut: '', description: '別タブへのタグジャンプ成功時に元タブを保存確認付きで閉じます（失敗時・同一タブ内移動・キャンセル時は閉じません）。' },
 ];
