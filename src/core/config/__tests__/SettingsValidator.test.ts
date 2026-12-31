@@ -165,6 +165,24 @@ describe('SettingsValidator', () => {
     });
     expect(res.macros[0].autoExecOnSave).toBe(true);
     expect(res.macros[1].autoExecOnSave).toBeUndefined();
+
+    const res2 = sanitizeCommonSettings({
+      macros: [
+        { id: 0, name: 'evt', path: 'evt.js', autoExecOnOpen: true, autoExecOnTypeChange: true },
+        { id: 1, name: 'bad', path: 'bad.js', autoExecOnOpen: '1', autoExecOnTypeChange: 1 },
+      ],
+    });
+    expect(res2.macros[0].autoExecOnOpen).toBe(true);
+    expect(res2.macros[0].autoExecOnTypeChange).toBe(true);
+    expect(res2.macros[1].autoExecOnOpen).toBeUndefined();
+    expect(res2.macros[1].autoExecOnTypeChange).toBeUndefined();
+
+    // 外部設定インポート（stripMacros: true）は自動実行マクロを丸ごと遮断する
+    const stripped = sanitizeCommonSettings(
+      { macros: [{ id: 0, name: 'evil', path: 'evil.js', autoExecOnOpen: true, autoExecOnSave: true }] },
+      { stripMacros: true }
+    );
+    expect(stripped.macros.some((m) => m.name === 'evil')).toBe(false);
   });
 
   it('preserves local editorConfig safely and strips editorConfig from untrusted external imports', () => {

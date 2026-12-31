@@ -195,4 +195,96 @@ describe('UI: CommonSettingDialog', () => {
     );
     expect(container.textContent).toMatch(/\(最大 63 文字, 登録数 \d+, 空き \d+ 個\)/);
   });
+
+  it('wires statusbar byte mode, format live preview without print header/footer, grep regex note, backup default 10, and macro open/type auto-exec checkboxes', () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    const base = makeSettings();
+    base.macros = [
+      { id: 0, name: 'evt.js', path: 'evt.js', shortcut: '', autoExecOnOpen: false, autoExecOnTypeChange: false, autoExecOnSave: false },
+    ];
+
+    const { rerender, container } = render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="statusbar"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    const byteCb = screen.getByLabelText(/バイト単位で表示する/) as HTMLInputElement;
+    expect(byteCb.checked).toBe(false);
+    fireEvent.click(byteCb);
+    expect(byteCb.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].statusbar.selectCountMode).toBe('byte');
+
+    onSave.mockClear();
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="format"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toContain('例: 2026/12/31 23:41:57');
+    expect(container.textContent).toContain('印刷ページ設定');
+    expect(container.textContent).not.toContain('ヘッダー書式:');
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="grep"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toContain('JavaScript 標準 RegExp 固定');
+    expect(container.textContent).toContain('bregonig.dll');
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="backup"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    expect(base.backup.maxGenerations).toBe(10);
+
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="macro"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    const openCb = screen.getByLabelText(/新規／開いた後/) as HTMLInputElement;
+    const typeCb = screen.getByLabelText(/タイプ変更後/) as HTMLInputElement;
+    expect(openCb.checked).toBe(false);
+    expect(typeCb.checked).toBe(false);
+    fireEvent.click(openCb);
+    fireEvent.click(typeCb);
+
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].macros[0].autoExecOnOpen).toBe(true);
+    expect(onSave.mock.calls[0][0].macros[0].autoExecOnTypeChange).toBe(true);
+  });
 });

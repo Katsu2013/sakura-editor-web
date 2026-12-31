@@ -7,6 +7,10 @@ export interface MacroRegistration {
   shortcut?: string;
   /** 自動実行マクロ: ファイル保存前（保存先確定後・書込前）に実行する */
   autoExecOnSave?: boolean;
+  /** 自動実行マクロ: 新規作成／ファイルを開いた後に実行する */
+  autoExecOnOpen?: boolean;
+  /** 自動実行マクロ: タイプ別設定変更後に実行する */
+  autoExecOnTypeChange?: boolean;
 }
 
 export interface MenuItemNode {
@@ -503,7 +507,7 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     backupFolder: '',
     useSpecificFolder: false,
     sendToTrash: false,
-    maxGenerations: 5,
+    maxGenerations: 10,
   },
   format: {
     dateTimeFormat: 'YYYY/MM/DD HH:mm:ss',

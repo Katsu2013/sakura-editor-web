@@ -592,6 +592,7 @@ export const App: React.FC = () => {
       return isSingleUntouchedUntitled ? [newDoc] : [...prev, newDoc];
     });
     setActiveTabId(newDoc.id);
+    pendingAutoExecRef.current = { kind: 'open', tabId: newDoc.id };
   }, []);
 
   // 検索ハイライト & 直前の検索条件（C21/C24: F3・Shift+F3 および Canvas ハイライトの双方で単語単位を保持）
@@ -2735,6 +2736,7 @@ export const App: React.FC = () => {
     setTabs((prev) => reorderTabsByGroup([...prev, newDoc]));
     setActiveTabId(newId);
     setActiveTypeId('type-text');
+    pendingAutoExecRef.current = { kind: 'open', tabId: newId };
     addRecentFile(newTitle);
   };
 
@@ -4630,7 +4632,12 @@ export const App: React.FC = () => {
   }>({ isOpen: false, items: [], x: 0, y: 0 });
   const macroRecursionDepthRef = useRef(0);
   const isRunningSaveMacroRef = useRef(false);
+  const isRunningAutoExecRef = useRef(false);
+  const pendingAutoExecRef = useRef<{ kind: 'open' | 'typeChange'; tabId: string } | null>(null);
   const runSaveMacroRef = useRef<(script: string, targetDoc: TabDoc, saveFileName: string) => Promise<void>>(
+    async () => {}
+  );
+  const runEventMacroRef = useRef<(script: string, targetDoc: TabDoc) => Promise<void>>(
     async () => {}
   );
   const [macroYesNoState, setMacroYesNoState] = useState<{
@@ -5296,6 +5303,7 @@ export const App: React.FC = () => {
           const targetType = typeSettingsList[idx];
           updateCurrentDoc((d) => ({ ...d, typeSettingId: targetType.id }));
           setActiveTypeId(targetType.id);
+          pendingAutoExecRef.current = { kind: 'typeChange', tabId: currentDoc.id };
           break;
         }
         case 'OptionType':
@@ -5683,7 +5691,45 @@ export const App: React.FC = () => {
     runSaveMacroRef.current = async (script, targetDoc, saveFileName) => {
       await executeMacroCore(script, { targetDoc, saveFileName, rethrow: true });
     };
+    runEventMacroRef.current = async (script, targetDoc) => {
+      await executeMacroCore(script, { targetDoc, rethrow: false });
+    };
   }, [executeMacroCore]);
+
+  // 自動実行マクロ（新規／開いた後・タイプ変更後）を隔離サンドボックス経由で非再帰実行
+  useEffect(() => {
+    const pending = pendingAutoExecRef.current;
+    if (!pending) return;
+    if (isRunningAutoExecRef.current || isRunningSaveMacroRef.current) return;
+    const targetDoc = tabs.find((t) => t.id === pending.tabId);
+    if (!targetDoc) return;
+    pendingAutoExecRef.current = null;
+    if (targetDoc.isReadOnly) return;
+    const targets = commonSettings.macros
+      .filter((m) =>
+        pending.kind === 'open' ? Boolean(m.autoExecOnOpen) : Boolean(m.autoExecOnTypeChange)
+      )
+      .sort((a, b) => a.id - b.id);
+    if (targets.length === 0) return;
+
+    isRunningAutoExecRef.current = true;
+    void (async () => {
+      try {
+        for (const macro of targets) {
+          const script = PlatformService.getMacroCode(macro.id);
+          if (!script) {
+            showStatusNotification(
+              `自動実行マクロ「${macro.name || macro.id}」のスクリプトが未読込のためスキップしました。`
+            );
+            continue;
+          }
+          await runEventMacroRef.current(script, targetDoc);
+        }
+      } finally {
+        isRunningAutoExecRef.current = false;
+      }
+    })();
+  }, [tabs, activeTabId, activeTypeId, commonSettings.macros, showStatusNotification]);
 
   // キーマクロの直接読み込み (ツール -> キーマクロの読み込み / Ctrl+Shift+L で即実行可能)
   const handleLoadKeyMacroFile = useCallback(() => {
@@ -9515,6 +9561,8 @@ export const App: React.FC = () => {
               onClose={() => { setIsTypeListOpen(false); restoreEditorFocus(); }}
               onSelectType={(id) => {
                 setActiveTypeId(id);
+                updateCurrentDoc((d) => ({ ...d, typeSettingId: id }));
+                pendingAutoExecRef.current = { kind: 'typeChange', tabId: currentDoc.id };
               }}
               onEditType={(item) => {
                 setIsTypeListOpen(false);

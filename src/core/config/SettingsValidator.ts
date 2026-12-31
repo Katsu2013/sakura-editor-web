@@ -220,6 +220,12 @@ function sanitizeMacros(raw: unknown, rejectInlineScripts: boolean): MacroRegist
     if (typeof item.autoExecOnSave === 'boolean') {
       entry.autoExecOnSave = item.autoExecOnSave;
     }
+    if (typeof item.autoExecOnOpen === 'boolean') {
+      entry.autoExecOnOpen = item.autoExecOnOpen;
+    }
+    if (typeof item.autoExecOnTypeChange === 'boolean') {
+      entry.autoExecOnTypeChange = item.autoExecOnTypeChange;
+    }
     out.push(entry);
   }
   return out.length > 0 ? out : DEFAULT_COMMON_SETTINGS.macros;

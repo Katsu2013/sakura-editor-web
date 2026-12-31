@@ -2848,37 +2848,75 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <fieldset className="win32-groupbox">
                     <legend>日時フォーマット</legend>
-                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '6px', alignItems: 'center' }}>
-                      <span>日時の書式(D):</span>
-                      <input
-                        type="text"
-                        value={data.format.dateTimeFormat}
-                        onChange={(e) =>
-                          setData({ ...data, format: { ...data.format, dateTimeFormat: e.target.value } })
-                        }
-                        style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
-                      />
+                    {(() => {
+                      const previewDate = new Date(2026, 11, 31, 23, 41, 57);
+                      const days = ['日', '月', '火', '水', '木', '金', '土'];
+                      const renderPreview = (fmt: string) =>
+                        fmt.replace(
+                          /'([^']*)'|YYYY|yyyy|MM|M|DD|dd|HH|H|mm|m|ss|s|dddd/g,
+                          (tok, quoted?: string) => {
+                            if (quoted !== undefined) return quoted;
+                            switch (tok) {
+                              case 'YYYY':
+                              case 'yyyy': return String(previewDate.getFullYear());
+                              case 'MM': return String(previewDate.getMonth() + 1).padStart(2, '0');
+                              case 'M': return String(previewDate.getMonth() + 1);
+                              case 'DD':
+                              case 'dd': return String(previewDate.getDate()).padStart(2, '0');
+                              case 'HH': return String(previewDate.getHours()).padStart(2, '0');
+                              case 'H': return String(previewDate.getHours());
+                              case 'mm': return String(previewDate.getMinutes()).padStart(2, '0');
+                              case 'm': return String(previewDate.getMinutes());
+                              case 'ss': return String(previewDate.getSeconds()).padStart(2, '0');
+                              case 's': return String(previewDate.getSeconds());
+                              case 'dddd': return days[previewDate.getDay()];
+                              default: return tok;
+                            }
+                          }
+                        );
+                      return (
+                        <div style={{ display: 'grid', gridTemplateColumns: '115px 1fr 145px', gap: '6px', alignItems: 'center' }}>
+                          <span>日時の書式(D):</span>
+                          <input
+                            type="text"
+                            value={data.format.dateTimeFormat}
+                            onChange={(e) =>
+                              setData({ ...data, format: { ...data.format, dateTimeFormat: e.target.value } })
+                            }
+                            style={{ padding: '2px 4px', border: '1px solid #7f9db9', minWidth: 0 }}
+                          />
+                          <span style={{ fontSize: '11px', color: '#444', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title="表示例">
+                            例: {renderPreview(data.format.dateTimeFormat)}
+                          </span>
 
-                      <span>日付のみの書式:</span>
-                      <input
-                        type="text"
-                        value={data.format.dateFormat}
-                        onChange={(e) =>
-                          setData({ ...data, format: { ...data.format, dateFormat: e.target.value } })
-                        }
-                        style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
-                      />
+                          <span>日付のみの書式:</span>
+                          <input
+                            type="text"
+                            value={data.format.dateFormat}
+                            onChange={(e) =>
+                              setData({ ...data, format: { ...data.format, dateFormat: e.target.value } })
+                            }
+                            style={{ padding: '2px 4px', border: '1px solid #7f9db9', minWidth: 0 }}
+                          />
+                          <span style={{ fontSize: '11px', color: '#444', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title="表示例">
+                            例: {renderPreview(data.format.dateFormat)}
+                          </span>
 
-                      <span>時刻のみの書式:</span>
-                      <input
-                        type="text"
-                        value={data.format.timeFormat}
-                        onChange={(e) =>
-                          setData({ ...data, format: { ...data.format, timeFormat: e.target.value } })
-                        }
-                        style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
-                      />
-                    </div>
+                          <span>時刻のみの書式:</span>
+                          <input
+                            type="text"
+                            value={data.format.timeFormat}
+                            onChange={(e) =>
+                              setData({ ...data, format: { ...data.format, timeFormat: e.target.value } })
+                            }
+                            style={{ padding: '2px 4px', border: '1px solid #7f9db9', minWidth: 0 }}
+                          />
+                          <span style={{ fontSize: '11px', color: '#444', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title="表示例">
+                            例: {renderPreview(data.format.timeFormat)}
+                          </span>
+                        </div>
+                      );
+                    })()}
                     <div style={{ fontSize: '11px', color: '#666', marginTop: '6px' }}>
                       メニュー [編集] - [現在日時を挿入] で使用されます。(YYYY/MM/DD HH:mm:ss 等)
                     </div>
@@ -2886,7 +2924,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
 
                   <fieldset className="win32-groupbox">
                     <legend>引用符</legend>
-                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '6px', alignItems: 'center' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '115px 1fr', gap: '6px', alignItems: 'center' }}>
                       <span>引用符(Q):</span>
                       <input
                         type="text"
@@ -2899,30 +2937,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                     </div>
                   </fieldset>
 
-                  <fieldset className="win32-groupbox">
-                    <legend>印刷ヘッダー・フッター</legend>
-                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '6px', alignItems: 'center' }}>
-                      <span>ヘッダー書式:</span>
-                      <input
-                        type="text"
-                        value={data.format.headerFormat}
-                        onChange={(e) =>
-                          setData({ ...data, format: { ...data.format, headerFormat: e.target.value } })
-                        }
-                        style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
-                      />
-
-                      <span>フッター書式:</span>
-                      <input
-                        type="text"
-                        value={data.format.footerFormat}
-                        onChange={(e) =>
-                          setData({ ...data, format: { ...data.format, footerFormat: e.target.value } })
-                        }
-                        style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
-                      />
-                    </div>
-                  </fieldset>
+                  <div style={{ fontSize: '11px', color: '#555', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '6px 8px' }}>
+                    ※本家 Ver. 2.4.3 と同様、印刷のヘッダー／フッター書式は［ファイル］→［印刷ページ設定］で設定します（共通設定からは移動済み）。
+                  </div>
                 </div>
               )}
 
@@ -3028,6 +3045,9 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         />
                         <span style={{ marginLeft: '6px' }}>検索結果をリアルタイム表示する(R)</span>
                       </label>
+                      <div style={{ fontSize: '11px', color: '#555', marginTop: '4px', padding: '4px 6px', background: '#f8fafc', border: '1px solid #cbd5e1' }}>
+                        正規表現ライブラリ指定(L): JavaScript 標準 RegExp 固定（本家の bregonig.dll / Onigmo はブラウザ制約により未対応）
+                      </div>
                     </div>
                   </fieldset>
                 </div>
@@ -3918,6 +3938,8 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                               onClick={() => setSelectedMacroIdx(idx)}
                             >
                               {idx.toString().padStart(2, '0')}: {item && item.name ? item.name : '(空き)'}
+                              {item?.autoExecOnOpen ? ' [開]' : ''}
+                              {item?.autoExecOnTypeChange ? ' [タ]' : ''}
                               {item?.autoExecOnSave ? ' [保存]' : ''}
                             </div>
                           );
@@ -3985,23 +4007,33 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                                 style={{ padding: '2px 4px', border: '1px solid #7f9db9' }}
                               />
 
-                              <span>自動実行:</span>
-                              <label
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '5px',
-                                  fontSize: '11px',
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(currentMacro.autoExecOnSave)}
-                                  onChange={(e) => updateMacro({ autoExecOnSave: e.target.checked })}
-                                />
-                                <span>ファイル保存前（GetSaveFilename() に保存先名を渡す）</span>
-                              </label>
+                              <span style={{ alignSelf: 'start', paddingTop: '2px' }}>自動実行:</span>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(currentMacro.autoExecOnOpen)}
+                                    onChange={(e) => updateMacro({ autoExecOnOpen: e.target.checked })}
+                                  />
+                                  <span>新規／開いた後(O)</span>
+                                </label>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(currentMacro.autoExecOnTypeChange)}
+                                    onChange={(e) => updateMacro({ autoExecOnTypeChange: e.target.checked })}
+                                  />
+                                  <span>タイプ変更後(T)</span>
+                                </label>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(currentMacro.autoExecOnSave)}
+                                    onChange={(e) => updateMacro({ autoExecOnSave: e.target.checked })}
+                                  />
+                                  <span>ファイル保存前(S)（GetSaveFilename() に保存先名を渡す）</span>
+                                </label>
+                              </div>
                             </div>
                           );
                         })()}
@@ -4229,6 +4261,29 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                           }
                         />
                       </div>
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="win32-groupbox">
+                    <legend>表示文字数の指定</legend>
+                    <label style={{ display: 'flex', alignItems: 'center', fontSize: '11px' }}>
+                      <input
+                        type="checkbox"
+                        checked={data.statusbar.selectCountMode === 'byte'}
+                        onChange={(e) =>
+                          setData({
+                            ...data,
+                            statusbar: {
+                              ...data.statusbar,
+                              selectCountMode: e.target.checked ? 'byte' : 'char',
+                            },
+                          })
+                        }
+                      />
+                      <span style={{ marginLeft: '6px' }}>選択文字数を文字単位ではなくバイト単位で表示する(B)</span>
+                    </label>
+                    <div style={{ fontSize: '10px', color: '#64748b', marginTop: '6px' }}>
+                      ※ブラウザ版: 文字コード値表示は Unicode コードポイント（U+XXXX）固定のため、本家の文字コードセット別切替チェックは設けていません。
                     </div>
                   </fieldset>
                 </div>
