@@ -95,6 +95,12 @@ export interface ToolBarProps {
   showTooltips?: boolean;
   customItems?: CustomToolBarItem[];
   onExecuteCommand?: (cmdId: string) => void;
+  showSearchBox?: boolean;
+  searchBoxQuery?: string;
+  onSearchBoxQueryChange?: (query: string) => void;
+  onSearchBoxNext?: () => void;
+  onSearchBoxPrev?: () => void;
+  onSearchBoxClose?: () => void;
 }
 
 export const ToolBar: React.FC<ToolBarProps> = React.memo(({
@@ -131,9 +137,111 @@ export const ToolBar: React.FC<ToolBarProps> = React.memo(({
   showTooltips = true,
   customItems,
   onExecuteCommand,
+  showSearchBox = false,
+  searchBoxQuery = '',
+  onSearchBoxQueryChange,
+  onSearchBoxNext,
+  onSearchBoxPrev,
+  onSearchBoxClose,
 }) => {
   const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
+  const searchBoxInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onFocusSearchBox = () => {
+      window.setTimeout(() => {
+        searchBoxInputRef.current?.focus();
+        searchBoxInputRef.current?.select();
+      }, 0);
+    };
+    window.addEventListener('sakura-focus-search-box', onFocusSearchBox);
+    return () => window.removeEventListener('sakura-focus-search-box', onFocusSearchBox);
+  }, []);
+
+  useEffect(() => {
+    if (showSearchBox) {
+      const id = window.setTimeout(() => {
+        searchBoxInputRef.current?.focus();
+        searchBoxInputRef.current?.select();
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [showSearchBox]);
+
+  const renderSearchBox = () => {
+    if (!showSearchBox) return null;
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '2px',
+          marginLeft: '6px',
+          paddingLeft: '6px',
+          borderLeft: '1px solid #a0a0a0',
+        }}
+      >
+        <input
+          ref={searchBoxInputRef}
+          type="text"
+          aria-label="検索(ボックス)"
+          placeholder="検索..."
+          value={searchBoxQuery}
+          onChange={(e) => onSearchBoxQueryChange?.(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (e.shiftKey) onSearchBoxPrev?.();
+              else onSearchBoxNext?.();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              onSearchBoxClose?.();
+            }
+          }}
+          style={{
+            width: '148px',
+            height: '20px',
+            padding: '0 4px',
+            fontSize: '11px',
+            border: '1px inset #808080',
+            backgroundColor: '#ffffff',
+            color: '#000000',
+            outline: 'none',
+          }}
+        />
+        <button
+          type="button"
+          className="sakura-tool-btn"
+          title={tt('前を検索 (Shift+Enter)')}
+          onClick={() => onSearchBoxPrev?.()}
+          style={{ width: '18px', height: '20px', fontSize: '9px', padding: 0 }}
+        >
+          ▲
+        </button>
+        <button
+          type="button"
+          className="sakura-tool-btn"
+          title={tt('次を検索 (Enter)')}
+          onClick={() => onSearchBoxNext?.()}
+          style={{ width: '18px', height: '20px', fontSize: '9px', padding: 0 }}
+        >
+          ▼
+        </button>
+        <button
+          type="button"
+          className="sakura-tool-btn"
+          title={tt('検索ボックスを閉じる (Esc)')}
+          onClick={() => onSearchBoxClose?.()}
+          style={{ width: '18px', height: '20px', fontSize: '10px', padding: 0 }}
+        >
+          ×
+        </button>
+      </div>
+    );
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -394,6 +502,7 @@ export const ToolBar: React.FC<ToolBarProps> = React.memo(({
             </button>
           );
         })}
+        {renderSearchBox()}
       </div>
     );
   }
@@ -543,6 +652,8 @@ export const ToolBar: React.FC<ToolBarProps> = React.memo(({
       <button className="sakura-tool-btn" title={tt('共通設定... (Ctrl+6)')} onClick={onCommonSettings}>
         <CommonSettingsIcon size={16} />
       </button>
+
+      {renderSearchBox()}
     </div>
   );
 });

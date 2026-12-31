@@ -37,6 +37,11 @@ import {
   resolveSelectCountMode,
   computeSelectedByteLength,
   applyMoveHistoryAction,
+  collectTagJumpCandidates,
+  computeAutoScrollVelocity,
+  appendOutputEntries,
+  MAX_OUTPUT_ENTRIES,
+  MAX_OUTPUT_TOTAL_CHARS,
 } from '../EditCommands';
 import { SAKURA_FUNCTION_TABLE, webIdToSakuraEntry, sakuraTokenToWebEntry } from '../../config/SakuraFunctionCodes';
 
@@ -134,7 +139,7 @@ describe('EditCommands (Command A-batch 1)', () => {
     }
 
     const officialCodes = SAKURA_FUNCTION_TABLE.filter((e) => e.code >= 30000 && e.code <= 32767);
-    expect(officialCodes.length).toBe(299);
+    expect(officialCodes.length).toBe(305);
   });
 
   it('handles A-batch 2 cursor movement, word jumps, page steps, paragraph jump, and move history', () => {
@@ -553,6 +558,58 @@ describe('EditCommands (Command A-batch 1)', () => {
       ['select-count-mode', 31144, 'F_SELECT_COUNT_MODE'],
       ['dlg-win-list', 31337, 'F_DLGWINLIST'],
       ['menu-rbutton', 31580, 'F_MENU_RBUTTON'],
+    ];
+    for (const [webId, code, enumName] of expected) {
+      expect(webIdToSakuraEntry(webId)?.code).toBe(code);
+      expect(sakuraTokenToWebEntry(code)?.enumName).toBe(enumName);
+    }
+  });
+
+  it('handles B-batch 2 tag jump candidates, autoscroll velocity, output capping, and function codes', () => {
+    const aBuf = new TextBuffer('function foo() {}\nclass Bar {}\nfunction foo() {}\n');
+    const bBuf = new TextBuffer('export function foo() {}\n');
+    const tagsBuf = new TextBuffer('foo\ta.ts\t1;"\tf\nfoo\tb.ts\t1;"\tf\n');
+    const tabs = [
+      { id: 't-a', title: 'a.ts', buffer: aBuf },
+      { id: 't-b', title: 'b.ts', buffer: bBuf },
+      { id: 't-tags', title: 'tags', buffer: tagsBuf },
+    ];
+    expect(collectTagJumpCandidates(tabs, '')).toEqual([]);
+    expect(collectTagJumpCandidates(tabs, 'nonexistent')).toEqual([]);
+    expect(collectTagJumpCandidates(tabs, 'Bar')).toEqual([
+      { tabId: 't-a', title: 'a.ts', line: 1, column: 0, preview: 'class Bar {}' },
+    ]);
+    const fooCands = collectTagJumpCandidates(tabs, 'foo');
+    expect(fooCands.map((c) => `${c.tabId}:${c.line}`)).toEqual(['t-a:0', 't-b:0', 't-a:2']);
+
+    expect(computeAutoScrollVelocity(100, 100, 110, 90)).toEqual({ vx: 0, vy: 0 });
+    expect(computeAutoScrollVelocity(100, 100, 150, 50)).toEqual({ vx: 17, vy: -17 });
+    expect(computeAutoScrollVelocity(0, 0, 1000, -1000)).toEqual({ vx: 80, vy: -80 });
+
+    let lines: string[] = [];
+    for (let i = 0; i < MAX_OUTPUT_ENTRIES + 25; i++) {
+      lines = appendOutputEntries(lines, `line-${i}`);
+    }
+    expect(lines.length).toBe(MAX_OUTPUT_ENTRIES);
+    expect(lines[0]).toBe('line-25');
+    expect(lines[lines.length - 1]).toBe(`line-${MAX_OUTPUT_ENTRIES + 24}`);
+
+    const bigLines = appendOutputEntries(
+      ['a'.repeat(60_000)],
+      'b'.repeat(60_000),
+      MAX_OUTPUT_ENTRIES,
+      MAX_OUTPUT_TOTAL_CHARS
+    );
+    expect(bigLines.length).toBe(1);
+    expect(bigLines[0].length).toBe(60_000);
+
+    const expected: Array<[string, number, string]> = [
+      ['auto-scroll', 30384, 'F_AUTOSCROLL'],
+      ['search-box', 30908, 'F_SEARCH_BOX'],
+      ['tag-jump-list', 30942, 'F_TAGJUMP_LIST'],
+      ['isearch-regexp-next', 30983, 'F_ISEARCH_REGEXP_NEXT'],
+      ['isearch-regexp-prev', 30984, 'F_ISEARCH_REGEXP_PREV'],
+      ['win-output', 31370, 'F_WIN_OUTPUT'],
     ];
     for (const [webId, code, enumName] of expected) {
       expect(webIdToSakuraEntry(webId)?.code).toBe(code);

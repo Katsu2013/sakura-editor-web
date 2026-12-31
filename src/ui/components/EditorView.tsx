@@ -9,6 +9,7 @@ import type { Position, SelectionRange } from '../../core/buffer/types';
 import { SyntaxHighlighter, type SyntaxRule, type DocumentSyntaxStateTracker } from '../../core/syntax/SyntaxHighlighter';
 import type { TypeSettingItem } from '../../core/config/TypeSettingsModel';
 import { BookmarkManager, BracketMatcher } from '../../core/navigation/BookmarkManager';
+import { computeAutoScrollVelocity } from '../../core/buffer/EditCommands';
 import { formatSakuraMacroString } from '../../core/macro/MacroRecorder';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import {
@@ -360,6 +361,18 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   const [isDraggingHThumb, setIsDraggingHThumb] = useState(false);
   const dragStartPosRef = useRef({ mouse: 0, scroll: 0 });
 
+  // オートスクロール状態 (F_AUTOSCROLL: 中クリックまたはコマンド起点、タブ切替時は buffer 不一致で自動無効化)
+  const [autoScrollState, setAutoScrollState] = useState<{
+    active: boolean;
+    anchorX: number;
+    anchorY: number;
+    buffer: TextBuffer | null;
+  }>({ active: false, anchorX: 0, anchorY: 0, buffer: null });
+  const autoScrollCursorRef = useRef({ x: 0, y: 0 });
+  const maxScrollXRef = useRef(0);
+  const maxScrollYRef = useRef(0);
+  const isAutoScrolling = autoScrollState.active && autoScrollState.buffer === buffer;
+
   // キャレット点滅状態 (ref 管理 + フォーカス中ペインのみ直接 Canvas 再描画し、待機時の React 再レンダーを 0 に抑える)
   // C39副作用解消: 折り返し行末で End を押したときのみ、キャレットを前行末表示として扱う
   const caretAtWrapEndRef = useRef(false);
@@ -675,6 +688,111 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   const maxDocumentVisualCols = Math.max(lineMap.getMaxVisualColumn(), minHorizontalCols);
   const contentWidthPx = Math.max(viewport.width, (maxDocumentVisualCols + 12) * effectiveCharWidth + 64);
   const maxScrollX = Math.max(0, contentWidthPx - viewport.width);
+
+  useEffect(() => {
+    maxScrollXRef.current = maxScrollX;
+    maxScrollYRef.current = maxScrollY;
+  }, [maxScrollX, maxScrollY]);
+
+  const stopAutoScroll = useCallback(() => {
+    setAutoScrollState((prev) =>
+      prev.active ? { active: false, anchorX: 0, anchorY: 0, buffer: null } : prev
+    );
+  }, []);
+
+  const startAutoScrollAt = useCallback(
+    (clientX: number, clientY: number) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const anchorX = Math.max(12, Math.min(rect.width - 12, clientX - rect.left));
+      const anchorY = Math.max(12, Math.min(rect.height - 12, clientY - rect.top));
+      autoScrollCursorRef.current = { x: rect.left + anchorX, y: rect.top + anchorY };
+      setAutoScrollState({ active: true, anchorX, anchorY, buffer });
+    },
+    [buffer]
+  );
+
+  useEffect(() => {
+    if (!isAutoScrolling) return;
+    const stop = () => {
+      setAutoScrollState({ active: false, anchorX: 0, anchorY: 0, buffer: null });
+    };
+    const onMove = (ev: MouseEvent) => {
+      autoScrollCursorRef.current = { x: ev.clientX, y: ev.clientY };
+    };
+    const onDown = () => {
+      stop();
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+      stop();
+    };
+    const onBlur = () => stop();
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('blur', onBlur);
+
+    const timerId = window.setInterval(() => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) {
+        stop();
+        return;
+      }
+      const anchorScreenX = rect.left + autoScrollState.anchorX;
+      const anchorScreenY = rect.top + autoScrollState.anchorY;
+      const { vx, vy } = computeAutoScrollVelocity(
+        anchorScreenX,
+        anchorScreenY,
+        autoScrollCursorRef.current.x,
+        autoScrollCursorRef.current.y
+      );
+      if (vx === 0 && vy === 0) return;
+      setViewport((prev) => {
+        const nextTop = Math.max(0, Math.min(maxScrollYRef.current, prev.scrollTop + vy));
+        const nextLeft = Math.max(0, Math.min(maxScrollXRef.current, prev.scrollLeft + vx));
+        if (Math.abs(nextTop - prev.scrollTop) < 0.5 && Math.abs(nextLeft - prev.scrollLeft) < 0.5) {
+          return prev;
+        }
+        return { ...prev, scrollTop: nextTop, scrollLeft: nextLeft };
+      });
+    }, 50);
+
+    return () => {
+      window.clearInterval(timerId);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isAutoScrolling, autoScrollState.anchorX, autoScrollState.anchorY]);
+
+  const toggleAutoScrollAtCenterRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    toggleAutoScrollAtCenterRef.current = () => {
+      if (isAutoScrolling) {
+        stopAutoScroll();
+        return;
+      }
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      startAutoScrollAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    };
+  }, [isAutoScrolling, startAutoScrollAt, stopAutoScroll]);
+
+  useEffect(() => {
+    const onGlobalAutoScroll = () => {
+      if (isPaneFocusedRef.current) {
+        toggleAutoScrollAtCenterRef.current();
+      }
+    };
+    window.addEventListener('sakura-trigger-autoscroll', onGlobalAutoScroll);
+    return () => window.removeEventListener('sakura-trigger-autoscroll', onGlobalAutoScroll);
+  }, []);
 
   // 分割ペイン間のスクロール同期（ループ防止付き）
   const onScrollViewportRef = useRef(onScrollViewport);
@@ -2213,6 +2331,20 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   const dragStartVisualColRef = useRef<number>(0);
 
   const handleMouseDown = (e: React.MouseEvent) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isAutoScrolling) {
+        stopAutoScroll();
+      } else {
+        startAutoScrollAt(e.clientX, e.clientY);
+      }
+      return;
+    }
+    if (isAutoScrolling) {
+      stopAutoScroll();
+      return;
+    }
     if (e.button === 2) return; // 右クリックはコンテキストメニューへ
     if (noCursorMoveOnActivate && !isPaneFocusedRef.current) {
       isPaneFocusedRef.current = true;
@@ -3195,6 +3327,34 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
             zIndex: 5,
           }}
         />
+      )}
+
+      {/* オートスクロール基準点インジケーター (F_AUTOSCROLL) */}
+      {isAutoScrolling && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: `${autoScrollState.anchorX - 11}px`,
+            top: `${autoScrollState.anchorY - 11}px`,
+            width: '22px',
+            height: '22px',
+            borderRadius: '50%',
+            backgroundColor: 'rgba(255, 255, 255, 0.9)',
+            border: '1px solid #444444',
+            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.3)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '12px',
+            lineHeight: 1,
+            color: '#222222',
+            pointerEvents: 'none',
+            zIndex: 20,
+          }}
+        >
+          ⇅
+        </div>
       )}
 
       {/* 右クリック コンテキストメニュー */}

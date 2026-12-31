@@ -568,3 +568,129 @@ export function computeSelectedByteLength(text: string, encoding: CharacterEncod
   }
   return bytes;
 }
+
+export interface TagJumpCandidate {
+  tabId: string;
+  title: string;
+  line: number; // 0-based
+  column: number; // 0-based
+  preview: string;
+}
+
+export function collectTagJumpCandidates(
+  tabs: ReadonlyArray<{ id: string; title: string; buffer: TextBuffer }>,
+  symbol: string
+): TagJumpCandidate[] {
+  const word = symbol.trim();
+  if (!word) return [];
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const defRegex = new RegExp(`\\b(function|def|class|struct|interface|type|enum)\\s+${escaped}\\b|^#+\\s+.*${escaped}`, 'i');
+  const seen = new Set<string>();
+  const out: TagJumpCandidate[] = [];
+
+  const pushUnique = (cand: TagJumpCandidate) => {
+    const key = `${cand.tabId}:${cand.line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(cand);
+  };
+
+  // 1. tags タブからの候補
+  const tagsTab = tabs.find((t) => t.title.toLowerCase() === 'tags');
+  if (tagsTab) {
+    const cnt = tagsTab.buffer.getLineCount();
+    for (let i = 0; i < cnt; i++) {
+      const tl = tagsTab.buffer.getLine(i);
+      if (!tl.startsWith(`${word}\t`)) continue;
+      const cols = tl.split('\t');
+      const targetTitle = cols[1]?.trim() || '';
+      const patternPart = cols[2] || '';
+      const targetTab = tabs.find(
+        (t) =>
+          t.title === targetTitle ||
+          t.title.endsWith('/' + targetTitle) ||
+          t.title.endsWith('\\' + targetTitle)
+      );
+      if (!targetTab) continue;
+      const lineNumMatch = patternPart.match(/^(\d+)/);
+      let foundLine = lineNumMatch ? Math.max(0, parseInt(lineNumMatch[1], 10) - 1) : -1;
+      if (foundLine === -1) {
+        const rawPattern = patternPart.replace(/^\/\^/, '').replace(/\$\/;"?.*$/, '').replace(/\\\\/g, '\\');
+        for (let l = 0; l < targetTab.buffer.getLineCount(); l++) {
+          if (targetTab.buffer.getLine(l) === rawPattern || defRegex.test(targetTab.buffer.getLine(l))) {
+            foundLine = l;
+            break;
+          }
+        }
+      }
+      if (foundLine >= 0 && foundLine < targetTab.buffer.getLineCount()) {
+        pushUnique({
+          tabId: targetTab.id,
+          title: targetTab.title,
+          line: foundLine,
+          column: 0,
+          preview: targetTab.buffer.getLine(foundLine),
+        });
+      }
+    }
+  }
+
+  // 2. 開いている全タブの定義行検索
+  for (const doc of tabs) {
+    if (doc.title.toLowerCase() === 'tags') continue;
+    const total = doc.buffer.getLineCount();
+    for (let i = 0; i < total; i++) {
+      const text = doc.buffer.getLine(i);
+      if (defRegex.test(text)) {
+        pushUnique({
+          tabId: doc.id,
+          title: doc.title,
+          line: i,
+          column: 0,
+          preview: text,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export function computeAutoScrollVelocity(
+  anchorX: number,
+  anchorY: number,
+  currentX: number,
+  currentY: number,
+  deadZone = 12
+): { vx: number; vy: number } {
+  const dx = currentX - anchorX;
+  const dy = currentY - anchorY;
+  const calc = (delta: number) => {
+    const abs = Math.abs(delta);
+    if (abs <= deadZone) return 0;
+    const scaled = Math.min(80, Math.round((abs - deadZone) * 0.45));
+    return delta > 0 ? scaled : -scaled;
+  };
+  return { vx: calc(dx), vy: calc(dy) };
+}
+
+export const MAX_OUTPUT_ENTRIES = 500;
+export const MAX_OUTPUT_TOTAL_CHARS = 100_000;
+
+export function appendOutputEntries(
+  prev: ReadonlyArray<string>,
+  message: string,
+  maxEntries = MAX_OUTPUT_ENTRIES,
+  maxTotalChars = MAX_OUTPUT_TOTAL_CHARS
+): string[] {
+  const safeMsg = message.length > maxTotalChars ? message.slice(0, maxTotalChars) : message;
+  const next = [...prev, safeMsg];
+  while (next.length > maxEntries) {
+    next.shift();
+  }
+  let total = next.reduce((sum, s) => sum + s.length, 0);
+  while (total > maxTotalChars && next.length > 1) {
+    const removed = next.shift()!;
+    total -= removed.length;
+  }
+  return next;
+}

@@ -2,11 +2,13 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { TextBuffer } from './core/buffer/TextBuffer';
 import { UndoManager } from './core/buffer/UndoManager';
 import {
+  appendOutputEntries,
   applyIndentSpace,
   applyMoveHistoryAction,
   applyUnindentSpace,
   buildColorHtmlText,
   buildCopyLinesText,
+  collectTagJumpCandidates,
   computeCutLineRange,
   computeExtendBoxSelection,
   computeExtendSelection,
@@ -35,6 +37,7 @@ import {
   parseCustMenuCommandIndex,
   resolveSelectCountMode,
   stepFontSizePt,
+  type TagJumpCandidate,
 } from './core/buffer/EditCommands';
 import { LayoutEngine, type WrapConfig } from './core/layout/LayoutEngine';
 import { LineMap } from './core/layout/LineMap';
@@ -104,6 +107,8 @@ const FontDialog = React.lazy(() => import('./ui/components/Dialogs/FontDialog')
 const HtmlPreviewDialog = React.lazy(() => import('./ui/components/Dialogs/HtmlPreviewDialog').then((m) => ({ default: m.HtmlPreviewDialog })));
 const CtrlCodeDialog = React.lazy(() => import('./ui/components/Dialogs/CtrlCodeDialog').then((m) => ({ default: m.CtrlCodeDialog })));
 const WindowListDialog = React.lazy(() => import('./ui/components/Dialogs/WindowListDialog').then((m) => ({ default: m.WindowListDialog })));
+const TagJumpListDialog = React.lazy(() => import('./ui/components/Dialogs/TagJumpListDialog').then((m) => ({ default: m.TagJumpListDialog })));
+const OutputPanel = React.lazy(() => import('./ui/components/OutputPanel').then((m) => ({ default: m.OutputPanel })));
 import { FileHandleStore } from './core/platform/FileHandleStore';
 import { IncrementalSearchBar } from './ui/components/IncrementalSearchBar';
 import { FileTreePanel } from './ui/components/FileTreePanel';
@@ -593,6 +598,14 @@ export const App: React.FC = () => {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isCtrlCodeOpen, setIsCtrlCodeOpen] = useState(false);
   const [isWindowListOpen, setIsWindowListOpen] = useState(false);
+  const [isSearchBoxOpen, setIsSearchBoxOpen] = useState(false);
+  const [isOutputOpen, setIsOutputOpen] = useState(false);
+  const [outputLines, setOutputLines] = useState<string[]>([]);
+  const [tagJumpListState, setTagJumpListState] = useState<{
+    isOpen: boolean;
+    symbol: string;
+    candidates: TagJumpCandidate[];
+  }>({ isOpen: false, symbol: '', candidates: [] });
   const [isDiffOpen, setIsDiffOpen] = useState(false);
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isNumberingOpen, setIsNumberingOpen] = useState(false);
@@ -3651,22 +3664,38 @@ export const App: React.FC = () => {
     setIncSearchQuery(q);
     if (!q) {
       setSearchHighlight(null);
-    } else {
-      setSearchHighlight({
+      return;
+    }
+    if (incSearchIsRegex) {
+      const safety = SearchEngine.validateRegexSafety(q);
+      if (!safety.safe) {
+        setSearchHighlight(null);
+        showStatusNotification(safety.reason || '正規表現が安全制限を超えました');
+        return;
+      }
+      try {
+        // eslint-disable-next-line no-new
+        new RegExp(q, incSearchMatchCase ? '' : 'i');
+      } catch (err) {
+        setSearchHighlight(null);
+        showStatusNotification(`正規表現エラー: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+    }
+    setSearchHighlight({
+      query: q,
+      isRegex: incSearchIsRegex,
+      matchCase: incSearchMatchCase,
+    });
+    handleFindNext(
+      {
         query: q,
         isRegex: incSearchIsRegex,
         matchCase: incSearchMatchCase,
-      });
-      handleFindNext(
-        {
-          query: q,
-          isRegex: incSearchIsRegex,
-          matchCase: incSearchMatchCase,
-          matchWholeWord: false,
-        },
-        true
-      );
-    }
+        matchWholeWord: false,
+      },
+      true
+    );
   };
 
   const handleIncSearchNext = () => {
@@ -5074,6 +5103,10 @@ export const App: React.FC = () => {
         onMessage: (msg) => {
           alert(msg);
         },
+        onTraceOut: (msg) => {
+          setOutputLines((prev) => appendOutputEntries(prev, msg));
+          setIsOutputOpen(true);
+        },
       });
       setBookmarkVersion((v) => v + 1);
     } catch (err: any) {
@@ -5654,6 +5687,44 @@ export const App: React.FC = () => {
       case 'menu-rbutton':
         window.dispatchEvent(new Event('sakura-trigger-context-menu'));
         break;
+      case 'auto-scroll':
+        window.dispatchEvent(new Event('sakura-trigger-autoscroll'));
+        break;
+      case 'search-box':
+        setIsSearchBoxOpen(true);
+        window.dispatchEvent(new Event('sakura-focus-search-box'));
+        break;
+      case 'win-output':
+        setIsOutputOpen((prev) => !prev);
+        break;
+      case 'tag-jump-list': {
+        const lineText = currentDoc.buffer.getLine(activeCursor.line);
+        const range = getWordRangeAtCursor(lineText, activeCursor.column);
+        const symbol = range ? lineText.slice(range.start, range.end) : '';
+        if (!symbol) {
+          showStatusNotification('タグジャンプ対象のシンボルにカーソルを合わせてください。');
+          break;
+        }
+        const candidates = collectTagJumpCandidates(tabs, symbol);
+        if (candidates.length === 0) {
+          showStatusNotification(`タグ「${symbol}」の候補が見つかりませんでした。`);
+          break;
+        }
+        if (candidates.length === 1) {
+          const target = candidates[0];
+          setTagJumpStack((prev) => [...prev, activeCursor]);
+          setActiveTabId(target.tabId);
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === target.tabId ? { ...t, cursor: { line: target.line, column: 0 }, selection: null } : t
+            )
+          );
+          showStatusNotification(`タグ「${symbol}」へジャンプしました（${target.title}:${target.line + 1}）`);
+          break;
+        }
+        setTagJumpListState({ isOpen: true, symbol, candidates });
+        break;
+      }
       case 'ins-num':
         if (currentDoc.isReadOnly) {
           showStatusNotification('ビューモード（読み取り専用）のため編集できません');
@@ -5732,6 +5803,30 @@ export const App: React.FC = () => {
       case 'search-clear': handleToggleSearchMark(); break;
       case 'search-start-pos': handleReturnSearchOrigin(); break;
       case 'inc-search': setIsIncSearchOpen(true); break;
+      case 'isearch-regexp-next':
+        setIncSearchIsRegex(true);
+        setIsIncSearchOpen(true);
+        if (incSearchQuery) {
+          handleFindNext({
+            query: incSearchQuery,
+            isRegex: true,
+            matchCase: incSearchMatchCase,
+            matchWholeWord: false,
+          });
+        }
+        break;
+      case 'isearch-regexp-prev':
+        setIncSearchIsRegex(true);
+        setIsIncSearchOpen(true);
+        if (incSearchQuery) {
+          handleFindPrevious({
+            query: incSearchQuery,
+            isRegex: true,
+            matchCase: incSearchMatchCase,
+            matchWholeWord: false,
+          });
+        }
+        break;
       case 'bm-toggle':
       case 'bookmark-toggle': {
         if (isRecordingMacro) macroRecorderRef.current.record('S_BookmarkSet(0);');
@@ -6746,6 +6841,9 @@ export const App: React.FC = () => {
         if (isAboutOpen) { setIsAboutOpen(false); restoreEditorFocus(); break; }
         if (isCtrlCodeOpen) { setIsCtrlCodeOpen(false); restoreEditorFocus(); break; }
         if (isWindowListOpen) { setIsWindowListOpen(false); restoreEditorFocus(); break; }
+        if (tagJumpListState.isOpen) { setTagJumpListState((prev) => ({ ...prev, isOpen: false })); restoreEditorFocus(); break; }
+        if (isOutputOpen) { setIsOutputOpen(false); restoreEditorFocus(); break; }
+        if (isSearchBoxOpen) { setIsSearchBoxOpen(false); restoreEditorFocus(); break; }
         if (isBrowsePreviewOpen) { setIsBrowsePreviewOpen(false); restoreEditorFocus(); break; }
         if (isIncSearchOpen) setIsIncSearchOpen(false);
         if (searchHighlight) setSearchHighlight(null);
@@ -7850,6 +7948,15 @@ export const App: React.FC = () => {
           showTooltips={commonSettings.toolbar.showTooltips}
           customItems={commonSettings.toolbar.items}
           onExecuteCommand={handleExecuteCommand}
+          showSearchBox={isSearchBoxOpen}
+          searchBoxQuery={incSearchQuery}
+          onSearchBoxQueryChange={handleIncSearchChange}
+          onSearchBoxNext={handleIncSearchNext}
+          onSearchBoxPrev={handleIncSearchPrev}
+          onSearchBoxClose={() => {
+            setIsSearchBoxOpen(false);
+            restoreEditorFocus();
+          }}
         />
       )}
 
@@ -8638,6 +8745,23 @@ export const App: React.FC = () => {
         />
       )}
 
+      {/* アウトプットウィンドウ (F_WIN_OUTPUT / マクロ TraceOut 出力) */}
+      {isOutputOpen && (
+        <DialogErrorBoundary>
+          <React.Suspense fallback={null}>
+            <OutputPanel
+              isOpen={isOutputOpen}
+              lines={outputLines}
+              onClear={() => setOutputLines([])}
+              onClose={() => {
+                setIsOutputOpen(false);
+                restoreEditorFocus();
+              }}
+            />
+          </React.Suspense>
+        </DialogErrorBoundary>
+      )}
+
       {/* ステータスバー */}
       {commonSettings.statusbar.showStatusbar && (
         <StatusBar
@@ -9175,6 +9299,28 @@ export const App: React.FC = () => {
               onClose={() => { setIsWindowListOpen(false); restoreEditorFocus(); }}
               onSelectTab={(tabId) => {
                 setActiveTabId(tabId);
+                restoreEditorFocus();
+              }}
+            />
+          )}
+          {tagJumpListState.isOpen && (
+            <TagJumpListDialog
+              isOpen={tagJumpListState.isOpen}
+              symbol={tagJumpListState.symbol}
+              candidates={tagJumpListState.candidates}
+              onClose={() => {
+                setTagJumpListState((prev) => ({ ...prev, isOpen: false }));
+                restoreEditorFocus();
+              }}
+              onSelect={(cand) => {
+                setTagJumpStack((prev) => [...prev, activeCursor]);
+                setActiveTabId(cand.tabId);
+                setTabs((prev) =>
+                  prev.map((t) =>
+                    t.id === cand.tabId ? { ...t, cursor: { line: cand.line, column: 0 }, selection: null } : t
+                  )
+                );
+                showStatusNotification(`タグ「${tagJumpListState.symbol}」へジャンプしました（${cand.title}:${cand.line + 1}）`);
                 restoreEditorFocus();
               }}
             />

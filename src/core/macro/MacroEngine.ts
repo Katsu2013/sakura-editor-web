@@ -252,6 +252,7 @@ export interface MacroContext {
   onSearchMark?: (query: string, isRegex: boolean, matchCase: boolean) => void;
   onClearSearchMark?: () => void;
   onMessage?: (msg: string) => void;
+  onTraceOut?: (msg: string) => void;
   viewLines?: number;
   viewColumns?: number;
   viewTop?: number;
@@ -580,7 +581,8 @@ export type MacroOp =
   | { type: 'Undo' }
   | { type: 'Redo' }
   | { type: 'ReDraw' }
-  | { type: 'MessageBox'; text: string };
+  | { type: 'MessageBox'; text: string }
+  | { type: 'TraceOut'; text: string };
 
 export const DEFAULT_MACRO_TIMEOUT_MS = 5000;
 export const DEFAULT_MACRO_DIALOG_WAIT_MS = 120_000;
@@ -1082,7 +1084,7 @@ export function parseSafeCommandMacro(script: string): MacroOp[] | null {
       if (args.length < 1 || args.length > 2) return null;
       const parsed = parseStringLiteral(args[0]);
       if (parsed === null) return null;
-      ops.push({ type: 'MessageBox', text: parsed });
+      ops.push({ type: cmd === 'TraceOut' ? 'TraceOut' : 'MessageBox', text: parsed });
       continue;
     }
 
@@ -1337,7 +1339,7 @@ export function validateMacroOps(
       }
       const flag = typeof op.flag === 'number' && Number.isFinite(op.flag) ? Math.floor(op.flag) : undefined;
       validated.push({ type: 'StatusMsg', text: op.text, flag });
-    } else if (type === 'SetClipboard' || type === 'MessageBox' || type === 'AddTail') {
+    } else if (type === 'SetClipboard' || type === 'MessageBox' || type === 'TraceOut' || type === 'AddTail') {
       if (typeof op.text !== 'string' || op.text.length > maxTextPerOp) {
         throw new Error(`${type} の引数が不正です。`);
       }
@@ -3132,6 +3134,15 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       }
       case 'MessageBox': {
         if (messageCount < MAX_MACRO_MESSAGES_PER_RUN) {
+          messageCount++;
+          context.onMessage?.(op.text);
+        }
+        break;
+      }
+      case 'TraceOut': {
+        if (context.onTraceOut) {
+          context.onTraceOut(op.text);
+        } else if (messageCount < MAX_MACRO_MESSAGES_PER_RUN) {
           messageCount++;
           context.onMessage?.(op.text);
         }
@@ -5524,7 +5535,7 @@ export function buildMacroWorkerSource(): string {
       },
       ErrorMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
       WarnMsg: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); return 1; },
-      TraceOut: function (msg) { pushOp({ type: 'MessageBox', text: String(msg === undefined ? '' : msg) }); }
+      TraceOut: function (msg) { pushOp({ type: 'TraceOut', text: String(msg === undefined ? '' : msg) }); }
     });
 
     return { Editor: Editor, ops: ops };

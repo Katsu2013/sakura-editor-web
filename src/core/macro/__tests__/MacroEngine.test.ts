@@ -3284,4 +3284,41 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     replayMacroOps(ops, ctx);
     expect(actions).toEqual(ops);
   });
+
+  it('routes TraceOut to onTraceOut when provided and falls back to onMessage otherwise', () => {
+    const traces: string[] = [];
+    const messages: string[] = [];
+    const buf = new (class {
+      text = 'hello';
+      getLineCount() { return 1; }
+      getLine() { return this.text; }
+      getText() { return this.text; }
+      getLineEnding() { return 'CRLF' as const; }
+      isLineModified() { return false; }
+      getVersion() { return 1; }
+    })();
+    const baseCtx = {
+      buffer: buf as unknown as import('../../buffer/TextBuffer').TextBuffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: { getBookmarkedLines: () => [] } as unknown as import('../../navigation/BookmarkManager').BookmarkManager,
+      setCursor: () => {},
+      setSelection: () => {},
+      triggerChange: () => {},
+    };
+
+    replayMacroOps([{ type: 'TraceOut', text: 'out-1' }], {
+      ...baseCtx,
+      onMessage: (m) => messages.push(m),
+      onTraceOut: (m) => traces.push(m),
+    });
+    expect(traces).toEqual(['out-1']);
+    expect(messages).toEqual([]);
+
+    replayMacroOps([{ type: 'TraceOut', text: 'out-2' }], {
+      ...baseCtx,
+      onMessage: (m) => messages.push(m),
+    });
+    expect(messages).toEqual(['out-2']);
+  });
 });

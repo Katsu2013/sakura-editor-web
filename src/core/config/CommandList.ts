@@ -354,4 +354,12 @@ export const ALL_COMMANDS: CommandItem[] = [
   { id: 'select-count-mode', category: '設定', name: '文字カウント方式の切替 (文字数／バイト数)', shortcut: '', description: 'ステータスバーの選択文字数表示を文字数単位／バイト数単位で切り替えます。' },
   { id: 'dlg-win-list', category: 'ウィンドウ', name: 'ウィンドウ一覧ダイアログ', shortcut: '', description: '開いているタブの一覧ダイアログを開き、選択したタブへ切り替えます。' },
   { id: 'menu-rbutton', category: 'ウィンドウ', name: '右クリックメニュー', shortcut: '', description: '現在カーソル位置にエディタのコンテキストメニューを表示します。' },
+
+  // B群第2弾（機能新規実装 6 件）
+  { id: 'auto-scroll', category: '移動', name: 'オートスクロール', shortcut: '', description: '中クリックまたはコマンド起点でマウス位置に応じた自動スクロールを開始・停止します。' },
+  { id: 'search-box', category: '検索', name: '検索(ボックス)', shortcut: '', description: 'ツールバーの検索ボックスを表示してフォーカスします（Enterで次／Shift+Enterで前／Escで閉じる）。' },
+  { id: 'tag-jump-list', category: '検索', name: 'タグジャンプリスト', shortcut: '', description: 'カーソル位置のシンボルについて複数候補がある場合に一覧ダイアログを表示して選択先へジャンプします。' },
+  { id: 'isearch-regexp-next', category: '検索', name: '前方正規表現インクリメンタルサーチ', shortcut: '', description: '正規表現モードでインクリメンタルサーチバーを開き、前方検索します。' },
+  { id: 'isearch-regexp-prev', category: '検索', name: '後方正規表現インクリメンタルサーチ', shortcut: '', description: '正規表現モードでインクリメンタルサーチバーを開き、後方検索します。' },
+  { id: 'win-output', category: '表示', name: 'アウトプットウィンドウ表示', shortcut: '', description: '下部ドッキング型のアウトプットウィンドウ（マクロ TraceOut 出力）の表示を切り替えます。' },
 ];
