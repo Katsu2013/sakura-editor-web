@@ -4542,6 +4542,15 @@ export const App: React.FC = () => {
 
   // C08: 入力改行コード指定（既存行の改行コードは変換せず、以降の Enter 入力のみへ適用）
   const handleSetInputLineEnding = (targetEnding: LineEnding) => {
+    if (
+      (targetEnding === 'NEL' || targetEnding === 'PS' || targetEnding === 'LS') &&
+      !commonSettings.edit.enableExtEol
+    ) {
+      showStatusNotification(
+        `改行コード ${targetEnding} は共通設定「編集」の「改行コードNEL, PS, LSを有効にする(O)」がオフのため指定できません。`
+      );
+      return;
+    }
     if (currentDoc.lineEnding === targetEnding) return;
     currentDoc.buffer.setDefaultLineEnding(targetEnding);
     updateCurrentDoc((d) => ({ ...d, lineEnding: targetEnding }));
@@ -5262,6 +5271,15 @@ export const App: React.FC = () => {
           };
           const targetEol = eolMap[action.eol];
           if (!targetEol) break;
+          if (
+            (targetEol === 'NEL' || targetEol === 'PS' || targetEol === 'LS') &&
+            !commonSettings.edit.enableExtEol
+          ) {
+            showStatusNotification(
+              `ChgmodEOL: 改行コード ${targetEol} は共通設定「編集」の「改行コードNEL, PS, LSを有効にする(O)」がオフのため変更しませんでした。`
+            );
+            break;
+          }
           currentDoc.buffer.setDefaultLineEnding(targetEol);
           updateCurrentDoc((d) => ({ ...d, lineEnding: targetEol }));
           break;
@@ -10057,12 +10075,16 @@ export const App: React.FC = () => {
         isOpen={eolMenuState.isOpen}
         x={eolMenuState.x}
         y={eolMenuState.y}
-        items={(['CRLF', 'LF', 'CR', 'NEL', 'PS', 'LS'] as LineEnding[]).map((eol) => ({
-          id: `statusbar-eol-${eol}`,
-          label: eol,
-          checked: currentDoc.lineEnding === eol,
-          action: () => handleSetInputLineEnding(eol),
-        }))}
+        items={(['CRLF', 'LF', 'CR', 'NEL', 'PS', 'LS'] as LineEnding[]).map((eol) => {
+          const isExt = eol === 'NEL' || eol === 'PS' || eol === 'LS';
+          return {
+            id: `statusbar-eol-${eol}`,
+            label: isExt && !commonSettings.edit.enableExtEol ? `${eol} (設定で無効)` : eol,
+            checked: currentDoc.lineEnding === eol,
+            disabled: isExt && !commonSettings.edit.enableExtEol,
+            action: () => handleSetInputLineEnding(eol),
+          };
+        })}
         onClose={() => {
           setEolMenuState((prev) => ({ ...prev, isOpen: false }));
           restoreEditorFocus();

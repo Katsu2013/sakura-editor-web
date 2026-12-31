@@ -246,6 +246,8 @@ export interface CommonSettingsModel {
     copyLineWhenNoSelection?: boolean;
     /** C08: 貼り付け時に改行コードを入力改行コードへ変換する（本家既定: false） */
     convertEolOnPaste?: boolean;
+    /** 本家 bEnableExtEol: 改行コード NEL, PS, LS を有効にする（本家既定: false） */
+    enableExtEol?: boolean;
   };
 
   // 互換性プロパティ
@@ -841,6 +843,9 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     showModifiedGutter: true,
     maxUndoCount: 10000,
     warnExternalModified: true,
+    copyLineWhenNoSelection: true,
+    convertEolOnPaste: false,
+    enableExtEol: false,
   },
   functionKey: {
     showFunctionKey: true,

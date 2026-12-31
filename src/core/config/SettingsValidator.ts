@@ -516,6 +516,7 @@ export function sanitizeCommonSettings(
       warnExternalModified: asBool(ed.warnExternalModified, def.edit.warnExternalModified),
       copyLineWhenNoSelection: asBool(ed.copyLineWhenNoSelection, def.edit.copyLineWhenNoSelection ?? true),
       convertEolOnPaste: asBool(ed.convertEolOnPaste, def.edit.convertEolOnPaste ?? false),
+      enableExtEol: asBool(ed.enableExtEol, def.edit.enableExtEol ?? false),
     },
     functionKey: {
       showFunctionKey: asBool(fk.showFunctionKey, def.functionKey?.showFunctionKey ?? true),

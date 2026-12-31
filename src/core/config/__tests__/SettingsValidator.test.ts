@@ -127,6 +127,8 @@ describe('SettingsValidator', () => {
     });
     expect(sanitized.edit.copyLineWhenNoSelection).toBe(false);
     expect(sanitized.edit.convertEolOnPaste).toBe(true);
+    expect(sanitized.edit.enableExtEol).toBe(false);
+    expect(sanitizeCommonSettings({ edit: { enableExtEol: true } }).edit.enableExtEol).toBe(true);
 
     const typeItem = validateTypeSettingItem({
       name: 'COBOL-Custom',

@@ -1521,6 +1521,7 @@ export class SakuraIni {
       `bWarnExternalModified=${b(settings.edit.warnExternalModified)}`,
       `bCopyLineWhenNoSelection=${b(settings.edit.copyLineWhenNoSelection ?? true)}`,
       `bConvertEolOnPaste=${b(settings.edit.convertEolOnPaste ?? false)}`,
+      `bEnableExtEol=${b(settings.edit.enableExtEol ?? false)}`,
       '',
       '[KeyBind]',
       ...keyBindLines,
@@ -1749,6 +1750,7 @@ export class SakuraIni {
         warnExternalModified: parseBoolFlag(ed['bWarnExternalModified'], def.edit.warnExternalModified),
         copyLineWhenNoSelection: parseBoolFlag(ed['bCopyLineWhenNoSelection'], def.edit.copyLineWhenNoSelection ?? true),
         convertEolOnPaste: parseBoolFlag(ed['bConvertEolOnPaste'], def.edit.convertEolOnPaste ?? false),
+        enableExtEol: parseBoolFlag(ed['bEnableExtEol'], def.edit.enableExtEol ?? false),
       },
       functionKey: {
         showFunctionKey: parseBoolFlag(w['bDispFUNCKEYWND'], def.functionKey?.showFunctionKey ?? true),

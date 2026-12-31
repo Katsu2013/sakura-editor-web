@@ -124,4 +124,75 @@ describe('UI: CommonSettingDialog', () => {
     expect(container.textContent).toContain('未対応');
     expect(container.textContent).toContain('プラグインコードの実行は行いません');
   });
+
+  it('uses OK/キャンセル/ヘルプ without 適用(A), independent checkboxes on tabbar, bEnableExtEol/copy/paste on edit, and v2.4.3 stats on keyword', () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    const base = makeSettings();
+
+    const { rerender, container } = render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="tabbar"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    // 本家 v2.4.3 準拠: 適用(A) ボタンなし
+    expect(screen.queryByRole('button', { name: '適用(A)' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'キャンセル' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'ヘルプ(H)' })).toBeTruthy();
+
+    // タブバー: 2項目とも独立チェックボックス（ラジオボタンではない）
+    const retainCb = screen.getByLabelText(/最後のファイルを閉じたとき/) as HTMLInputElement;
+    const closeOnlyCb = screen.getByLabelText(/ウィンドウの閉じるボタンは現在のファイルのみ閉じる/) as HTMLInputElement;
+    expect(retainCb.type).toBe('checkbox');
+    expect(closeOnlyCb.type).toBe('checkbox');
+    expect(retainCb.checked).toBe(true);
+    expect(closeOnlyCb.checked).toBe(false);
+    fireEvent.click(closeOnlyCb);
+    expect(retainCb.checked).toBe(true);
+    expect(closeOnlyCb.checked).toBe(true);
+
+    // キャンセル時は保存されない
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    // 編集タブ: 選択なしコピー / 改行コード変換貼付 / 拡張改行コード NEL,PS,LS
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="edit"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    const extEolCb = screen.getByLabelText(/改行コードNEL, PS, LSを有効にする/) as HTMLInputElement;
+    expect(extEolCb.checked).toBe(false);
+    expect((screen.getByLabelText(/選択なしでコピーを可能にする/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText(/改行コードを変換して貼り付ける/) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(extEolCb);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].edit.enableExtEol).toBe(true);
+
+    // 強調キーワードタブ: 最大 63 文字・登録数・空き個数表示
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="keyword"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+    expect(container.textContent).toMatch(/\(最大 63 文字, 登録数 \d+, 空き \d+ 個\)/);
+  });
 });

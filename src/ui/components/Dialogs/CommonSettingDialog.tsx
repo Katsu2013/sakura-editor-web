@@ -1145,8 +1145,8 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
               })}
             </div>
 
-            {/* タブページ内容 (最小高350px) */}
-            <div className="win32-tab-page" style={{ minHeight: '350px', maxHeight: '420px', overflowY: 'auto' }}>
+            {/* タブページ内容 (非アクティブ時(2) 等が切れないよう十分な高さを確保) */}
+            <div className="win32-tab-page" style={{ minHeight: '380px', maxHeight: 'min(540px, calc(100vh - 180px))', overflowY: 'auto' }}>
 
               {/* ==================== 1. 全般 タブ (Screenshot 1 準拠) ==================== */}
               {activeTab === 'general' && (
@@ -2167,23 +2167,21 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                             })
                           }
                         />
-                        <span style={{ marginLeft: '6px' }}>ウィンドウをまとめてグループ化する(U)</span>
+                        <span style={{ marginLeft: '6px' }}>ウィンドウをまとめてグループ化する(B)</span>
                       </label>
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginLeft: '20px' }}>
                         <label style={{ display: 'flex', alignItems: 'center' }}>
                           <input
-                            type="radio"
-                            name="retainMode"
+                            type="checkbox"
                             checked={data.tabbar.retainEmptyWindow}
                             disabled={!data.tabbar.groupMultiWin}
-                            onChange={() =>
+                            onChange={(e) =>
                               setData({
                                 ...data,
                                 tabbar: {
                                   ...data.tabbar,
-                                  retainEmptyWindow: true,
-                                  closeOnlyCurrent: false,
+                                  retainEmptyWindow: e.target.checked,
                                 },
                               })
                             }
@@ -2192,17 +2190,15 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         </label>
                         <label style={{ display: 'flex', alignItems: 'center' }}>
                           <input
-                            type="radio"
-                            name="retainMode"
+                            type="checkbox"
                             checked={data.tabbar.closeOnlyCurrent}
                             disabled={!data.tabbar.groupMultiWin}
-                            onChange={() =>
+                            onChange={(e) =>
                               setData({
                                 ...data,
                                 tabbar: {
                                   ...data.tabbar,
-                                  retainEmptyWindow: false,
-                                  closeOnlyCurrent: true,
+                                  closeOnlyCurrent: e.target.checked,
                                 },
                               })
                             }
@@ -3737,7 +3733,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', fontSize: '11px', flexWrap: 'wrap', gap: '4px' }}>
                         <span style={{ color: '#555555' }}>
-                          (最大 100 文字, 登録数 {activeSet.keywords.length} / 10000 個)
+                          (最大 63 文字, 登録数 {activeSet.keywords.length}, 空き {Math.max(0, 7150 - activeSet.keywords.length)} 個)
                         </span>
                         <div style={{ display: 'flex', gap: '4px' }}>
                           <input
@@ -4279,6 +4275,42 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                   </fieldset>
 
                   <fieldset className="win32-groupbox">
+                    <legend>コピー & 貼り付け / 拡張改行コード</legend>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.edit.copyLineWhenNoSelection ?? true}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, copyLineWhenNoSelection: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>選択なしでコピーを可能にする(E)</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.edit.convertEolOnPaste ?? false}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, convertEolOnPaste: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>改行コードを変換して貼り付ける(P)</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.edit.enableExtEol ?? false}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, enableExtEol: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>改行コードNEL, PS, LSを有効にする(O)</span>
+                      </label>
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="win32-groupbox">
                     <legend>元に戻す (Undo) & 変更行マーク</legend>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       <label style={{ display: 'flex', alignItems: 'center' }}>
@@ -4391,7 +4423,7 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
               )}
             </div>
 
-            {/* OK / キャンセル / 適用 / ヘルプ */}
+            {/* OK / キャンセル / ヘルプ（本家 v2.4.3 準拠: 適用ボタンはなし） */}
             <div style={{ display: 'flex', gap: '6px' }}>
               <button
                 type="button"
@@ -4405,16 +4437,6 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
               </button>
               <button type="button" className="sakura-dialog-btn" onClick={onClose}>
                 キャンセル
-              </button>
-              <button
-                type="button"
-                className="sakura-dialog-btn"
-                onClick={() => {
-                  onSave(data);
-                  alert('共通設定を適用しました。');
-                }}
-              >
-                適用(A)
               </button>
               <button
                 type="button"
