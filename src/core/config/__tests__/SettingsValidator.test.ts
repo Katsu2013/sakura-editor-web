@@ -164,4 +164,36 @@ describe('SettingsValidator', () => {
     expect(res.macros[0].autoExecOnSave).toBe(true);
     expect(res.macros[1].autoExecOnSave).toBeUndefined();
   });
+
+  it('preserves local editorConfig safely and strips editorConfig from untrusted external imports', () => {
+    const local = sanitizeCommonSettings({
+      file: {
+        editorConfig: {
+          enabled: true,
+          content: '[*]\nindent_size = 2\n',
+          fileName: '.editorconfig',
+        },
+      },
+    });
+    expect(local.file.editorConfig).toEqual({
+      enabled: true,
+      content: '[*]\nindent_size = 2\n',
+      fileName: '.editorconfig',
+    });
+
+    const imported = validateCommonSettingsImport({
+      file: {
+        defaultEncoding: 'UTF-8',
+        editorConfig: {
+          enabled: true,
+          content: '[*]\ntrim_trailing_whitespace = true\n',
+          fileName: '.editorconfig',
+        },
+      },
+    });
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.settings.file.editorConfig).toBeUndefined();
+    }
+  });
 });

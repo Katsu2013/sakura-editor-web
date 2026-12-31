@@ -65,6 +65,13 @@ import {
   sanitizeTypeSettingsList,
 } from './core/config/SettingsValidator';
 import {
+  applyEditorConfigOnSave,
+  editorConfigCharsetToEncoding,
+  editorConfigEolToLineEnding,
+  parseEditorConfig,
+  resolveEditorConfig,
+} from './core/config/EditorConfig';
+import {
   checkConfigFileSize,
   confirmEditorFileSize,
   confirmSaveAsBackupBeforePicker,
@@ -307,6 +314,8 @@ interface TabDoc {
   groupId?: number;
   /** タブ個別の折り返し一時上書き（設定メニューからの変更を共有タイプ設定へ波及させない） */
   wrapConfigOverride?: Partial<WrapConfig>;
+  /** Web版拡張: EditorConfig によるタブ単位のソフトタブ上書き（手動変更を優先し再上書きしない） */
+  insertSpacesForTabOverride?: boolean;
 }
 
 const SAMPLE_TEXT = `【Sakura Editor Web（非公式Webクローン）へようこそ】🌸
@@ -882,15 +891,81 @@ export const App: React.FC = () => {
     return typeSettingsList.find((t) => t.id === activeTypeId) || typeSettingsList[0];
   }, [typeSettingsList, activeTypeId]);
   const activeTypeSetting = useMemo(() => {
-    if (!currentDoc.wrapConfigOverride) return baseActiveTypeSetting;
+    if (!currentDoc.wrapConfigOverride && currentDoc.insertSpacesForTabOverride === undefined) {
+      return baseActiveTypeSetting;
+    }
     return {
       ...baseActiveTypeSetting,
-      wrapConfig: {
-        ...baseActiveTypeSetting.wrapConfig,
-        ...currentDoc.wrapConfigOverride,
-      },
+      ...(currentDoc.insertSpacesForTabOverride !== undefined
+        ? { insertSpacesForTab: currentDoc.insertSpacesForTabOverride }
+        : {}),
+      ...(currentDoc.wrapConfigOverride
+        ? {
+            wrapConfig: {
+              ...baseActiveTypeSetting.wrapConfig,
+              ...currentDoc.wrapConfigOverride,
+            },
+          }
+        : {}),
     };
-  }, [baseActiveTypeSetting, currentDoc.wrapConfigOverride]);
+  }, [baseActiveTypeSetting, currentDoc.wrapConfigOverride, currentDoc.insertSpacesForTabOverride]);
+
+  const parsedEditorConfig = useMemo(() => {
+    const ec = commonSettings.file.editorConfig;
+    if (!ec?.enabled || !ec.content) return null;
+    return parseEditorConfig(ec.content);
+  }, [commonSettings.file.editorConfig]);
+
+  // ファイルオープン時のみ EditorConfig を初期適用する（手動変更後は黙って上書きし続けない）
+  const applyEditorConfigToNewDoc = useCallback(
+    (doc: TabDoc): TabDoc => {
+      if (!parsedEditorConfig) return doc;
+      const resolved = resolveEditorConfig(parsedEditorConfig, doc.title);
+      let nextEncoding = doc.encoding;
+      let nextHasBom = doc.hasBom;
+      let nextLineEnding = doc.lineEnding;
+      let nextWrapOverride = doc.wrapConfigOverride ? { ...doc.wrapConfigOverride } : undefined;
+      let nextInsertSpaces = doc.insertSpacesForTabOverride;
+
+      if (resolved.charset) {
+        nextEncoding = editorConfigCharsetToEncoding(resolved.charset);
+        nextHasBom =
+          resolved.charset === 'utf-8-bom' ||
+          resolved.charset === 'utf-16le' ||
+          resolved.charset === 'utf-16be';
+      }
+      if (resolved.endOfLine) {
+        nextLineEnding = editorConfigEolToLineEnding(resolved.endOfLine);
+        doc.buffer.setDefaultLineEnding(nextLineEnding);
+      }
+      if (resolved.indentStyle === 'tab') {
+        nextInsertSpaces = false;
+      } else if (resolved.indentStyle === 'space') {
+        nextInsertSpaces = true;
+      }
+      if (resolved.tabWidth !== undefined) {
+        nextWrapOverride = { ...nextWrapOverride, tabSize: resolved.tabWidth };
+      }
+      if (resolved.maxLineLength === 'off') {
+        nextWrapOverride = { ...nextWrapOverride, wrapMode: 'none' };
+      } else if (typeof resolved.maxLineLength === 'number') {
+        nextWrapOverride = {
+          ...nextWrapOverride,
+          wrapMode: 'column',
+          wrapColumn: Math.max(10, Math.min(10240, resolved.maxLineLength)),
+        };
+      }
+      return {
+        ...doc,
+        encoding: nextEncoding,
+        hasBom: nextHasBom,
+        lineEnding: nextLineEnding,
+        wrapConfigOverride: nextWrapOverride,
+        insertSpacesForTabOverride: nextInsertSpaces,
+      };
+    },
+    [parsedEditorConfig]
+  );
 
   // P19: 4分割表示時に全ペインで構文ルールおよび構文状態トラッカーを共有し重複構築・重複スキャンを防止
   const sharedSyntaxRule = useMemo(
@@ -2321,7 +2396,7 @@ export const App: React.FC = () => {
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding]);
+  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc]);
 
   // 全ダイアログのタイトルバードラッグ移動・Alt+アクセスキーサポートを有効化
   useEffect(() => installDialogDragSupport(), []);
@@ -2769,9 +2844,16 @@ export const App: React.FC = () => {
       const snapshotVersion = snapshotBuffer.getVersion();
 
       // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
-      const textToSave = explicitLineEnding
+      const rawTextToSave = explicitLineEnding
         ? snapshotBuffer.getText(explicitLineEnding)
         : snapshotBuffer.getText();
+      // 保存時処理順: 保存時自動実行マクロ -> EditorConfig (trim_trailing_whitespace -> insert_final_newline) -> 欠落検知
+      const ecSaveProps = parsedEditorConfig
+        ? resolveEditorConfig(parsedEditorConfig, resolvedSaveFileName)
+        : null;
+      const textToSave = ecSaveProps
+        ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
+        : rawTextToSave;
 
       // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字を事前検知して警告
       await CharEncoding.ensureLoaded();
@@ -3143,7 +3225,7 @@ export const App: React.FC = () => {
           undoManager: new UndoManager(maxUndoRef.current || 100, decoded.text),
           typeSettingId: detectedTypeId,
         };
-        addOrReplaceTab(newDoc);
+        addOrReplaceTab(applyEditorConfigToNewDoc(newDoc));
         addRecentFile(file.name, fileHandle);
       } else {
         const input = document.createElement('input');
@@ -3178,7 +3260,7 @@ export const App: React.FC = () => {
             undoManager: new UndoManager(maxUndoRef.current || 100, decoded.text),
             typeSettingId: detectedTypeId,
           };
-          addOrReplaceTab(newDoc);
+          addOrReplaceTab(applyEditorConfigToNewDoc(newDoc));
           addRecentFile(file.name);
         };
         input.click();
@@ -3186,7 +3268,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       if (err.name !== 'AbortError') console.error(err);
     }
-  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding]);
+  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc]);
 
   // S03: ファイルハンドルから最新バイトを安全に読み取る共通ヘルパー（読み取り失敗時は null を返し本文を壊さない）
   const readSourceBytesForDoc = useCallback(async (doc: TabDoc): Promise<Uint8Array | null> => {
@@ -3295,7 +3377,7 @@ export const App: React.FC = () => {
             undoManager: new UndoManager(maxUndoRef.current || 100, decoded.text),
             typeSettingId: detectedTypeId,
           };
-          addOrReplaceTab(newDoc);
+          addOrReplaceTab(applyEditorConfigToNewDoc(newDoc));
           addRecentFile(file.name, handle);
           return;
         }
@@ -3305,7 +3387,7 @@ export const App: React.FC = () => {
     }
 
     handleOpen();
-  }, [tabs, detectTypeFromFilename, addRecentFile, handleOpen, addOrReplaceTab, commonSettings.file.defaultEncoding]);
+  }, [tabs, detectTypeFromFilename, addRecentFile, handleOpen, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc]);
 
   // C38: タブ閉鎖後に SaveAsDialog 経由で保存完了した際の後処理コールバック保持
   const pendingAfterSaveAsRef = useRef<(() => void) | null>(null);

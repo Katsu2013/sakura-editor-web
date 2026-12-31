@@ -125,6 +125,12 @@ export interface CommonSettingsModel {
     autoReloadModified: boolean;
     openDialogOnCloseOpen: boolean;
     dropOpenNewWindow: boolean;
+    /** Web版拡張: 明示登録された .editorconfig の保持内容（外部設定インポート経由では自動有効化しない） */
+    editorConfig?: {
+      enabled: boolean;
+      content: string;
+      fileName?: string;
+    };
   };
 
   // 7. ファイル名表示 (Fname)

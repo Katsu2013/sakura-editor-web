@@ -411,6 +411,17 @@ export function sanitizeCommonSettings(
       autoReloadModified: asBool(f.autoReloadModified, def.file.autoReloadModified),
       openDialogOnCloseOpen: asBool(f.openDialogOnCloseOpen, def.file.openDialogOnCloseOpen),
       dropOpenNewWindow: asBool(f.dropOpenNewWindow, def.file.dropOpenNewWindow),
+      ...(isPlainObject(f.editorConfig) && !options?.stripMacros
+        ? {
+            editorConfig: {
+              enabled: asBool(f.editorConfig.enabled, false),
+              content: asString(f.editorConfig.content, '', 65_536),
+              ...(typeof f.editorConfig.fileName === 'string'
+                ? { fileName: asString(f.editorConfig.fileName, '', 255) }
+                : {}),
+            },
+          }
+        : {}),
     },
     fname: {
       titleDisplayMode: asEnum(

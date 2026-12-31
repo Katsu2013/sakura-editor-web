@@ -2568,6 +2568,85 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                       </label>
                     </div>
                   </fieldset>
+
+                  <fieldset className="win32-groupbox">
+                    <legend>EditorConfig (Web版拡張)</legend>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(data.file.editorConfig?.enabled)}
+                            onChange={(e) =>
+                              setData({
+                                ...data,
+                                file: {
+                                  ...data.file,
+                                  editorConfig: {
+                                    enabled: e.target.checked,
+                                    content: data.file.editorConfig?.content ?? '',
+                                    fileName: data.file.editorConfig?.fileName,
+                                  },
+                                },
+                              })
+                            }
+                          />
+                          <span style={{ marginLeft: '4px' }}>EditorConfig を有効にする</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          onClick={async () => {
+                            const res = await PlatformService.pickFile({
+                              accept: '.editorconfig,text/plain',
+                              title: '.editorconfig ファイルを選択',
+                            });
+                            if (!res) return;
+                            if (res.content.length > 65_536) {
+                              alert('.editorconfig のサイズ上限（64 KB）を超えているため読み込めませんでした。');
+                              return;
+                            }
+                            setData({
+                              ...data,
+                              file: {
+                                ...data.file,
+                                editorConfig: {
+                                  enabled: true,
+                                  content: res.content,
+                                  fileName: res.name,
+                                },
+                              },
+                            });
+                          }}
+                        >
+                          .editorconfig を選択...
+                        </button>
+                        <button
+                          type="button"
+                          className="sakura-dialog-btn"
+                          disabled={!data.file.editorConfig?.content && !data.file.editorConfig?.enabled}
+                          onClick={() =>
+                            setData({
+                              ...data,
+                              file: {
+                                ...data.file,
+                                editorConfig: { enabled: false, content: '', fileName: undefined },
+                              },
+                            })
+                          }
+                        >
+                          解除 / クリア
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '10px', color: '#555' }}>
+                        登録状態:{' '}
+                        {data.file.editorConfig?.content
+                          ? `${data.file.editorConfig.fileName || '.editorconfig'}（${data.file.editorConfig.content.length} 文字）`
+                          : '未登録'}
+                        　※優先順位: 手動変更 ＞ EditorConfig ＞ タイプ別設定 ＞ 共通設定。保存時は「保存時自動実行マクロ → trim_trailing_whitespace → insert_final_newline → 欠落検知」の順で適用されます。
+                      </div>
+                    </div>
+                  </fieldset>
                 </div>
               )}
 
