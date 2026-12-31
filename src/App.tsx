@@ -5016,6 +5016,26 @@ export const App: React.FC = () => {
         case 'PrevGroup':
           handleSwitchGroup('prev');
           break;
+        case 'Complete':
+          window.dispatchEvent(new Event('sakura-trigger-word-complete'));
+          break;
+        case 'TileWinV':
+          setSplitMode('vertical');
+          showStatusNotification('上下分割表示に切り替えました（単一ウィンドウSPA代替）。');
+          break;
+        case 'TileWinH':
+          setSplitMode('horizontal');
+          showStatusNotification('左右分割表示に切り替えました（単一ウィンドウSPA代替）。');
+          break;
+        case 'CopyTag': {
+          const tagText = `${currentDoc.title}(${activeCursor.line + 1},${activeCursor.column + 1})`;
+          navigator.clipboard?.writeText(tagText).catch(() => {});
+          showStatusNotification(`タグ位置「${tagText}」をクリップボードにコピーしました（ファイル名のみ・OSフルパス非公開）。`);
+          break;
+        }
+        case 'TagMake':
+          handleCreateTagsFile();
+          break;
         case 'SelectCountMode': {
           const curMode = commonSettings.statusbar.selectCountMode ?? 'char';
           const nextMode = resolveSelectCountMode(curMode, action.mode);

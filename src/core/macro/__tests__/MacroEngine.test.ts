@@ -3348,4 +3348,35 @@ describe('MacroEngine Batch 4 API expansion (16 BoxSel + 4 query APIs)', () => {
     );
     expect(actions).toEqual([{ type: 'NextGroup' }, { type: 'PrevGroup' }]);
   });
+
+  it('dispatches Complete, TileWinV, TileWinH, CopyTag, and TagMake via MacroEngine mode actions', () => {
+    const actions: unknown[] = [];
+    const buf = new (class {
+      text = 'hello';
+      getLineCount() { return 1; }
+      getLine() { return this.text; }
+      getText() { return this.text; }
+      getLineEnding() { return 'CRLF' as const; }
+      isLineModified() { return false; }
+      getVersion() { return 1; }
+    })();
+    const ops = [
+      { type: 'Complete' as const },
+      { type: 'TileWinV' as const },
+      { type: 'TileWinH' as const },
+      { type: 'CopyTag' as const },
+      { type: 'TagMake' as const },
+    ];
+    replayMacroOps(ops, {
+      buffer: buf as unknown as import('../../buffer/TextBuffer').TextBuffer,
+      cursor: { line: 0, column: 0 },
+      selection: null,
+      bookmarkManager: { getBookmarkedLines: () => [] } as unknown as import('../../navigation/BookmarkManager').BookmarkManager,
+      setCursor: () => {},
+      setSelection: () => {},
+      triggerChange: () => {},
+      onModeAction: (a) => actions.push(a),
+    });
+    expect(actions).toEqual(ops);
+  });
 });

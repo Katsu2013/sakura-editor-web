@@ -125,7 +125,12 @@ export type MacroModeAction =
   | { type: 'RMenu' }
   | { type: 'SelectCountMode'; mode: number }
   | { type: 'NextGroup' }
-  | { type: 'PrevGroup' };
+  | { type: 'PrevGroup' }
+  | { type: 'Complete' }
+  | { type: 'TileWinV' }
+  | { type: 'TileWinH' }
+  | { type: 'CopyTag' }
+  | { type: 'TagMake' };
 
 export type MacroCodeCnvType =
   | 'AutoToSJIS'
@@ -477,6 +482,11 @@ export type MacroOp =
   | { type: 'SelectCountMode'; mode: number }
   | { type: 'NextGroup' }
   | { type: 'PrevGroup' }
+  | { type: 'Complete' }
+  | { type: 'TileWinV' }
+  | { type: 'TileWinH' }
+  | { type: 'CopyTag' }
+  | { type: 'TagMake' }
   | { type: 'AutoToSJIS' }
   | { type: 'JIStoSJIS' }
   | { type: 'EUCtoSJIS' }
@@ -755,6 +765,11 @@ const ZERO_OR_OPT_ARG_COMMANDS = new Set<string>([
   'RMenu',
   'NextGroup',
   'PrevGroup',
+  'Complete',
+  'TileWinV',
+  'TileWinH',
+  'CopyTag',
+  'TagMake',
   'AutoToSJIS',
   'JIStoSJIS',
   'EUCtoSJIS',
@@ -2522,6 +2537,11 @@ export function replayMacroOps(ops: MacroOp[], context: MacroContext): void {
       case 'RMenu':
       case 'NextGroup':
       case 'PrevGroup':
+      case 'Complete':
+      case 'TileWinV':
+      case 'TileWinH':
+      case 'CopyTag':
+      case 'TagMake':
       case 'SelectCountMode': {
         context.onModeAction?.(op);
         break;
@@ -4877,6 +4897,21 @@ export function buildMacroWorkerSource(): string {
       PrevGroup: function () {
         pushOp({ type: 'PrevGroup' });
       },
+      Complete: function () {
+        pushOp({ type: 'Complete' });
+      },
+      TileWinV: function () {
+        pushOp({ type: 'TileWinV' });
+      },
+      TileWinH: function () {
+        pushOp({ type: 'TileWinH' });
+      },
+      CopyTag: function () {
+        pushOp({ type: 'CopyTag' });
+      },
+      TagMake: function () {
+        pushOp({ type: 'TagMake' });
+      },
       SelectCountMode: function (mode) {
         pushOp({
           type: 'SelectCountMode',
@@ -5597,7 +5632,7 @@ export function buildMacroWorkerSource(): string {
     'ChgmodINS', 'ChgCharSet', 'ChgmodEOL', 'TypeList', 'ChangeType',
     'OptionType', 'OptionCommon', 'OptionFavorite', 'SelectFont', 'SetFontSize',
     'WrapWindowWidth', 'TextWrapMethod', 'SetMsgQuoteStr', 'ToggleKeyHelpSearch',
-    'CommandList', 'About', 'CtrlCodeDialog', 'WindowList', 'RMenu', 'SelectCountMode', 'NextGroup', 'PrevGroup',
+    'CommandList', 'About', 'CtrlCodeDialog', 'WindowList', 'RMenu', 'SelectCountMode', 'NextGroup', 'PrevGroup', 'Complete', 'TileWinV', 'TileWinH', 'CopyTag', 'TagMake',
     'AutoToSJIS', 'JIStoSJIS', 'EUCtoSJIS', 'CodeCnvUNICODEtoSJIS', 'CodeCnvUNICODEBEtoSJIS',
     'UTF8toSJIS', 'SJIStoJIS', 'SJIStoEUC', 'SJIStoUTF8',
     'Base64Decode', 'Uudecode', 'CtrlCode',
