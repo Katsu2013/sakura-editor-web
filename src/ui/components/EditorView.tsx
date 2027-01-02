@@ -29,7 +29,7 @@ import {
   PropertyIcon,
   WordCompleteIcon,
 } from './Icons/SakuraIcons';
-import { WordCompletionPopup, type CompletionCandidate } from './WordCompletionPopup';
+import { WordCompletionPopup, type CompletionCandidate, type CompletionDecideKeys } from './WordCompletionPopup';
 
 interface EditorViewProps {
   buffer: TextBuffer;
@@ -49,6 +49,12 @@ interface EditorViewProps {
   enableUnselectedLineCopy?: boolean;
   copyUnselectedVisualLine?: boolean;
   preservePastedLineEndings?: boolean;
+  addCrlfOnWrapCopy?: boolean;
+  unselectAfterCopy?: boolean;
+  enableLineModePaste?: boolean;
+  clickableUrl?: boolean;
+  overWriteBoxDelete?: boolean;
+  compDecideKeys?: CompletionDecideKeys;
   onBookmarksEdited?: (startLine: number, removedCount: number, insertedCount: number) => void;
   /** §5.1.2: アクティブペイン通知 */
   onPaneFocus?: () => void;
@@ -229,6 +235,12 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   enableUnselectedLineCopy = true,
   copyUnselectedVisualLine = true,
   preservePastedLineEndings = false,
+  addCrlfOnWrapCopy = false,
+  unselectAfterCopy = false,
+  enableLineModePaste = true,
+  clickableUrl = true,
+  overWriteBoxDelete = false,
+  compDecideKeys,
   onBookmarksEdited,
   onPaneFocus,
   isActivePane,
@@ -1130,14 +1142,34 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
   const enableUnselectedLineCopyRef = useRef(enableUnselectedLineCopy);
   const copyUnselectedVisualLineRef = useRef(copyUnselectedVisualLine);
   const preservePastedLineEndingsRef = useRef(preservePastedLineEndings);
+  const addCrlfOnWrapCopyRef = useRef(addCrlfOnWrapCopy);
+  const unselectAfterCopyRef = useRef(unselectAfterCopy);
+  const enableLineModePasteRef = useRef(enableLineModePaste);
+  const clickableUrlRef = useRef(clickableUrl);
+  const overWriteBoxDeleteRef = useRef(overWriteBoxDelete);
   const onBookmarksEditedRef = useRef(onBookmarksEdited);
 
   useEffect(() => {
     enableUnselectedLineCopyRef.current = enableUnselectedLineCopy;
     copyUnselectedVisualLineRef.current = copyUnselectedVisualLine;
     preservePastedLineEndingsRef.current = preservePastedLineEndings;
+    addCrlfOnWrapCopyRef.current = addCrlfOnWrapCopy;
+    unselectAfterCopyRef.current = unselectAfterCopy;
+    enableLineModePasteRef.current = enableLineModePaste;
+    clickableUrlRef.current = clickableUrl;
+    overWriteBoxDeleteRef.current = overWriteBoxDelete;
     onBookmarksEditedRef.current = onBookmarksEdited;
-  }, [enableUnselectedLineCopy, copyUnselectedVisualLine, preservePastedLineEndings, onBookmarksEdited]);
+  }, [
+    enableUnselectedLineCopy,
+    copyUnselectedVisualLine,
+    preservePastedLineEndings,
+    addCrlfOnWrapCopy,
+    unselectAfterCopy,
+    enableLineModePaste,
+    clickableUrl,
+    overWriteBoxDelete,
+    onBookmarksEdited,
+  ]);
 
   // C03: アクティブペインの LineMap を使った折り返し付きコピー / C05: アクティブペイン矩形貼り付け
   useEffect(() => {
@@ -1259,9 +1291,11 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       if (curSelection) {
         if (curSelection.isBoxSelect && curSelection.boxStartCol !== undefined && curSelection.boxEndCol !== undefined) {
           const tabSize = settingsRef.current.wrapConfig?.tabSize || 4;
-          curBuffer.deleteBox(curSelection.start.line, curSelection.end.line, curSelection.boxStartCol, curSelection.boxEndCol, tabSize);
           const sLine = Math.min(curSelection.start.line, curSelection.end.line);
           const sVCol = Math.min(curSelection.boxStartCol, curSelection.boxEndCol);
+          if (!isOverstrikeRef.current || overWriteBoxDeleteRef.current) {
+            curBuffer.deleteBox(curSelection.start.line, curSelection.end.line, curSelection.boxStartCol, curSelection.boxEndCol, tabSize);
+          }
           insertPos = {
             line: sLine,
             column: TextBuffer.visualColToInsertIndex(curBuffer.getLine(sLine), sVCol, tabSize).index,
@@ -1644,7 +1678,38 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
       const tabSize = settingsRef.current.wrapConfig?.tabSize || 4;
       let textToCopy: string;
       if (curSelection) {
-        textToCopy = curBuffer.getTextInRange(curSelection, tabSize);
+        if (addCrlfOnWrapCopyRef.current && !curSelection.isBoxSelect && settingsRef.current.wrapConfig?.wrapMode === 'column' && settingsRef.current.wrapConfig.wrapColumn > 0) {
+          const layoutEng = new LayoutEngine(settingsRef.current.wrapConfig);
+          const startL = Math.min(curSelection.start.line, curSelection.end.line);
+          const endL = Math.max(curSelection.start.line, curSelection.end.line);
+          const normStart = curSelection.start.line < curSelection.end.line || (curSelection.start.line === curSelection.end.line && curSelection.start.column <= curSelection.end.column)
+            ? curSelection.start
+            : curSelection.end;
+          const normEnd = normStart === curSelection.start ? curSelection.end : curSelection.start;
+          const wrappedParts: string[] = [];
+          for (let li = startL; li <= endL; li++) {
+            const lineText = curBuffer.getLine(li);
+            const eol = lineEndingToString(curBuffer.getLineEnding(li));
+            const sCol = li === startL ? normStart.column : 0;
+            const eCol = li === endL ? normEnd.column : lineText.length;
+            const spans = layoutEng.layoutLogicalLine(li, lineText);
+            if (spans.length <= 1) {
+              wrappedParts.push(lineText.slice(sCol, eCol));
+            } else {
+              const subChunks: string[] = [];
+              for (const sp of spans) {
+                const cs = Math.max(sCol, sp.startCharIndex);
+                const ce = Math.min(eCol, sp.endCharIndex);
+                if (ce > cs) subChunks.push(lineText.slice(cs, ce));
+              }
+              wrappedParts.push(subChunks.join(eol));
+            }
+            if (li < endL) wrappedParts.push(eol);
+          }
+          textToCopy = wrappedParts.join('');
+        } else {
+          textToCopy = curBuffer.getTextInRange(curSelection, tabSize);
+        }
       } else {
         // C04: 未選択時コピー（無効設定時はコピーしない。標準設定はカーソル位置の表示行／折り返しなし時は論理行）
         if (!enableUnselectedLineCopyRef.current) return;
@@ -1666,6 +1731,9 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
         }
       }
       navigator.clipboard.writeText(textToCopy).catch(() => {});
+      if (curSelection && unselectAfterCopyRef.current) {
+        onSelectionChange(null);
+      }
       onRecordMacroCommandRef.current?.('S_Copy(0);');
     },
     onCut: () => {
@@ -1753,6 +1821,8 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
             const res = curBuffer.deleteRange(curSelection);
             targetPos = res.newPos;
           }
+        } else if (enableLineModePasteRef.current && /(?:\r\n|\n|\r)$/.test(text)) {
+          targetPos = { line: curCursor.line, column: 0 };
         }
         const newPos = curBuffer.insert(targetPos, text, preservePastedLineEndingsRef.current);
         const afterLines = curBuffer.getLineCount();
@@ -2408,7 +2478,7 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
     }
 
     // Ctrl + クリックで URL / メールアドレスを開く (C35: exec で同一行重複 URL の実インデックスを使用 + noopener)
-    if (e.ctrlKey) {
+    if (e.ctrlKey && clickableUrlRef.current) {
       const lineText = buffer.getLine(finalPos.line);
       const urlRegex = /(https?:\/\/[^\s"'<>\u3000\uff08\uff09()]+|mailto:[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g;
       let m: RegExpExecArray | null;
@@ -3374,6 +3444,7 @@ export const EditorView: React.FC<EditorViewProps> = React.memo(({
         anchorPos={completionAnchor}
         prefix={completionPrefix}
         candidates={completionCandidates}
+        decideKeys={compDecideKeys}
       />
     </div>
   );

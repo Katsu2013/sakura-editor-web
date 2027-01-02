@@ -2563,6 +2563,62 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         />
                         <span style={{ marginLeft: '4px' }}>アクティブ化時に外部でのファイル更新を監視する</span>
                       </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.file.saveWithoutChange !== false}
+                          onChange={(e) =>
+                            setData({ ...data, file: { ...data.file, saveWithoutChange: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '4px' }}>無変更でも上書きする(S)</span>
+                      </label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                        <label style={{ display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(data.file.dropOpenClose)}
+                            onChange={(e) =>
+                              setData({ ...data, file: { ...data.file, dropOpenClose: e.target.checked } })
+                            }
+                          />
+                          <span style={{ marginLeft: '4px' }}>ファイルのドロップは「閉じて開く」にする(L)</span>
+                        </label>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span>ドロップ最大:</span>
+                          <Win32SpinInput
+                            value={data.file.dropFileMax ?? 8}
+                            min={1}
+                            max={50}
+                            onChange={(val) =>
+                              setData({ ...data, file: { ...data.file, dropFileMax: val } })
+                            }
+                          />
+                          <span>個</span>
+                        </label>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <label style={{ display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={data.file.warnLargeFile !== false}
+                            onChange={(e) =>
+                              setData({ ...data, file: { ...data.file, warnLargeFile: e.target.checked } })
+                            }
+                          />
+                          <span style={{ marginLeft: '4px' }}>開こうとしたファイルが大きい場合に警告する(T)</span>
+                        </label>
+                        <Win32SpinInput
+                          value={data.file.largeFileWarningMb ?? 10}
+                          min={1}
+                          max={20}
+                          disabled={data.file.warnLargeFile === false}
+                          onChange={(val) =>
+                            setData({ ...data, file: { ...data.file, largeFileWarningMb: val } })
+                          }
+                        />
+                        <span>MB から</span>
+                      </div>
                     </div>
                   </fieldset>
 
@@ -3885,6 +3941,43 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         </label>
                       </div>
 
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginLeft: '20px', fontSize: '11px' }}>
+                        <span>候補決定キー:</span>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                          <input
+                            type="checkbox"
+                            checked={data.helper.compDecideEnter !== false}
+                            disabled={!data.helper.useCompletion}
+                            onChange={(e) =>
+                              setData({ ...data, helper: { ...data.helper, compDecideEnter: e.target.checked } })
+                            }
+                          />
+                          <span>Enter</span>
+                        </label>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(data.helper.compDecideTab)}
+                            disabled={!data.helper.useCompletion}
+                            onChange={(e) =>
+                              setData({ ...data, helper: { ...data.helper, compDecideTab: e.target.checked } })
+                            }
+                          />
+                          <span>Tab</span>
+                        </label>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                          <input
+                            type="checkbox"
+                            checked={data.helper.compDecideRight !== false}
+                            disabled={!data.helper.useCompletion}
+                            onChange={(e) =>
+                              setData({ ...data, helper: { ...data.helper, compDecideRight: e.target.checked } })
+                            }
+                          />
+                          <span>→(R)</span>
+                        </label>
+                      </div>
+
                       <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr 60px', gap: '6px', alignItems: 'center', marginLeft: '20px' }}>
                         <span>単語ファイル(W):</span>
                         <input
@@ -4418,6 +4511,59 @@ export const CommonSettingDialog: React.FC<CommonSettingDialogProps> = ({
                         />
                         <span style={{ marginLeft: '6px' }}>改行コードNEL, PS, LSを有効にする(O)</span>
                       </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(data.edit.addCrlfOnWrapCopy)}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, addCrlfOnWrapCopy: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>折り返し行に改行を付けてコピー(C)</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(data.edit.unselectAfterCopy)}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, unselectAfterCopy: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>コピーしたら選択解除(R)</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.edit.enableLineModePaste !== false}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, enableLineModePaste: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>ラインモード貼り付けを可能にする(L)</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={data.edit.clickableUrl !== false}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, clickableUrl: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>クリックで URL を選択/開く（Ctrl+クリック）</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(data.edit.overWriteBoxDelete)}
+                          onChange={(e) =>
+                            setData({ ...data, edit: { ...data.edit, overWriteBoxDelete: e.target.checked } })
+                          }
+                        />
+                        <span style={{ marginLeft: '6px' }}>矩形入力で選択範囲を削除する(G)</span>
+                      </label>
+                      <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px', background: '#f8fafc', border: '1px solid #cbd5e1', padding: '4px 6px' }}>
+                        ※改行コードは上書きモードでも常に保護されます。Vista スタイルのファイルダイアログ・ファイルダイアログ初期位置・文字幅に合わせてスペースを詰める(F)はブラウザ制約により未対応です。
+                      </div>
                     </div>
                   </fieldset>
 

@@ -5,6 +5,12 @@ export interface CompletionCandidate {
   isKeyword: boolean;
 }
 
+export interface CompletionDecideKeys {
+  enter?: boolean;
+  tab?: boolean;
+  right?: boolean;
+}
+
 interface WordCompletionPopupProps {
   isOpen: boolean;
   onClose: () => void;
@@ -12,6 +18,7 @@ interface WordCompletionPopupProps {
   anchorPos: { x: number; y: number };
   prefix: string;
   candidates: CompletionCandidate[];
+  decideKeys?: CompletionDecideKeys;
 }
 
 export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
@@ -21,7 +28,11 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
   anchorPos,
   prefix,
   candidates,
+  decideKeys,
 }) => {
+  const allowEnter = decideKeys?.enter !== false;
+  const allowTab = decideKeys?.tab === true;
+  const allowRight = decideKeys?.right !== false;
   const [selectedIndex, setSelectedIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -71,7 +82,11 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
         return;
       }
 
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (
+        (e.key === 'Enter' && allowEnter) ||
+        (e.key === 'Tab' && allowTab) ||
+        (e.key === 'ArrowRight' && allowRight)
+      ) {
         if (candidates.length > 0 && selectedIndex >= 0 && selectedIndex < candidates.length) {
           e.preventDefault();
           e.stopPropagation();
@@ -93,13 +108,13 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, candidates, selectedIndex, onClose, onSelect]);
+  }, [isOpen, candidates, selectedIndex, onClose, onSelect, allowEnter, allowTab, allowRight]);
 
   // 選択項目が画面外に出たときの自動スクロール
   useEffect(() => {
     if (listRef.current) {
       const selectedEl = listRef.current.children[selectedIndex] as HTMLElement | undefined;
-      if (selectedEl) {
+      if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
         selectedEl.scrollIntoView({ block: 'nearest' });
       }
     }
@@ -231,7 +246,7 @@ export const WordCompletionPopup: React.FC<WordCompletionPopupProps> = ({
           textAlign: 'right',
         }}
       >
-        Enter/Tab: 決定 | Esc: 取消
+        {[allowEnter && 'Enter', allowTab && 'Tab', allowRight && '→'].filter(Boolean).join('/') || 'クリック'}: 決定 | Esc: 取消
       </div>
     </div>
   );

@@ -63,8 +63,17 @@ export function evaluateConfigFileSize(
 /**
  * UI確認付きでエディタ用ファイルサイズを検証する
  */
-export function confirmEditorFileSize(file: { name: string; size: number }): boolean {
-  const res = evaluateEditorFileSize(file);
+export function confirmEditorFileSize(
+  file: { name: string; size: number },
+  options?: { warnEnabled?: boolean; warnThresholdMb?: number }
+): boolean {
+  const warnBytes =
+    options?.warnEnabled === false
+      ? Number.POSITIVE_INFINITY
+      : options?.warnThresholdMb !== undefined
+        ? Math.max(1, options.warnThresholdMb) * 1024 * 1024
+        : WARN_EDITOR_FILE_SIZE_BYTES;
+  const res = evaluateEditorFileSize(file, MAX_EDITOR_FILE_SIZE_BYTES, warnBytes);
   if (!res.allowed) {
     if (res.message) alert(res.message);
     return false;

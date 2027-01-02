@@ -373,4 +373,83 @@ describe('UI: CommonSettingDialog', () => {
     expect(container.textContent).toContain('マウス・ホイール割り当て');
     expect(container.textContent).toContain('未対応');
   });
+
+  it('wires Batch 4 checkboxes on edit, helper, and file tabs and never saves on cancel', () => {
+    const onSave = vi.fn();
+    const base = makeSettings();
+
+    const { rerender } = render(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="edit"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+
+    const wrapCopy = screen.getByLabelText(/折り返し行に改行を付けてコピー/) as HTMLInputElement;
+    const unselectCopy = screen.getByLabelText(/コピーしたら選択解除/) as HTMLInputElement;
+    const linePaste = screen.getByLabelText(/ラインモード貼り付けを可能にする/) as HTMLInputElement;
+    const clickableUrl = screen.getByLabelText(/クリックで URL を選択/) as HTMLInputElement;
+    const boxDel = screen.getByLabelText(/矩形入力で選択範囲を削除する/) as HTMLInputElement;
+    fireEvent.click(wrapCopy);
+    fireEvent.click(unselectCopy);
+    fireEvent.click(linePaste);
+    fireEvent.click(clickableUrl);
+    fireEvent.click(boxDel);
+    fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].edit.addCrlfOnWrapCopy).toBe(true);
+    expect(onSave.mock.calls[0][0].edit.unselectAfterCopy).toBe(true);
+    expect(onSave.mock.calls[0][0].edit.enableLineModePaste).toBe(false);
+    expect(onSave.mock.calls[0][0].edit.clickableUrl).toBe(false);
+    expect(onSave.mock.calls[0][0].edit.overWriteBoxDelete).toBe(true);
+
+    onSave.mockClear();
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="helper"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    const enterCb = screen.getByLabelText('Enter') as HTMLInputElement;
+    const tabCb = screen.getByLabelText('Tab') as HTMLInputElement;
+    const rightCb = screen.getByLabelText(/→\(R\)/) as HTMLInputElement;
+    expect(enterCb.checked).toBe(true);
+    expect(tabCb.checked).toBe(false);
+    expect(rightCb.checked).toBe(true);
+    fireEvent.click(tabCb);
+    fireEvent.click(rightCb);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave.mock.calls[0][0].helper.compDecideTab).toBe(true);
+    expect(onSave.mock.calls[0][0].helper.compDecideRight).toBe(false);
+
+    onSave.mockClear();
+    rerender(
+      <CommonSettingDialog
+        isOpen={true}
+        initialTab="file"
+        settings={base}
+        typeSettingsList={[]}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    fireEvent.click(screen.getByLabelText(/無変更でも上書きする/));
+    fireEvent.click(screen.getByLabelText(/閉じて開く/));
+    fireEvent.click(screen.getByLabelText(/大きい場合に警告する/));
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(onSave.mock.calls[0][0].file.saveWithoutChange).toBe(false);
+    expect(onSave.mock.calls[0][0].file.dropOpenClose).toBe(true);
+    expect(onSave.mock.calls[0][0].file.warnLargeFile).toBe(false);
+  });
 });

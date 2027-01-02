@@ -216,4 +216,40 @@ describe('SettingsValidator', () => {
       expect(imported.settings.file.editorConfig).toBeUndefined();
     }
   });
+
+  it('validates Batch 4 edit, helper, and file settings with safe defaults and bounds', () => {
+    const def = sanitizeCommonSettings({});
+    expect(def.file.saveWithoutChange).toBe(true);
+    expect(def.file.dropOpenClose).toBe(false);
+    expect(def.file.dropFileMax).toBe(8);
+    expect(def.file.warnLargeFile).toBe(true);
+    expect(def.file.largeFileWarningMb).toBe(10);
+    expect(def.helper.compDecideEnter).toBe(true);
+    expect(def.helper.compDecideTab).toBe(false);
+    expect(def.helper.compDecideRight).toBe(true);
+    expect(def.edit.addCrlfOnWrapCopy).toBe(false);
+    expect(def.edit.unselectAfterCopy).toBe(false);
+    expect(def.edit.enableLineModePaste).toBe(true);
+    expect(def.edit.clickableUrl).toBe(true);
+    expect(def.edit.overWriteBoxDelete).toBe(false);
+
+    const custom = sanitizeCommonSettings({
+      file: { saveWithoutChange: false, dropOpenClose: true, dropFileMax: 999, warnLargeFile: false, largeFileWarningMb: 0 },
+      helper: { compDecideEnter: false, compDecideTab: true, compDecideRight: false },
+      edit: { addCrlfOnWrapCopy: true, unselectAfterCopy: true, enableLineModePaste: false, clickableUrl: false, overWriteBoxDelete: true },
+    });
+    expect(custom.file.saveWithoutChange).toBe(false);
+    expect(custom.file.dropOpenClose).toBe(true);
+    expect(custom.file.dropFileMax).toBe(50);
+    expect(custom.file.warnLargeFile).toBe(false);
+    expect(custom.file.largeFileWarningMb).toBe(1);
+    expect(custom.helper.compDecideEnter).toBe(false);
+    expect(custom.helper.compDecideTab).toBe(true);
+    expect(custom.helper.compDecideRight).toBe(false);
+    expect(custom.edit.addCrlfOnWrapCopy).toBe(true);
+    expect(custom.edit.unselectAfterCopy).toBe(true);
+    expect(custom.edit.enableLineModePaste).toBe(false);
+    expect(custom.edit.clickableUrl).toBe(false);
+    expect(custom.edit.overWriteBoxDelete).toBe(true);
+  });
 });

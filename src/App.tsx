@@ -1342,12 +1342,50 @@ export const App: React.FC = () => {
     if (isRecordingMacro) macroRecorderRef.current.record('S_Cut(0);');
   }, [currentDoc, activeCursor, activeSelection, setActivePaneState, activeTypeSetting, pushUndoState, isRecordingMacro, showStatusNotification]);
 
-  // コピー (Ctrl+C / F8) - C04: 無効設定・表示行コピー対応
+  // コピー (Ctrl+C / F8) - C04: 無効設定・表示行コピー・折り返し改行・選択解除対応
   const handleCopy = useCallback(async () => {
     const tabSize = activeTypeSetting.wrapConfig.tabSize || 4;
     let textToCopy = '';
     if (activeSelection) {
-      textToCopy = currentDoc.buffer.getTextInRange(activeSelection, tabSize);
+      if (
+        commonSettings.edit.addCrlfOnWrapCopy &&
+        !activeSelection.isBoxSelect &&
+        activeTypeSetting.wrapConfig.wrapMode === 'column' &&
+        activeTypeSetting.wrapConfig.wrapColumn > 0
+      ) {
+        const eng = new LayoutEngine(activeTypeSetting.wrapConfig);
+        const startL = Math.min(activeSelection.start.line, activeSelection.end.line);
+        const endL = Math.max(activeSelection.start.line, activeSelection.end.line);
+        const normStart =
+          activeSelection.start.line < activeSelection.end.line ||
+          (activeSelection.start.line === activeSelection.end.line && activeSelection.start.column <= activeSelection.end.column)
+            ? activeSelection.start
+            : activeSelection.end;
+        const normEnd = normStart === activeSelection.start ? activeSelection.end : activeSelection.start;
+        const wrappedParts: string[] = [];
+        for (let li = startL; li <= endL; li++) {
+          const lineText = currentDoc.buffer.getLine(li);
+          const eol = lineEndingToString(currentDoc.buffer.getLineEnding(li));
+          const sCol = li === startL ? normStart.column : 0;
+          const eCol = li === endL ? normEnd.column : lineText.length;
+          const spans = eng.layoutLogicalLine(li, lineText);
+          if (spans.length <= 1) {
+            wrappedParts.push(lineText.slice(sCol, eCol));
+          } else {
+            const subChunks: string[] = [];
+            for (const sp of spans) {
+              const cs = Math.max(sCol, sp.startCharIndex);
+              const ce = Math.min(eCol, sp.endCharIndex);
+              if (ce > cs) subChunks.push(lineText.slice(cs, ce));
+            }
+            wrappedParts.push(subChunks.join(eol));
+          }
+          if (li < endL) wrappedParts.push(eol);
+        }
+        textToCopy = wrappedParts.join('');
+      } else {
+        textToCopy = currentDoc.buffer.getTextInRange(activeSelection, tabSize);
+      }
     } else {
       if (commonSettings.edit.copyLineWhenNoSelection === false) return;
       const curLineIdx = activeCursor.line;
@@ -1368,8 +1406,21 @@ export const App: React.FC = () => {
     try {
       await navigator.clipboard.writeText(textToCopy);
     } catch {}
+    if (activeSelection && commonSettings.edit.unselectAfterCopy) {
+      setActivePaneState({ selection: null });
+    }
     if (isRecordingMacro) macroRecorderRef.current.record('S_Copy(0);');
-  }, [currentDoc, activeCursor, activeSelection, activeTypeSetting, commonSettings.edit.copyLineWhenNoSelection, isRecordingMacro]);
+  }, [
+    currentDoc,
+    activeCursor,
+    activeSelection,
+    activeTypeSetting,
+    commonSettings.edit.copyLineWhenNoSelection,
+    commonSettings.edit.addCrlfOnWrapCopy,
+    commonSettings.edit.unselectAfterCopy,
+    setActivePaneState,
+    isRecordingMacro,
+  ]);
 
   // 貼り付け (Ctrl+V / F9) - S06: 失敗時選択復元 + C08: 貼り付け改行変換設定連動
   const handlePaste = useCallback(async () => {
@@ -1408,6 +1459,8 @@ export const App: React.FC = () => {
             const res = targetBuffer.deleteRange(pasteSel);
             targetPos = res.newPos;
           }
+        } else if (commonSettings.edit.enableLineModePaste !== false && /(?:\r\n|\n|\r)$/.test(textToPaste)) {
+          targetPos = { line: pasteCursor.line, column: 0 };
         }
         const beforeLines = targetBuffer.getLineCount();
         const newPos = targetBuffer.insert(targetPos, textToPaste, preserveInputEndings);
@@ -1426,7 +1479,7 @@ export const App: React.FC = () => {
     } catch (e) {
       console.error(e);
     }
-  }, [currentDoc, activeCursor, activeSelection, setActivePaneState, activeTypeSetting, commonSettings.edit.convertEolOnPaste, pushUndoState, isRecordingMacro, showStatusNotification]);
+  }, [currentDoc, activeCursor, activeSelection, setActivePaneState, activeTypeSetting, commonSettings.edit.convertEolOnPaste, commonSettings.edit.enableLineModePaste, pushUndoState, isRecordingMacro, showStatusNotification]);
 
   // C01: カーソル前を削除 (Backspace 相当)
   const handleDeleteBack = useCallback(() => {
@@ -2373,10 +2426,26 @@ export const App: React.FC = () => {
         })
       );
 
-      for (let i = 0; i < files.length; i++) {
+      const latestFileSettings = commonSettingsRef.current.file;
+      const maxDrop = Math.max(1, Math.min(50, latestFileSettings.dropFileMax ?? 8));
+      const dropCount = Math.min(files.length, maxDrop);
+      if (files.length > maxDrop) {
+        showStatusNotification(`一度にドロップできる上限（${maxDrop} 件）を超えたため、先頭 ${maxDrop} 件のみ開きます。`);
+      }
+      if (latestFileSettings.dropOpenClose && tabsRef.current.length > 0) {
+        const activeTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current) || tabsRef.current[0];
+        if (activeTab) {
+          handleCloseTabRef.current(activeTab.id);
+        }
+      }
+      const fileSizeOpts = {
+        warnEnabled: latestFileSettings.warnLargeFile !== false,
+        warnThresholdMb: latestFileSettings.largeFileWarningMb ?? 10,
+      };
+      for (let i = 0; i < dropCount; i++) {
         const file = files[i];
         const fileHandle = handles[i];
-        if (!confirmEditorFileSize(file)) continue;
+        if (!confirmEditorFileSize(file, fileSizeOpts)) continue;
         try {
           const arrayBuf = await file.arrayBuffer();
           const rawBytes = new Uint8Array(arrayBuf);
@@ -2422,7 +2491,7 @@ export const App: React.FC = () => {
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc]);
+  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc, showStatusNotification]);
 
   // 全ダイアログのタイトルバードラッグ移動・Alt+アクセスキーサポートを有効化
   useEffect(() => installDialogDragSupport(), []);
@@ -2431,6 +2500,7 @@ export const App: React.FC = () => {
   // 自動保存・IndexedDB セッション永続化用参照
   const tabsRef = useRef<TabDoc[]>(tabs);
   const activeTabIdRef = useRef<string>(activeTabId);
+  const handleCloseTabRef = useRef<(id: string) => void>(() => {});
   const splitModeRef = useRef<'none' | 'vertical' | 'horizontal' | 'quad'>(splitMode);
   const maxUndoRef = useRef<number>(commonSettings.edit.maxUndoCount);
   const sessionRestoredRef = useRef<boolean>(false);
@@ -3241,7 +3311,7 @@ export const App: React.FC = () => {
           ],
         });
         const file = await fileHandle.getFile();
-        if (!confirmEditorFileSize(file)) return;
+        if (!confirmEditorFileSize(file, { warnEnabled: commonSettings.file.warnLargeFile !== false, warnThresholdMb: commonSettings.file.largeFileWarningMb ?? 10 })) return;
         const arrayBuf = await file.arrayBuffer();
         const rawBytes = new Uint8Array(arrayBuf);
         if (CharEncoding.checkHasNullBytes(rawBytes)) {
@@ -3278,7 +3348,7 @@ export const App: React.FC = () => {
         input.onchange = async () => {
           const file = input.files?.[0];
           if (!file) return;
-          if (!confirmEditorFileSize(file)) return;
+          if (!confirmEditorFileSize(file, { warnEnabled: commonSettings.file.warnLargeFile !== false, warnThresholdMb: commonSettings.file.largeFileWarningMb ?? 10 })) return;
           const arrayBuf = await file.arrayBuffer();
           const rawBytes = new Uint8Array(arrayBuf);
           if (CharEncoding.checkHasNullBytes(rawBytes)) {
@@ -3313,7 +3383,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       if (err.name !== 'AbortError') console.error(err);
     }
-  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc]);
+  }, [detectTypeFromFilename, addRecentFile, addOrReplaceTab, commonSettings.file.defaultEncoding, commonSettings.file.warnLargeFile, commonSettings.file.largeFileWarningMb, applyEditorConfigToNewDoc]);
 
   // S03: ファイルハンドルから最新バイトを安全に読み取る共通ヘルパー（読み取り失敗時は null を返し本文を壊さない）
   const readSourceBytesForDoc = useCallback(async (doc: TabDoc): Promise<Uint8Array | null> => {
@@ -3553,6 +3623,9 @@ export const App: React.FC = () => {
     closeTabDirect(id);
     afterClose?.();
   };
+  useEffect(() => {
+    handleCloseTabRef.current = (id: string) => handleCloseTab(id);
+  });
 
   // 編集の全終了 (Shift+Alt+F4)
   const handleCloseAllTabs = async () => {
@@ -8776,6 +8849,16 @@ export const App: React.FC = () => {
                     sharedSyntaxTracker={sharedSyntaxTracker}
                     enableUnselectedLineCopy={commonSettings.edit.copyLineWhenNoSelection !== false}
                     preservePastedLineEndings={!commonSettings.edit.convertEolOnPaste}
+                  addCrlfOnWrapCopy={Boolean(commonSettings.edit.addCrlfOnWrapCopy)}
+                  unselectAfterCopy={Boolean(commonSettings.edit.unselectAfterCopy)}
+                  enableLineModePaste={commonSettings.edit.enableLineModePaste !== false}
+                  clickableUrl={commonSettings.edit.clickableUrl !== false}
+                  overWriteBoxDelete={Boolean(commonSettings.edit.overWriteBoxDelete)}
+                  compDecideKeys={{
+                    enter: commonSettings.helper.compDecideEnter !== false,
+                    tab: Boolean(commonSettings.helper.compDecideTab),
+                    right: commonSettings.helper.compDecideRight !== false,
+                  }}
                     onClearSearchHighlight={() => setSearchHighlight(null)}
                     onOpenSearch={() => openSearchDialog(false)}
                     onOpenReplace={() => openSearchDialog(true)}
@@ -8867,6 +8950,16 @@ export const App: React.FC = () => {
                     sharedSyntaxTracker={sharedSyntaxTracker}
                     enableUnselectedLineCopy={commonSettings.edit.copyLineWhenNoSelection !== false}
                     preservePastedLineEndings={!commonSettings.edit.convertEolOnPaste}
+                  addCrlfOnWrapCopy={Boolean(commonSettings.edit.addCrlfOnWrapCopy)}
+                  unselectAfterCopy={Boolean(commonSettings.edit.unselectAfterCopy)}
+                  enableLineModePaste={commonSettings.edit.enableLineModePaste !== false}
+                  clickableUrl={commonSettings.edit.clickableUrl !== false}
+                  overWriteBoxDelete={Boolean(commonSettings.edit.overWriteBoxDelete)}
+                  compDecideKeys={{
+                    enter: commonSettings.helper.compDecideEnter !== false,
+                    tab: Boolean(commonSettings.helper.compDecideTab),
+                    right: commonSettings.helper.compDecideRight !== false,
+                  }}
                     onClearSearchHighlight={() => setSearchHighlight(null)}
                     onOpenSearch={() => openSearchDialog(false)}
                     onOpenReplace={() => openSearchDialog(true)}
@@ -8964,6 +9057,16 @@ export const App: React.FC = () => {
                     sharedSyntaxTracker={sharedSyntaxTracker}
                     enableUnselectedLineCopy={commonSettings.edit.copyLineWhenNoSelection !== false}
                     preservePastedLineEndings={!commonSettings.edit.convertEolOnPaste}
+                  addCrlfOnWrapCopy={Boolean(commonSettings.edit.addCrlfOnWrapCopy)}
+                  unselectAfterCopy={Boolean(commonSettings.edit.unselectAfterCopy)}
+                  enableLineModePaste={commonSettings.edit.enableLineModePaste !== false}
+                  clickableUrl={commonSettings.edit.clickableUrl !== false}
+                  overWriteBoxDelete={Boolean(commonSettings.edit.overWriteBoxDelete)}
+                  compDecideKeys={{
+                    enter: commonSettings.helper.compDecideEnter !== false,
+                    tab: Boolean(commonSettings.helper.compDecideTab),
+                    right: commonSettings.helper.compDecideRight !== false,
+                  }}
                     onClearSearchHighlight={() => setSearchHighlight(null)}
                     onOpenSearch={() => openSearchDialog(false)}
                     onOpenReplace={() => openSearchDialog(true)}
@@ -9055,6 +9158,16 @@ export const App: React.FC = () => {
                     sharedSyntaxTracker={sharedSyntaxTracker}
                     enableUnselectedLineCopy={commonSettings.edit.copyLineWhenNoSelection !== false}
                     preservePastedLineEndings={!commonSettings.edit.convertEolOnPaste}
+                  addCrlfOnWrapCopy={Boolean(commonSettings.edit.addCrlfOnWrapCopy)}
+                  unselectAfterCopy={Boolean(commonSettings.edit.unselectAfterCopy)}
+                  enableLineModePaste={commonSettings.edit.enableLineModePaste !== false}
+                  clickableUrl={commonSettings.edit.clickableUrl !== false}
+                  overWriteBoxDelete={Boolean(commonSettings.edit.overWriteBoxDelete)}
+                  compDecideKeys={{
+                    enter: commonSettings.helper.compDecideEnter !== false,
+                    tab: Boolean(commonSettings.helper.compDecideTab),
+                    right: commonSettings.helper.compDecideRight !== false,
+                  }}
                     onClearSearchHighlight={() => setSearchHighlight(null)}
                     onOpenSearch={() => openSearchDialog(false)}
                     onOpenReplace={() => openSearchDialog(true)}
@@ -9151,6 +9264,16 @@ export const App: React.FC = () => {
                   sharedSyntaxTracker={sharedSyntaxTracker}
                   enableUnselectedLineCopy={commonSettings.edit.copyLineWhenNoSelection !== false}
                   preservePastedLineEndings={!commonSettings.edit.convertEolOnPaste}
+                  addCrlfOnWrapCopy={Boolean(commonSettings.edit.addCrlfOnWrapCopy)}
+                  unselectAfterCopy={Boolean(commonSettings.edit.unselectAfterCopy)}
+                  enableLineModePaste={commonSettings.edit.enableLineModePaste !== false}
+                  clickableUrl={commonSettings.edit.clickableUrl !== false}
+                  overWriteBoxDelete={Boolean(commonSettings.edit.overWriteBoxDelete)}
+                  compDecideKeys={{
+                    enter: commonSettings.helper.compDecideEnter !== false,
+                    tab: Boolean(commonSettings.helper.compDecideTab),
+                    right: commonSettings.helper.compDecideRight !== false,
+                  }}
                   onClearSearchHighlight={() => setSearchHighlight(null)}
                   onOpenSearch={() => openSearchDialog(false)}
                   onOpenReplace={() => openSearchDialog(true)}
@@ -9279,6 +9402,16 @@ export const App: React.FC = () => {
                       sharedSyntaxTracker={sharedSyntaxTracker}
                       enableUnselectedLineCopy={commonSettings.edit.copyLineWhenNoSelection !== false}
                       preservePastedLineEndings={!commonSettings.edit.convertEolOnPaste}
+                  addCrlfOnWrapCopy={Boolean(commonSettings.edit.addCrlfOnWrapCopy)}
+                  unselectAfterCopy={Boolean(commonSettings.edit.unselectAfterCopy)}
+                  enableLineModePaste={commonSettings.edit.enableLineModePaste !== false}
+                  clickableUrl={commonSettings.edit.clickableUrl !== false}
+                  overWriteBoxDelete={Boolean(commonSettings.edit.overWriteBoxDelete)}
+                  compDecideKeys={{
+                    enter: commonSettings.helper.compDecideEnter !== false,
+                    tab: Boolean(commonSettings.helper.compDecideTab),
+                    right: commonSettings.helper.compDecideRight !== false,
+                  }}
                       onClearSearchHighlight={() => setSearchHighlight(null)}
                       onOpenSearch={() => openSearchDialog(false)}
                       onOpenReplace={() => openSearchDialog(true)}

@@ -418,6 +418,11 @@ export function sanitizeCommonSettings(
       autoReloadModified: asBool(f.autoReloadModified, def.file.autoReloadModified),
       openDialogOnCloseOpen: asBool(f.openDialogOnCloseOpen, def.file.openDialogOnCloseOpen),
       dropOpenNewWindow: asBool(f.dropOpenNewWindow, def.file.dropOpenNewWindow),
+      saveWithoutChange: asBool(f.saveWithoutChange, def.file.saveWithoutChange ?? true),
+      dropOpenClose: asBool(f.dropOpenClose, def.file.dropOpenClose ?? false),
+      dropFileMax: asNumber(f.dropFileMax, def.file.dropFileMax ?? 8, 1, 50),
+      warnLargeFile: asBool(f.warnLargeFile, def.file.warnLargeFile ?? true),
+      largeFileWarningMb: asNumber(f.largeFileWarningMb, def.file.largeFileWarningMb ?? 10, 1, 20),
       ...(isPlainObject(f.editorConfig) && !options?.stripMacros
         ? {
             editorConfig: {
@@ -486,6 +491,9 @@ export function sanitizeCommonSettings(
       compFromCurrentDoc: asBool(hlp.compFromCurrentDoc, def.helper.compFromCurrentDoc),
       compFromKeyword: asBool(hlp.compFromKeyword, def.helper.compFromKeyword),
       compWordFile: asString(hlp.compWordFile, def.helper.compWordFile, 500),
+      compDecideEnter: asBool(hlp.compDecideEnter, def.helper.compDecideEnter ?? true),
+      compDecideTab: asBool(hlp.compDecideTab, def.helper.compDecideTab ?? false),
+      compDecideRight: asBool(hlp.compDecideRight, def.helper.compDecideRight ?? true),
       externalHelpPath: asString(hlp.externalHelpPath, def.helper.externalHelpPath, 500),
       useKeywordHelp: asBool(hlp.useKeywordHelp, def.helper.useKeywordHelp),
       keywordHelpDictPath: asString(hlp.keywordHelpDictPath, def.helper.keywordHelpDictPath, 500),
@@ -523,6 +531,11 @@ export function sanitizeCommonSettings(
       copyLineWhenNoSelection: asBool(ed.copyLineWhenNoSelection, def.edit.copyLineWhenNoSelection ?? true),
       convertEolOnPaste: asBool(ed.convertEolOnPaste, def.edit.convertEolOnPaste ?? false),
       enableExtEol: asBool(ed.enableExtEol, def.edit.enableExtEol ?? false),
+      addCrlfOnWrapCopy: asBool(ed.addCrlfOnWrapCopy, def.edit.addCrlfOnWrapCopy ?? false),
+      unselectAfterCopy: asBool(ed.unselectAfterCopy, def.edit.unselectAfterCopy ?? false),
+      enableLineModePaste: asBool(ed.enableLineModePaste, def.edit.enableLineModePaste ?? true),
+      clickableUrl: asBool(ed.clickableUrl, def.edit.clickableUrl ?? true),
+      overWriteBoxDelete: asBool(ed.overWriteBoxDelete, def.edit.overWriteBoxDelete ?? false),
     },
     functionKey: {
       showFunctionKey: asBool(fk.showFunctionKey, def.functionKey?.showFunctionKey ?? true),

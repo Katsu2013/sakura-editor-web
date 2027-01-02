@@ -129,6 +129,16 @@ export interface CommonSettingsModel {
     autoReloadModified: boolean;
     openDialogOnCloseOpen: boolean;
     dropOpenNewWindow: boolean;
+    /** 本家 bEnableNoModifySave: 無変更でも上書きする（既定: true） */
+    saveWithoutChange?: boolean;
+    /** 本家 bDropFileAndClose: ファイルのドロップは「閉じて開く」にする（既定: false） */
+    dropOpenClose?: boolean;
+    /** 本家 nDropFileNumMax: ファイルのドロップ最大個数（既定: 8） */
+    dropFileMax?: number;
+    /** 本家 bAlertIfLargeFile: 開こうとしたファイルが大きい場合に警告する（既定: true） */
+    warnLargeFile?: boolean;
+    /** 本家 nAlertFileSize: 大きいファイル警告しきい値 MB（既定: 10） */
+    largeFileWarningMb?: number;
     /** Web版拡張: 明示登録された .editorconfig の保持内容（外部設定インポート経由では自動有効化しない） */
     editorConfig?: {
       enabled: boolean;
@@ -206,6 +216,10 @@ export interface CommonSettingsModel {
     compFromCurrentDoc: boolean;
     compFromKeyword: boolean;
     compWordFile: string;
+    /** 入力補完の候補決定キー（本家実機: Enter ON / Tab OFF / → ON） */
+    compDecideEnter?: boolean;
+    compDecideTab?: boolean;
+    compDecideRight?: boolean;
     externalHelpPath: string;
     useKeywordHelp: boolean;
     keywordHelpDictPath: string;
@@ -252,6 +266,16 @@ export interface CommonSettingsModel {
     convertEolOnPaste?: boolean;
     /** 本家 bEnableExtEol: 改行コード NEL, PS, LS を有効にする（本家既定: false） */
     enableExtEol?: boolean;
+    /** 本家 bAddCRLFWhenCopy: 折り返し行に改行を付けてコピーする（既定: false） */
+    addCrlfOnWrapCopy?: boolean;
+    /** 本家 bCopyAndDisablSelection: コピーしたら選択解除する（既定: false） */
+    unselectAfterCopy?: boolean;
+    /** 本家 bEnableLineModePaste: ラインモード貼り付けを可能にする（既定: true） */
+    enableLineModePaste?: boolean;
+    /** 本家 bSelectClickedURL: クリック（Ctrl+クリック）で URL を選択/開く（既定: true） */
+    clickableUrl?: boolean;
+    /** 本家 bOverWriteBoxDelete: 矩形入力で選択範囲を削除する（既定: false） */
+    overWriteBoxDelete?: boolean;
   };
 
   // 互換性プロパティ
@@ -493,6 +517,11 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     autoReloadModified: false,
     openDialogOnCloseOpen: false,
     dropOpenNewWindow: false,
+    saveWithoutChange: true,
+    dropOpenClose: false,
+    dropFileMax: 8,
+    warnLargeFile: true,
+    largeFileWarningMb: 10,
   },
   fname: {
     titleDisplayMode: 'name_only',
@@ -807,6 +836,9 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     compFromCurrentDoc: true,
     compFromKeyword: true,
     compWordFile: '',
+    compDecideEnter: true,
+    compDecideTab: false,
+    compDecideRight: true,
     externalHelpPath: '',
     useKeywordHelp: true,
     keywordHelpDictPath: '',
@@ -850,6 +882,11 @@ export const DEFAULT_COMMON_SETTINGS: CommonSettingsModel = {
     copyLineWhenNoSelection: true,
     convertEolOnPaste: false,
     enableExtEol: false,
+    addCrlfOnWrapCopy: false,
+    unselectAfterCopy: false,
+    enableLineModePaste: true,
+    clickableUrl: true,
+    overWriteBoxDelete: false,
   },
   functionKey: {
     showFunctionKey: true,
