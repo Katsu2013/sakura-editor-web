@@ -222,6 +222,7 @@ describe('UI: Encoding selection dialogs (including UTF-7)', () => {
     render(
       <SaveAsDialog
         isOpen={true}
+        hasDirectoryPickerOverride={false}
         currentTitle="(無題)1"
         currentEncoding="UTF-8-BOM"
         currentLineEnding="LF"
@@ -231,7 +232,14 @@ describe('UI: Encoding selection dialogs (including UTF-7)', () => {
       />
     );
 
-    const encSelect = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
+    // Path B fallback note must be visible when showDirectoryPicker is unavailable
+    expect(screen.getByRole('note').textContent).toContain('候補ファイル名基準');
+    expect(screen.getByRole('note').textContent).toContain('0 バイト化');
+
+    // Find encoding combobox (after ファイルの種類(T))
+    const encSelect = screen
+      .getAllByRole('combobox')
+      .find((el) => Array.from((el as HTMLSelectElement).options).some((o) => o.value === 'UTF-7')) as HTMLSelectElement;
     const values = Array.from(encSelect.options).map((o) => o.value);
     expect(values).toEqual(
       expect.arrayContaining([
@@ -249,12 +257,72 @@ describe('UI: Encoding selection dialogs (including UTF-7)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }));
     expect(onSave).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: /保存/ }));
+    fireEvent.click(screen.getByRole('button', { name: '保存(S)' }));
     expect(onSave).toHaveBeenCalledWith({
       fileName: '(無題)1.txt',
       encoding: 'UTF-7',
       lineEnding: 'keep',
       bom: false,
+      useStandardPicker: true,
+      fileFilter: 'text',
     });
+  });
+
+  it('SaveAsDialog Path A handles folder selection, SecurityError 3-choice fallback, and PutFile mode', async () => {
+    const mockDir = {
+      name: 'WorkSub',
+      getFileHandle: vi.fn(),
+    };
+    const pickDir = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('protected folder'), { name: 'SecurityError' }))
+      .mockResolvedValueOnce(mockDir);
+    const onClose = vi.fn();
+    const onSave = vi.fn();
+
+    render(
+      <SaveAsDialog
+        isOpen={true}
+        mode="put-file"
+        pathHint={'C:\\tmp\\out.txt'}
+        contentLabel="選択範囲"
+        currentTitle="out.txt"
+        currentEncoding="UTF-8"
+        currentLineEnding="CRLF"
+        hasDirectoryPickerOverride={true}
+        pickDirectoryOverride={pickDir}
+        onClose={onClose}
+        onSave={onSave}
+      />
+    );
+
+    expect(screen.getByRole('dialog', { name: 'ファイル出力 (PutFile)' }).textContent).toContain('選択範囲');
+    expect(screen.getByRole('dialog', { name: 'ファイル出力 (PutFile)' }).textContent).toContain('C:\\tmp\\out.txt');
+
+    // First pick fails with SecurityError -> shows 3-choice fallback alert
+    fireEvent.click(screen.getByRole('button', { name: 'フォルダー選択(F)...' }));
+    const alertBox = await screen.findByRole('alert');
+    expect(alertBox.textContent).toContain('セキュリティ制限');
+    expect(screen.getByRole('button', { name: '別フォルダーを選び直す' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '標準保存ダイアログへ切替' })).toBeTruthy();
+
+    // Retry pick succeeds -> displays selected folder name and saves via Path A
+    fireEvent.click(screen.getByRole('button', { name: '別フォルダーを選び直す' }));
+    await screen.findByDisplayValue('WorkSub');
+    fireEvent.click(screen.getByRole('button', { name: '保存(S)' }));
+    expect(onSave).toHaveBeenCalledWith({
+      fileName: 'out.txt',
+      encoding: 'UTF-8',
+      lineEnding: 'keep',
+      bom: false,
+      directoryHandle: mockDir,
+      useStandardPicker: false,
+      fileFilter: 'text',
+    });
+
+    // Switching explicitly to Path B displays candidate-name & overwrite failure risks
+    fireEvent.click(screen.getByRole('button', { name: '標準保存ダイアログを使う' }));
+    expect(screen.getByRole('note').textContent).toContain('候補ファイル名基準');
+    expect(screen.getByRole('note').textContent).toContain('0 バイト化');
   });
 });

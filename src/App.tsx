@@ -77,7 +77,15 @@ import {
   confirmEditorFileSize,
   confirmSaveAsBackupBeforePicker,
 } from './core/platform/FileLimits';
-import { executeSafeSave } from './core/platform/SafeSavePipeline';
+import {
+  executeSafeDirectorySave,
+  executeSafeSave,
+  SAVE_FILE_FILTERS,
+  type DirectoryHandleLike,
+  type PrePreparedSavePayload,
+  type SafeSavePipelineResult,
+  type SaveFileFilterId,
+} from './core/platform/SafeSavePipeline';
 import { lineEndingLength, lineEndingToString, type CharacterEncoding, type LineEnding, type Position, type SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
 import { TextTransform } from './core/transform/TextTransform';
@@ -643,6 +651,28 @@ export const App: React.FC = () => {
     y: 0,
   });
   const [isSaveAsOpen, setIsSaveAsOpen] = useState(false);
+  const [putFileDialogState, setPutFileDialogState] = useState<{
+    doc: TabDoc;
+    suggestedName: string;
+    encoding: CharacterEncoding;
+    contentOverride: string;
+    pathHint?: string;
+    contentLabel: string;
+  } | null>(null);
+  const [pendingPickerRetryState, setPendingPickerRetryState] = useState<{
+    doc: TabDoc;
+    fileName: string;
+    encoding: CharacterEncoding;
+    lineEnding?: LineEnding;
+    bom?: boolean;
+    contentOverride?: string;
+    exportOnly?: boolean;
+    fileFilter?: SaveFileFilterId;
+    textToSave: string;
+    encoded: Uint8Array;
+    snapshotVersion: number;
+    message: string;
+  } | null>(null);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isCtrlCodeOpen, setIsCtrlCodeOpen] = useState(false);
   const [isWindowListOpen, setIsWindowListOpen] = useState(false);
@@ -2873,6 +2903,10 @@ export const App: React.FC = () => {
       bom?: boolean;
       contentOverride?: string;
       exportOnly?: boolean;
+      directoryHandle?: DirectoryHandleLike;
+      useStandardPicker?: boolean;
+      fileFilter?: SaveFileFilterId;
+      prePrepared?: PrePreparedSavePayload & { snapshotVersion: number };
     }
   ): Promise<boolean> => {
     try {
@@ -2890,7 +2924,7 @@ export const App: React.FC = () => {
           : doc.hasBom;
 
       const snapshotBuffer = doc.buffer;
-      let snapshotVersion = snapshotBuffer.getVersion();
+      let snapshotVersion = overrides?.prePrepared?.snapshotVersion ?? snapshotBuffer.getVersion();
 
       const backupSourceRawBytes = () => {
         if (commonSettings.backup.createBackup && doc.rawBytes && doc.rawBytes.byteLength > 0) {
@@ -2902,140 +2936,246 @@ export const App: React.FC = () => {
         }
       };
 
-      const result = await executeSafeSave({
-        exportOnly,
-        saveAs,
-        existingHandle: doc.fileHandle,
-        isModified: doc.isModified,
-        saveWithoutChange: commonSettings.file.saveWithoutChange !== false,
-        targetTitle,
-        hasSaveFilePicker: 'showSaveFilePicker' in window,
-        // 保存時自動実行マクロ（ピッカー／書込前）
-        // 別名保存時は showSaveFilePicker() 呼び出し前のため候補ファイル名（proposedFileName）を渡し、
-        // OS フルパスは捏造しない。exportOnly（PutFile 代替）時は現在文書保存ではないため呼ばない。
-        runMacros: async (proposedFileName) => {
-          if (isRunningSaveMacroRef.current) {
-            return { proceedSave: true };
+      const backupExistingTargetFn = async (existingTargetHandle: {
+        getFile: () => Promise<{ name?: string; size: number; arrayBuffer: () => Promise<ArrayBuffer> }>;
+      }) => {
+        if (!commonSettings.backup.createBackup) return true;
+        let existingBytes: Uint8Array | null = null;
+        let existingName = targetTitle;
+        try {
+          const origFile = await existingTargetHandle.getFile();
+          existingName = origFile.name || targetTitle;
+          if (origFile.size > 0) {
+            existingBytes = new Uint8Array(await origFile.arrayBuffer());
           }
-          isRunningSaveMacroRef.current = true;
-          try {
-            return await runSaveTimeMacros({
-              macros: commonSettings.macros,
-              isAlreadyRunning: false,
-              isReadOnly: Boolean(doc.isReadOnly),
-              getScript: (id) => PlatformService.getMacroCode(id),
-              execute: async (script) => {
-                await runSaveMacroRef.current(script, doc, proposedFileName);
-              },
-              onSkipNotice: (msg) => showStatusNotification(msg),
-            });
-          } finally {
-            isRunningSaveMacroRef.current = false;
+        } catch {
+          // 新規作成直後のファイル等で読めない場合は既存バイトなし扱い
+        }
+        if (existingBytes && existingBytes.byteLength > 0) {
+          const backupOk = PlatformService.saveBackupBytes(doc.id, existingName, existingBytes, {
+            backupType: commonSettings.backup.backupType,
+            ext: commonSettings.backup.backupExtension,
+            maxGenerations: commonSettings.backup.maxGenerations,
+          });
+          if (!backupOk) {
+            return window.confirm(
+              `上書き前の原本バックアップ退避に失敗しました（容量上限等）。\nバックアップなしで「${existingName}」を上書き保存しますか？`
+            );
           }
-        },
-        // S09: マクロ実行完了後の最新バッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
-        // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
-        buildTextToSave: (proposedFileName) => {
-          snapshotVersion = snapshotBuffer.getVersion();
-          const rawTextToSave =
-            overrides?.contentOverride !== undefined
-              ? overrides.contentOverride
-              : explicitLineEnding
-              ? snapshotBuffer.getText(explicitLineEnding)
-              : snapshotBuffer.getText();
-          const ecSaveProps =
-            !exportOnly && parsedEditorConfig
-              ? resolveEditorConfig(parsedEditorConfig, proposedFileName)
-              : null;
-          const textToSave = ecSaveProps
-            ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
-            : rawTextToSave;
-          return { textToSave };
-        },
-        ensureEncodingLoaded: () => CharEncoding.ensureLoaded(),
-        // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字をピッカー前に検知して警告
-        confirmLossless: (textToSave) => {
-          const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
-          if (lossCheck.lossless) return true;
-          const sampleChar = lossCheck.firstLossyChar || '?';
-          return window.confirm(
-            `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
-              `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
-              `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
-          );
-        },
-        encode: (textToSave) =>
-          CharEncoding.encode(
-            textToSave,
-            targetEncoding,
-            effectiveBom !== undefined ? { bom: effectiveBom } : undefined
-          ),
-        // File System Access 仕様上、showSaveFilePicker() で既存ファイルを選ぶと戻る前に 0 バイト化されるため、
-        // バックアップ有効時はピッカーを開く前にユーザーへ事前確認する（キャンセル時はピッカーを開かず中止）。
-        confirmSaveAsBackup: () => confirmSaveAsBackupBeforePicker(commonSettings.backup.createBackup),
-        pickSaveFile: async () => {
-          try {
-            return await (window as any).showSaveFilePicker({
-              suggestedName: targetTitle,
-              types: [
-                {
-                  description: 'テキストファイル (*.txt;*.c;*.cpp;*.js;*.py;*.*)',
-                  accept: { 'text/*': ['.txt', '.c', '.cpp', '.h', '.js', '.ts', '.py', '.html', '.md', '.log', '.ini', '.mac'] },
+        }
+        return true;
+      };
+
+      const selectedFilter =
+        SAVE_FILE_FILTERS.find((f) => f.id === overrides?.fileFilter) ?? SAVE_FILE_FILTERS[0];
+
+      let result: SafeSavePipelineResult;
+      if (!overrides?.directoryHandle) {
+        result = await executeSafeSave({
+          exportOnly,
+          saveAs,
+          existingHandle: doc.fileHandle,
+          isModified: doc.isModified,
+          saveWithoutChange: commonSettings.file.saveWithoutChange !== false,
+          targetTitle,
+          hasSaveFilePicker: 'showSaveFilePicker' in window,
+          prePrepared: overrides?.prePrepared
+            ? { textToSave: overrides.prePrepared.textToSave, encoded: overrides.prePrepared.encoded }
+            : undefined,
+          // 保存時自動実行マクロ（ピッカー／書込前）
+          // 別名保存時は showSaveFilePicker() 呼び出し前のため候補ファイル名（proposedFileName）を渡し、
+          // OS フルパスは捏造しない。exportOnly（PutFile 代替）時は現在文書保存ではないため呼ばない。
+          runMacros: async (proposedFileName) => {
+            if (isRunningSaveMacroRef.current) {
+              return { proceedSave: true };
+            }
+            isRunningSaveMacroRef.current = true;
+            try {
+              return await runSaveTimeMacros({
+                macros: commonSettings.macros,
+                isAlreadyRunning: false,
+                isReadOnly: Boolean(doc.isReadOnly),
+                getScript: (id) => PlatformService.getMacroCode(id),
+                execute: async (script) => {
+                  await runSaveMacroRef.current(script, doc, proposedFileName);
                 },
-              ],
-            });
-          } catch (pickerErr: any) {
-            if (pickerErr.name === 'AbortError') return undefined;
-            throw pickerErr;
-          }
-        },
-        backupSourceBytes: backupSourceRawBytes,
-        // 通常の上書き保存: 既存の fileHandle から原バイトを読み取って退避し、退避失敗時は上書きを中止確認
-        backupExistingTarget: async (existingTargetHandle) => {
-          if (!commonSettings.backup.createBackup) return true;
-          let existingBytes: Uint8Array | null = null;
-          let existingName = targetTitle;
-          try {
-            const origFile = await existingTargetHandle.getFile();
-            existingName = origFile.name || targetTitle;
-            if (origFile.size > 0) {
-              existingBytes = new Uint8Array(await origFile.arrayBuffer());
+                onSkipNotice: (msg) => showStatusNotification(msg),
+              });
+            } finally {
+              isRunningSaveMacroRef.current = false;
             }
-          } catch {
-            // 新規作成直後のファイル等で読めない場合は既存バイトなし扱い
-          }
-          if (existingBytes && existingBytes.byteLength > 0) {
-            const backupOk = PlatformService.saveBackupBytes(doc.id, existingName, existingBytes, {
-              backupType: commonSettings.backup.backupType,
-              ext: commonSettings.backup.backupExtension,
-              maxGenerations: commonSettings.backup.maxGenerations,
-            });
-            if (!backupOk) {
-              return window.confirm(
-                `上書き前の原本バックアップ退避に失敗しました（容量上限等）。\nバックアップなしで「${existingName}」を上書き保存しますか？`
-              );
+          },
+          // S09: マクロ実行完了後の最新バッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
+          // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
+          buildTextToSave: (proposedFileName) => {
+            snapshotVersion = snapshotBuffer.getVersion();
+            const rawTextToSave =
+              overrides?.contentOverride !== undefined
+                ? overrides.contentOverride
+                : explicitLineEnding
+                ? snapshotBuffer.getText(explicitLineEnding)
+                : snapshotBuffer.getText();
+            const ecSaveProps =
+              !exportOnly && parsedEditorConfig
+                ? resolveEditorConfig(parsedEditorConfig, proposedFileName)
+                : null;
+            const textToSave = ecSaveProps
+              ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
+              : rawTextToSave;
+            return { textToSave };
+          },
+          ensureEncodingLoaded: () => CharEncoding.ensureLoaded(),
+          // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字をピッカー前に検知して警告
+          confirmLossless: (textToSave) => {
+            const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
+            if (lossCheck.lossless) return true;
+            const sampleChar = lossCheck.firstLossyChar || '?';
+            return window.confirm(
+              `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
+                `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
+                `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
+            );
+          },
+          encode: (textToSave) =>
+            CharEncoding.encode(
+              textToSave,
+              targetEncoding,
+              effectiveBom !== undefined ? { bom: effectiveBom } : undefined
+            ),
+          // File System Access 仕様上、showSaveFilePicker() で既存ファイルを選ぶと戻る前に 0 バイト化されるため、
+          // バックアップ有効時はピッカーを開く前にユーザーへ事前確認する（キャンセル時はピッカーを開かず中止）。
+          confirmSaveAsBackup: () => confirmSaveAsBackupBeforePicker(commonSettings.backup.createBackup),
+          pickSaveFile: async () => {
+            try {
+              return await (window as any).showSaveFilePicker({
+                suggestedName: targetTitle,
+                types: [
+                  {
+                    description: selectedFilter.description,
+                    accept: { 'text/*': selectedFilter.extensions },
+                  },
+                ],
+              });
+            } catch (pickerErr: any) {
+              if (pickerErr.name === 'AbortError') return undefined;
+              throw pickerErr;
             }
-          }
-          return true;
-        },
-        downloadFile: (encoded) => {
-          const blob = new Blob([encoded as any], { type: 'text/plain' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = targetTitle;
-          a.click();
-          URL.revokeObjectURL(url);
-        },
-      });
+          },
+          backupSourceBytes: backupSourceRawBytes,
+          backupExistingTarget: backupExistingTargetFn,
+          downloadFile: (encoded) => {
+            const blob = new Blob([encoded as any], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = targetTitle;
+            a.click();
+            URL.revokeObjectURL(url);
+          },
+        });
+      } else {
+        // 経路 A（主経路: showDirectoryPicker() で取得したフォルダへの非破壊保存）
+        // 確定した実ファイル名でマクロ -> EditorConfig -> 欠落チェック -> エンコード -> 原本退避 -> 書込を実行。
+        result = await executeSafeDirectorySave({
+          directoryHandle: overrides.directoryHandle,
+          fileName: targetTitle,
+          exportOnly,
+          confirmOverwrite: (_existingHandle, existingName) =>
+            window.confirm(
+              `「${existingName}」は既に存在します。上書きしますか？\n\n` +
+                `（[OK] 後に保存時マクロ・文字コード検証・原本バックアップを行い、一時ファイルへ書き込み成功時のみ差し替えます）`
+            ),
+          runMacros: async (actualFileName) => {
+            if (isRunningSaveMacroRef.current) {
+              return { proceedSave: true };
+            }
+            isRunningSaveMacroRef.current = true;
+            try {
+              return await runSaveTimeMacros({
+                macros: commonSettings.macros,
+                isAlreadyRunning: false,
+                isReadOnly: Boolean(doc.isReadOnly),
+                getScript: (id) => PlatformService.getMacroCode(id),
+                execute: async (script) => {
+                  await runSaveMacroRef.current(script, doc, actualFileName);
+                },
+                onSkipNotice: (msg) => showStatusNotification(msg),
+              });
+            } finally {
+              isRunningSaveMacroRef.current = false;
+            }
+          },
+          buildTextToSave: (actualFileName) => {
+            snapshotVersion = snapshotBuffer.getVersion();
+            const rawTextToSave =
+              overrides?.contentOverride !== undefined
+                ? overrides.contentOverride
+                : explicitLineEnding
+                ? snapshotBuffer.getText(explicitLineEnding)
+                : snapshotBuffer.getText();
+            const ecSaveProps =
+              !exportOnly && parsedEditorConfig
+                ? resolveEditorConfig(parsedEditorConfig, actualFileName)
+                : null;
+            const textToSave = ecSaveProps
+              ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
+              : rawTextToSave;
+            return { textToSave };
+          },
+          ensureEncodingLoaded: () => CharEncoding.ensureLoaded(),
+          confirmLossless: (textToSave) => {
+            const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
+            if (lossCheck.lossless) return true;
+            const sampleChar = lossCheck.firstLossyChar || '?';
+            return window.confirm(
+              `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
+                `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
+                `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
+            );
+          },
+          encode: (textToSave) =>
+            CharEncoding.encode(
+              textToSave,
+              targetEncoding,
+              effectiveBom !== undefined ? { bom: effectiveBom } : undefined
+            ),
+          backupExistingTarget: backupExistingTargetFn,
+        });
+      }
 
       if (!result.saved) {
         if (result.abortedAt === 'skipped-unmodified') {
           showStatusNotification('変更がないため上書き保存をスキップしました（共通設定「ファイル」で変更可能）。');
           return true;
         }
+        if (result.abortedAt === 'invalid-filename') {
+          alert(result.abortedMessage || 'ファイル名を確認してください。');
+          return false;
+        }
         if (result.abortedAt === 'macro') {
           showStatusNotification(result.abortedMessage || '保存時マクロエラーにより保存を中止しました。');
+          return false;
+        }
+        if (result.abortedAt === 'picker-activation-lost' && result.encoded) {
+          const msg =
+            result.abortedMessage ||
+            'ブラウザの操作要件が失効したため保存ダイアログを開けませんでした。再試行ボタンから保存ダイアログを開いてください。';
+          showStatusNotification(msg);
+          setPendingPickerRetryState({
+            doc,
+            fileName: targetTitle,
+            encoding: targetEncoding,
+            lineEnding: explicitLineEnding,
+            bom: effectiveBom,
+            contentOverride: overrides?.contentOverride,
+            exportOnly,
+            fileFilter: overrides?.fileFilter,
+            textToSave: result.textToSave ?? '',
+            encoded: result.encoded,
+            snapshotVersion,
+            message: msg,
+          });
+          return false;
         }
         return false;
       }
@@ -3511,14 +3651,34 @@ export const App: React.FC = () => {
     return await saveDocument(currentDoc, false);
   };
 
-  // 名前を付けて保存ダイアログ確定ハンドラ
+  // 名前を付けて保存ダイアログ確定ハンドラ（経路 A: directoryHandle / 経路 B: useStandardPicker）
   const handleConfirmSaveAs = async (params: SaveAsParams) => {
     setIsSaveAsOpen(false);
+    const activePutFile = putFileDialogState;
+    setPutFileDialogState(null);
+    if (activePutFile) {
+      await saveDocument(activePutFile.doc, true, {
+        fileName: params.fileName,
+        encoding: params.encoding,
+        lineEnding: params.lineEnding === 'keep' ? undefined : params.lineEnding,
+        bom: params.bom,
+        contentOverride: activePutFile.contentOverride,
+        exportOnly: true,
+        directoryHandle: params.directoryHandle,
+        useStandardPicker: params.useStandardPicker,
+        fileFilter: params.fileFilter,
+      });
+      restoreEditorFocus();
+      return;
+    }
     const ok = await saveDocument(currentDoc, true, {
       fileName: params.fileName,
       encoding: params.encoding,
       lineEnding: params.lineEnding === 'keep' ? undefined : params.lineEnding,
       bom: params.bom,
+      directoryHandle: params.directoryHandle,
+      useStandardPicker: params.useStandardPicker,
+      fileFilter: params.fileFilter,
     });
     const afterSave = pendingAfterSaveAsRef.current;
     pendingAfterSaveAsRef.current = null;
@@ -4958,12 +5118,16 @@ export const App: React.FC = () => {
           const suggested = action.pathHint
             ? action.pathHint.split(/[\\/]/).pop() || currentDoc.title
             : currentDoc.title;
-          void saveDocument(currentDoc, true, {
-            fileName: suggested,
+          setPutFileDialogState({
+            doc: currentDoc,
+            suggestedName: suggested,
             encoding: mappedEnc,
             contentOverride,
-            exportOnly: true,
+            pathHint: action.pathHint,
+            contentLabel: label,
           });
+          pendingAfterSaveAsRef.current = null;
+          setIsSaveAsOpen(true);
           break;
         }
         case 'InsFile': {
@@ -9969,12 +10133,16 @@ export const App: React.FC = () => {
           {isSaveAsOpen && (
             <SaveAsDialog
               isOpen={isSaveAsOpen}
-              currentTitle={currentDoc.title}
-              currentEncoding={currentDoc.encoding}
-              currentLineEnding={currentDoc.lineEnding}
-              currentHasBom={currentDoc.hasBom}
+              mode={putFileDialogState ? 'put-file' : 'save-as'}
+              pathHint={putFileDialogState?.pathHint}
+              contentLabel={putFileDialogState?.contentLabel}
+              currentTitle={putFileDialogState?.suggestedName ?? currentDoc.title}
+              currentEncoding={putFileDialogState?.encoding ?? currentDoc.encoding}
+              currentLineEnding={putFileDialogState ? putFileDialogState.doc.lineEnding : currentDoc.lineEnding}
+              currentHasBom={putFileDialogState ? putFileDialogState.doc.hasBom : currentDoc.hasBom}
               onClose={() => {
                 pendingAfterSaveAsRef.current = null;
+                setPutFileDialogState(null);
                 setIsSaveAsOpen(false);
                 restoreEditorFocus();
               }}
@@ -10430,6 +10598,77 @@ export const App: React.FC = () => {
               >
                 キャンセル
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 経路 B transient activation 失効時の再試行モーダル（ユーザー操作起点で準備済みバイトを即時保存） */}
+      {pendingPickerRetryState && (
+        <div
+          className="sakura-dialog-overlay"
+          onClick={() => {
+            setPendingPickerRetryState(null);
+            restoreEditorFocus();
+          }}
+        >
+          <div
+            className="sakura-dialog-window"
+            role="dialog"
+            aria-label="保存ダイアログの再試行"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '440px', maxWidth: 'calc(100vw - 24px)' }}
+          >
+            <div className="sakura-dialog-titlebar">
+              <span>保存ダイアログの再試行</span>
+            </div>
+            <div className="sakura-dialog-body" style={{ fontSize: '12px', lineHeight: '1.5' }}>
+              <div style={{ marginBottom: '12px' }}>{pendingPickerRetryState.message}</div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                <button
+                  type="button"
+                  className="sakura-dialog-btn primary"
+                  onClick={async () => {
+                    const retry = pendingPickerRetryState;
+                    setPendingPickerRetryState(null);
+                    const ok = await saveDocument(retry.doc, true, {
+                      fileName: retry.fileName,
+                      encoding: retry.encoding,
+                      lineEnding: retry.lineEnding,
+                      bom: retry.bom,
+                      contentOverride: retry.contentOverride,
+                      exportOnly: retry.exportOnly,
+                      fileFilter: retry.fileFilter,
+                      useStandardPicker: true,
+                      prePrepared: {
+                        textToSave: retry.textToSave,
+                        encoded: retry.encoded,
+                        snapshotVersion: retry.snapshotVersion,
+                      },
+                    });
+                    const afterSave = pendingAfterSaveAsRef.current;
+                    pendingAfterSaveAsRef.current = null;
+                    if (ok && afterSave) {
+                      afterSave();
+                    } else {
+                      restoreEditorFocus();
+                    }
+                  }}
+                >
+                  保存ダイアログを開く
+                </button>
+                <button
+                  type="button"
+                  className="sakura-dialog-btn"
+                  onClick={() => {
+                    pendingAfterSaveAsRef.current = null;
+                    setPendingPickerRetryState(null);
+                    restoreEditorFocus();
+                  }}
+                >
+                  キャンセル
+                </button>
+              </div>
             </div>
           </div>
         </div>
