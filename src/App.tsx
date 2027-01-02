@@ -86,6 +86,10 @@ import {
   type SafeSavePipelineResult,
   type SaveFileFilterId,
 } from './core/platform/SafeSavePipeline';
+import {
+  saveAllWithEntryRouting,
+  saveDocumentWithEntryRouting,
+} from './core/platform/SaveEntryCoordinator';
 import { lineEndingLength, lineEndingToString, type CharacterEncoding, type LineEnding, type Position, type SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
 import { TextTransform } from './core/transform/TextTransform';
@@ -651,6 +655,7 @@ export const App: React.FC = () => {
     y: 0,
   });
   const [isSaveAsOpen, setIsSaveAsOpen] = useState(false);
+  const [saveAsTargetDoc, setSaveAsTargetDoc] = useState<TabDoc | null>(null);
   const [putFileDialogState, setPutFileDialogState] = useState<{
     doc: TabDoc;
     suggestedName: string;
@@ -3157,6 +3162,7 @@ export const App: React.FC = () => {
           return false;
         }
         if (result.abortedAt === 'picker-activation-lost' && result.encoded) {
+          lastSaveAbortedByActivationRef.current = true;
           const msg =
             result.abortedMessage ||
             'ブラウザの操作要件が失効したため保存ダイアログを開けませんでした。再試行ボタンから保存ダイアログを開いてください。';
@@ -3291,19 +3297,48 @@ export const App: React.FC = () => {
     }
   };
 
-  // C38: すべて上書き保存（無題タブは前面切替してから保存し、キャンセル時は中断を確認）
-  const handleSaveAll = async () => {
-    for (const tab of tabs) {
-      if (!tab.isModified) continue;
-      if (!tab.fileHandle) {
-        setActiveTabId(tab.id);
-      }
-      const saved = await saveDocument(tab, false);
-      if (!saved) {
-        showStatusNotification(`「${tab.title}」の保存がキャンセルまたは未完了のため、すべて保存を中断しました。`);
-        return;
-      }
+  // すべての保存入口から共通の SaveAsDialog を開いて結果を待機する
+  const pendingSaveAsResolveRef = useRef<((ok: boolean) => void) | null>(null);
+  const lastSaveAbortedByActivationRef = useRef<boolean>(false);
+
+  const resolvePendingSaveAs = (ok: boolean) => {
+    const resolve = pendingSaveAsResolveRef.current;
+    pendingSaveAsResolveRef.current = null;
+    if (resolve) resolve(ok);
+  };
+
+  const requestSaveAsDialogForDoc = (doc: TabDoc): Promise<boolean> => {
+    if (pendingSaveAsResolveRef.current) {
+      return Promise.resolve(false);
     }
+    setActiveTabId(doc.id);
+    setPutFileDialogState(null);
+    setSaveAsTargetDoc(doc);
+    setIsSaveAsOpen(true);
+    return new Promise<boolean>((resolve) => {
+      pendingSaveAsResolveRef.current = resolve;
+    });
+  };
+
+  const saveDocWithUnifiedRouting = (doc: TabDoc): Promise<boolean> =>
+    saveDocumentWithEntryRouting(doc, {
+      focusTab: (tabId) => setActiveTabId(tabId),
+      promptSaveAsDialog: (target) => requestSaveAsDialogForDoc(target),
+      overwriteDirectly: (target) => saveDocument(target, false),
+    });
+
+  // C38: すべて上書き保存（未取得文書は前面切替して SaveAsDialog を順に開き、途中保存済みは維持・キャンセル時は残りを中断）
+  const handleSaveAll = async () => {
+    await saveAllWithEntryRouting(tabs, {
+      focusTab: (tabId) => setActiveTabId(tabId),
+      promptSaveAsDialog: (tab) => requestSaveAsDialogForDoc(tab),
+      overwriteDirectly: (tab) => saveDocument(tab, false),
+      onInterrupted: (tab) => {
+        showStatusNotification(
+          `「${tab.title}」の保存がキャンセルまたは未完了のため、すべて保存を中断しました（途中まで保存済みの文書は保持しています）。`
+        );
+      },
+    });
   };
 
   // 行インデント (字下げ)
@@ -3638,24 +3673,21 @@ export const App: React.FC = () => {
     handleOpen();
   }, [tabs, detectTypeFromFilename, addRecentFile, handleOpen, addOrReplaceTab, commonSettings.file.defaultEncoding, applyEditorConfigToNewDoc]);
 
-  // C38: タブ閉鎖後に SaveAsDialog 経由で保存完了した際の後処理コールバック保持
-  const pendingAfterSaveAsRef = useRef<(() => void) | null>(null);
-
-  // 上書き保存 / 名前を付けて保存
+  // 上書き保存 / 名前を付けて保存（ハンドル未取得の初回保存は全入口で共通 SaveAsDialog へ誘導）
   const handleSave = async (saveAs: boolean = false) => {
     if (saveAs) {
-      pendingAfterSaveAsRef.current = null;
-      setIsSaveAsOpen(true);
-      return true;
+      return await requestSaveAsDialogForDoc(currentDoc);
     }
-    return await saveDocument(currentDoc, false);
+    return await saveDocWithUnifiedRouting(currentDoc);
   };
 
   // 名前を付けて保存ダイアログ確定ハンドラ（経路 A: directoryHandle / 経路 B: useStandardPicker）
   const handleConfirmSaveAs = async (params: SaveAsParams) => {
     setIsSaveAsOpen(false);
     const activePutFile = putFileDialogState;
+    const targetDoc = saveAsTargetDoc ?? currentDoc;
     setPutFileDialogState(null);
+    setSaveAsTargetDoc(null);
     if (activePutFile) {
       await saveDocument(activePutFile.doc, true, {
         fileName: params.fileName,
@@ -3671,7 +3703,8 @@ export const App: React.FC = () => {
       restoreEditorFocus();
       return;
     }
-    const ok = await saveDocument(currentDoc, true, {
+    lastSaveAbortedByActivationRef.current = false;
+    const ok = await saveDocument(targetDoc, true, {
       fileName: params.fileName,
       encoding: params.encoding,
       lineEnding: params.lineEnding === 'keep' ? undefined : params.lineEnding,
@@ -3680,11 +3713,12 @@ export const App: React.FC = () => {
       useStandardPicker: params.useStandardPicker,
       fileFilter: params.fileFilter,
     });
-    const afterSave = pendingAfterSaveAsRef.current;
-    pendingAfterSaveAsRef.current = null;
-    if (ok && afterSave) {
-      afterSave();
-    } else {
+    // transient activation 失効時は再試行モーダル完了まで pendingSaveAsResolveRef を保持
+    if (!ok && lastSaveAbortedByActivationRef.current) {
+      return;
+    }
+    resolvePendingSaveAs(ok);
+    if (!ok) {
       restoreEditorFocus();
     }
   };
@@ -3746,19 +3780,12 @@ export const App: React.FC = () => {
         title: target.title,
         onYes: async () => {
           setSaveConfirmState(null);
-          if (!target.fileHandle) {
-            setActiveTabId(id);
-            pendingAfterSaveAsRef.current = () => {
-              closeTabDirect(id);
-              afterClose?.();
-            };
-            setIsSaveAsOpen(true);
-            return;
-          }
-          const saved = await saveDocument(target, false);
+          const saved = await saveDocWithUnifiedRouting(target);
           if (saved) {
             closeTabDirect(id);
             afterClose?.();
+          } else {
+            restoreEditorFocus();
           }
         },
         onNo: () => {
@@ -3803,7 +3830,7 @@ export const App: React.FC = () => {
           return;
         }
         if (choice === 'yes') {
-          const saved = await saveDocument(tab, false);
+          const saved = await saveDocWithUnifiedRouting(tab);
           if (!saved) {
             restoreEditorFocus();
             return;
@@ -3864,7 +3891,7 @@ export const App: React.FC = () => {
           return;
         }
         if (choice === 'yes') {
-          const saved = await saveDocument(tab, false);
+          const saved = await saveDocWithUnifiedRouting(tab);
           if (!saved) {
             restoreEditorFocus();
             return;
@@ -5126,7 +5153,7 @@ export const App: React.FC = () => {
             pathHint: action.pathHint,
             contentLabel: label,
           });
-          pendingAfterSaveAsRef.current = null;
+          setSaveAsTargetDoc(currentDoc);
           setIsSaveAsOpen(true);
           break;
         }
@@ -6189,8 +6216,9 @@ export const App: React.FC = () => {
       case 'save-all': handleSaveAll(); break;
       case 'save-quiet': handleSave(false); break;
       case 'save-close': {
-        saveDocument(currentDoc, false).then((ok) => {
-          if (ok) handleCloseTab(activeTabId, true);
+        const targetTabId = currentDoc.id;
+        void saveDocWithUnifiedRouting(currentDoc).then((ok) => {
+          if (ok) handleCloseTab(targetTabId, true);
         });
         break;
       }
@@ -7718,7 +7746,14 @@ export const App: React.FC = () => {
         if (isSearchOpen) { setIsSearchOpen(false); restoreEditorFocus(); break; }
         if (isGrepOpen) { setIsGrepOpen(false); restoreEditorFocus(); break; }
         if (isEncodingOpen) { setIsEncodingOpen(false); restoreEditorFocus(); break; }
-        if (isSaveAsOpen) { setIsSaveAsOpen(false); restoreEditorFocus(); break; }
+        if (isSaveAsOpen) {
+          setIsSaveAsOpen(false);
+          setPutFileDialogState(null);
+          setSaveAsTargetDoc(null);
+          resolvePendingSaveAs(false);
+          restoreEditorFocus();
+          break;
+        }
         if (isJumpOpen) { setIsJumpOpen(false); restoreEditorFocus(); break; }
         if (isOutlineOpen) { setIsOutlineOpen(false); restoreEditorFocus(); break; }
         if (isPropertyOpen) { setIsPropertyOpen(false); restoreEditorFocus(); break; }
@@ -7993,7 +8028,10 @@ export const App: React.FC = () => {
         { id: 'save-as', label: '名前を付けて保存(A)...', shortcut: 'Shift+Ctrl+S', icon: <SaveAsIcon size={16} />, action: () => handleSave(true) },
         { id: 'save-all', label: 'すべて上書き保存(Z)', icon: <SaveAllIcon size={16} />, action: handleSaveAll },
         { id: 'f-sep1', label: '', separator: true },
-        { id: 'save-close', label: '保存して閉じる(E)', icon: <SaveCloseIcon size={16} />, action: () => { saveDocument(currentDoc, false).then((ok) => { if (ok) handleCloseTab(activeTabId, true); }); } },
+        { id: 'save-close', label: '保存して閉じる(E)', icon: <SaveCloseIcon size={16} />, action: () => {
+          const targetTabId = currentDoc.id;
+          void saveDocWithUnifiedRouting(currentDoc).then((ok) => { if (ok) handleCloseTab(targetTabId, true); });
+        } },
         { id: 'close', label: '閉じる(C)', shortcut: 'Ctrl+F4', icon: <CloseIcon size={16} />, action: () => handleCloseTab(activeTabId) },
         { id: 'close-untitled', label: '閉じて(無題)(R)', icon: <CloseUntitledIcon size={16} />, action: () => { handleCloseTab(activeTabId, false, () => handleNew()); } },
         { id: 'close-open', label: '閉じて開く(L)...', shortcut: 'Shift+Ctrl+F4', icon: <CloseOpenIcon size={16} />, action: () => { handleCloseTab(activeTabId, false, () => { void handleOpen(); }); } },
@@ -8910,7 +8948,7 @@ export const App: React.FC = () => {
             const targetDoc = tabs.find((t) => t.id === id);
             setActiveTabId(id);
             if (targetDoc) {
-              void saveDocument(targetDoc, false);
+              void saveDocWithUnifiedRouting(targetDoc);
             }
           }}
           onNewTab={handleNew}
@@ -9648,7 +9686,7 @@ export const App: React.FC = () => {
             const targetDoc = tabs.find((t) => t.id === id);
             setActiveTabId(id);
             if (targetDoc) {
-              void saveDocument(targetDoc, false);
+              void saveDocWithUnifiedRouting(targetDoc);
             }
           }}
           onNewTab={handleNew}
@@ -10136,14 +10174,23 @@ export const App: React.FC = () => {
               mode={putFileDialogState ? 'put-file' : 'save-as'}
               pathHint={putFileDialogState?.pathHint}
               contentLabel={putFileDialogState?.contentLabel}
-              currentTitle={putFileDialogState?.suggestedName ?? currentDoc.title}
-              currentEncoding={putFileDialogState?.encoding ?? currentDoc.encoding}
-              currentLineEnding={putFileDialogState ? putFileDialogState.doc.lineEnding : currentDoc.lineEnding}
-              currentHasBom={putFileDialogState ? putFileDialogState.doc.hasBom : currentDoc.hasBom}
+              currentTitle={putFileDialogState?.suggestedName ?? (saveAsTargetDoc ?? currentDoc).title}
+              currentEncoding={putFileDialogState?.encoding ?? (saveAsTargetDoc ?? currentDoc).encoding}
+              currentLineEnding={
+                putFileDialogState
+                  ? putFileDialogState.doc.lineEnding
+                  : (saveAsTargetDoc ?? currentDoc).lineEnding
+              }
+              currentHasBom={
+                putFileDialogState
+                  ? putFileDialogState.doc.hasBom
+                  : (saveAsTargetDoc ?? currentDoc).hasBom
+              }
               onClose={() => {
-                pendingAfterSaveAsRef.current = null;
                 setPutFileDialogState(null);
+                setSaveAsTargetDoc(null);
                 setIsSaveAsOpen(false);
+                resolvePendingSaveAs(false);
                 restoreEditorFocus();
               }}
               onSave={handleConfirmSaveAs}
@@ -10631,6 +10678,7 @@ export const App: React.FC = () => {
                   onClick={async () => {
                     const retry = pendingPickerRetryState;
                     setPendingPickerRetryState(null);
+                    lastSaveAbortedByActivationRef.current = false;
                     const ok = await saveDocument(retry.doc, true, {
                       fileName: retry.fileName,
                       encoding: retry.encoding,
@@ -10646,11 +10694,13 @@ export const App: React.FC = () => {
                         snapshotVersion: retry.snapshotVersion,
                       },
                     });
-                    const afterSave = pendingAfterSaveAsRef.current;
-                    pendingAfterSaveAsRef.current = null;
-                    if (ok && afterSave) {
-                      afterSave();
-                    } else {
+                    if (!ok && lastSaveAbortedByActivationRef.current) {
+                      return;
+                    }
+                    if (!retry.exportOnly) {
+                      resolvePendingSaveAs(ok);
+                    }
+                    if (!ok) {
                       restoreEditorFocus();
                     }
                   }}
@@ -10661,8 +10711,11 @@ export const App: React.FC = () => {
                   type="button"
                   className="sakura-dialog-btn"
                   onClick={() => {
-                    pendingAfterSaveAsRef.current = null;
+                    const retry = pendingPickerRetryState;
                     setPendingPickerRetryState(null);
+                    if (!retry.exportOnly) {
+                      resolvePendingSaveAs(false);
+                    }
                     restoreEditorFocus();
                   }}
                 >
