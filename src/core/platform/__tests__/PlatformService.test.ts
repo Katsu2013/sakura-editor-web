@@ -397,14 +397,24 @@ describe('FileLimits', () => {
     expect(confirmSaveAsBackupBeforePicker(true, cancelMock)).toBe(false);
     expect(cancelMock).toHaveBeenCalledTimes(1);
 
-    // Static ordering check in App.tsx saveDocument
+    // Static ordering check in App.tsx saveDocument:
+    // ALL abortable steps (macro, EditorConfig, lossy check, encode, backup warning) MUST appear before showSaveFilePicker().
     const saveStart = appSrc.indexOf('const saveDocument = async (');
     expect(saveStart).toBeGreaterThan(-1);
-    const saveBody = appSrc.slice(saveStart, saveStart + 4000);
+    const saveBody = appSrc.slice(saveStart, saveStart + 10000);
+    const safePipelineIdx = saveBody.indexOf('executeSafeSave(');
+    const macroIdx = saveBody.indexOf('runSaveTimeMacros(');
+    const editorConfigIdx = saveBody.indexOf('applyEditorConfigOnSave(');
+    const lossyIdx = saveBody.indexOf('checkLosslessEncoding(');
+    const encodeIdx = saveBody.indexOf('CharEncoding.encode(');
     const confirmIdx = saveBody.indexOf('confirmSaveAsBackupBeforePicker(');
     const pickerIdx = saveBody.indexOf('.showSaveFilePicker(');
-    expect(confirmIdx).toBeGreaterThan(-1);
-    expect(pickerIdx).toBeGreaterThan(-1);
-    expect(confirmIdx).toBeLessThan(pickerIdx);
+    expect(safePipelineIdx).toBeGreaterThan(-1);
+    expect(macroIdx).toBeGreaterThan(safePipelineIdx);
+    expect(editorConfigIdx).toBeGreaterThan(macroIdx);
+    expect(lossyIdx).toBeGreaterThan(editorConfigIdx);
+    expect(encodeIdx).toBeGreaterThan(lossyIdx);
+    expect(confirmIdx).toBeGreaterThan(encodeIdx);
+    expect(pickerIdx).toBeGreaterThan(confirmIdx);
   });
 });

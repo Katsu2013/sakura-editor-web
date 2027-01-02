@@ -77,6 +77,7 @@ import {
   confirmEditorFileSize,
   confirmSaveAsBackupBeforePicker,
 } from './core/platform/FileLimits';
+import { executeSafeSave } from './core/platform/SafeSavePipeline';
 import { lineEndingLength, lineEndingToString, type CharacterEncoding, type LineEnding, type Position, type SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
 import { TextTransform } from './core/transform/TextTransform';
@@ -2860,6 +2861,8 @@ export const App: React.FC = () => {
   };
 
   // 単一タブの保存 (S01/S02/S08/S09/S10: 混在改行保持・原本バックアップ・変換欠損警告・保存中追記保護・BOM維持)
+  // 破壊的確定（showSaveFilePicker / createWritable）の前に、すべての中止可能処理
+  // （保存時自動実行マクロ、EditorConfig 整形、欠落チェック、エンコード）を完了させる。
   const saveDocument = async (
     doc: TabDoc,
     saveAs: boolean = false,
@@ -2886,41 +2889,33 @@ export const App: React.FC = () => {
           ? true
           : doc.hasBom;
 
-      let handle = exportOnly ? undefined : doc.fileHandle;
-      let pickedViaSavePicker = false;
-      if (saveAs || !handle) {
-        if ('showSaveFilePicker' in window) {
-          // File System Access 仕様上、showSaveFilePicker() で既存ファイルを選ぶと戻る前に 0 バイト化されるため、
-          // バックアップ有効時はピッカーを開く前にユーザーへ事前確認する（キャンセル時はピッカーを開かず中止）。
-          if (!confirmSaveAsBackupBeforePicker(commonSettings.backup.createBackup)) {
-            return false;
-          }
-          try {
-            handle = await (window as any).showSaveFilePicker({
-              suggestedName: targetTitle,
-              types: [
-                {
-                  description: 'テキストファイル (*.txt;*.c;*.cpp;*.js;*.py;*.*)',
-                  accept: { 'text/*': ['.txt', '.c', '.cpp', '.h', '.js', '.ts', '.py', '.html', '.md', '.log', '.ini', '.mac'] },
-                },
-              ],
-            });
-            pickedViaSavePicker = true;
-          } catch (pickerErr: any) {
-            if (pickerErr.name === 'AbortError') return false;
-            throw pickerErr;
-          }
-        }
-      }
+      const snapshotBuffer = doc.buffer;
+      let snapshotVersion = snapshotBuffer.getVersion();
 
-      // 保存時自動実行マクロ（保存先確定後・欠落検知／エンコード／書込前）
-      // GetSaveFilename() へ保存先ファイル名のみを渡し、OS フルパスは捏造しない。
-      // exportOnly（PutFile 代替）時は現在文書保存ではないため保存時マクロを呼ばない。
-      const resolvedSaveFileName = handle?.name || targetTitle;
-      if (!exportOnly) {
-        const saveMacroOutcome = await (async () => {
+      const backupSourceRawBytes = () => {
+        if (commonSettings.backup.createBackup && doc.rawBytes && doc.rawBytes.byteLength > 0) {
+          PlatformService.saveBackupBytes(doc.id, doc.title, doc.rawBytes, {
+            backupType: commonSettings.backup.backupType,
+            ext: commonSettings.backup.backupExtension,
+            maxGenerations: commonSettings.backup.maxGenerations,
+          });
+        }
+      };
+
+      const result = await executeSafeSave({
+        exportOnly,
+        saveAs,
+        existingHandle: doc.fileHandle,
+        isModified: doc.isModified,
+        saveWithoutChange: commonSettings.file.saveWithoutChange !== false,
+        targetTitle,
+        hasSaveFilePicker: 'showSaveFilePicker' in window,
+        // 保存時自動実行マクロ（ピッカー／書込前）
+        // 別名保存時は showSaveFilePicker() 呼び出し前のため候補ファイル名（proposedFileName）を渡し、
+        // OS フルパスは捏造しない。exportOnly（PutFile 代替）時は現在文書保存ではないため呼ばない。
+        runMacros: async (proposedFileName) => {
           if (isRunningSaveMacroRef.current) {
-            return { proceedSave: true, ranCount: 0 };
+            return { proceedSave: true };
           }
           isRunningSaveMacroRef.current = true;
           try {
@@ -2930,146 +2925,78 @@ export const App: React.FC = () => {
               isReadOnly: Boolean(doc.isReadOnly),
               getScript: (id) => PlatformService.getMacroCode(id),
               execute: async (script) => {
-                await runSaveMacroRef.current(script, doc, resolvedSaveFileName);
+                await runSaveMacroRef.current(script, doc, proposedFileName);
               },
               onSkipNotice: (msg) => showStatusNotification(msg),
             });
           } finally {
             isRunningSaveMacroRef.current = false;
           }
-        })();
-        if (!saveMacroOutcome.proceedSave) {
-          const extra = pickedViaSavePicker
-            ? '（ブラウザ仕様により選択済みファイルは空になっている可能性があります。編集内容は保持しています）'
-            : '';
-          showStatusNotification(`${saveMacroOutcome.abortedMessage || '保存時マクロエラーにより保存を中止しました。'}${extra}`);
-          return false;
-        }
-      }
-
-      // S09: マクロ実行完了後の最新バッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
-      const snapshotBuffer = doc.buffer;
-      const snapshotVersion = snapshotBuffer.getVersion();
-
-      // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
-      const rawTextToSave =
-        overrides?.contentOverride !== undefined
-          ? overrides.contentOverride
-          : explicitLineEnding
-          ? snapshotBuffer.getText(explicitLineEnding)
-          : snapshotBuffer.getText();
-      // 保存時処理順: 保存時自動実行マクロ -> EditorConfig (trim_trailing_whitespace -> insert_final_newline) -> 欠落検知
-      const ecSaveProps =
-        !exportOnly && parsedEditorConfig
-          ? resolveEditorConfig(parsedEditorConfig, resolvedSaveFileName)
-          : null;
-      const textToSave = ecSaveProps
-        ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
-        : rawTextToSave;
-
-      // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字を事前検知して警告
-      await CharEncoding.ensureLoaded();
-      const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
-      if (!lossCheck.lossless) {
-        const sampleChar = lossCheck.firstLossyChar || '?';
-        const proceed = window.confirm(
-          `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
-            `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
-            `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
-        );
-        if (!proceed) return false;
-      }
-
-      const encoded = CharEncoding.encode(
-        textToSave,
-        targetEncoding,
-        effectiveBom !== undefined ? { bom: effectiveBom } : undefined
-      );
-
-      if ((saveAs || !doc.fileHandle) && !handle) {
-        {
-          // ダウンロード経路: 保存先の原本取得は不可のため、退避済み rawBytes または今回テキストを退避
-          if (commonSettings.backup.createBackup && doc.rawBytes && doc.rawBytes.byteLength > 0) {
-            PlatformService.saveBackupBytes(doc.id, targetTitle, doc.rawBytes, {
-              backupType: commonSettings.backup.backupType,
-              ext: commonSettings.backup.backupExtension,
-              maxGenerations: commonSettings.backup.maxGenerations,
-            });
-          }
-          const blob = new Blob([encoded as any], { type: 'text/plain' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = targetTitle;
-          a.click();
-          URL.revokeObjectURL(url);
-
-          if (exportOnly) return true;
-
-          const editedDuringSave = snapshotBuffer.getVersion() !== snapshotVersion;
-          // S01: 明示改行変換は保存成功後にのみバッファへ反映
-          if (!editedDuringSave && explicitLineEnding && explicitLineEnding !== doc.lineEnding) {
-            doc.undoManager.pushState({
-              text: snapshotBuffer.getText(),
-              cursor: { ...doc.cursor },
-              selection: doc.selection ? { ...doc.selection } : null,
-              lineEnding: doc.lineEnding,
-              encoding: doc.encoding,
-              hasBom: doc.hasBom,
-            });
-            snapshotBuffer.convertAllLineEndings(explicitLineEnding);
-          }
-
-          if (!editedDuringSave) {
-            snapshotBuffer.clearModifiedStatus();
-            doc.undoManager.setCleanText(textToSave);
-            PlatformService.clearAutoSave(doc.id);
-            PlatformService.clearAutoSave(doc.title);
-          }
-
-          const nextTypeId =
-            targetTitle !== doc.title ? detectTypeFromFilename(targetTitle, textToSave) : doc.typeSettingId;
-          setTabs((prev) =>
-            prev.map((t) =>
-              t.id === doc.id
-                ? {
-                    ...t,
-                    title: targetTitle,
-                    encoding: targetEncoding,
-                    lineEnding: targetLineEnding,
-                    hasBom: effectiveBom,
-                    typeSettingId: nextTypeId,
-                    isModified: editedDuringSave ? true : false,
-                    rawBytes: encoded.byteLength <= 2 * 1024 * 1024 ? encoded : undefined,
-                  }
-                : t
-            )
+        },
+        // S09: マクロ実行完了後の最新バッファ版数を記録（保存中の後続編集を保存済み扱いしないため）
+        // S01: 通常保存および Save As「変換しない」時は各行の混在改行をそのまま保持する
+        buildTextToSave: (proposedFileName) => {
+          snapshotVersion = snapshotBuffer.getVersion();
+          const rawTextToSave =
+            overrides?.contentOverride !== undefined
+              ? overrides.contentOverride
+              : explicitLineEnding
+              ? snapshotBuffer.getText(explicitLineEnding)
+              : snapshotBuffer.getText();
+          const ecSaveProps =
+            !exportOnly && parsedEditorConfig
+              ? resolveEditorConfig(parsedEditorConfig, proposedFileName)
+              : null;
+          const textToSave = ecSaveProps
+            ? applyEditorConfigOnSave(rawTextToSave, ecSaveProps, targetLineEnding)
+            : rawTextToSave;
+          return { textToSave };
+        },
+        ensureEncodingLoaded: () => CharEncoding.ensureLoaded(),
+        // S08: Shift_JIS / EUC-JP / ISO-2022-JP で変換欠落する文字をピッカー前に検知して警告
+        confirmLossless: (textToSave) => {
+          const lossCheck = CharEncoding.checkLosslessEncoding(textToSave, targetEncoding);
+          if (lossCheck.lossless) return true;
+          const sampleChar = lossCheck.firstLossyChar || '?';
+          return window.confirm(
+            `文字コード「${CharEncoding.getEncodingLabel(targetEncoding)}」では表現できない文字が ${lossCheck.lossyCount} 文字含まれています（例: 「${sampleChar}」）。\n` +
+              `このまま保存すると該当文字が「?」に置き換わり失われます。\n\n` +
+              `このまま保存を続行しますか？（[キャンセル] で保存を中止し元の本文・ファイルを保持します）`
           );
-          addRecentFile(targetTitle);
-          return !editedDuringSave;
-        }
-      }
-
-      if (handle) {
-        if (pickedViaSavePicker) {
-          // File System Access 仕様上、showSaveFilePicker() が戻る前に既存ファイルは 0 バイト化されるため、
-          // 上書き先の handle.getFile() による原本バックアップは取得不可。保存元文書の退避済み rawBytes のみを退避し、
-          // ピッカーで承認済みの保存をここで中断して空ファイルのまま放置しないようにする。
-          if (commonSettings.backup.createBackup) {
-            if (doc.rawBytes && doc.rawBytes.byteLength > 0) {
-              PlatformService.saveBackupBytes(doc.id, doc.title, doc.rawBytes, {
-                backupType: commonSettings.backup.backupType,
-                ext: commonSettings.backup.backupExtension,
-                maxGenerations: commonSettings.backup.maxGenerations,
-              });
-            }
+        },
+        encode: (textToSave) =>
+          CharEncoding.encode(
+            textToSave,
+            targetEncoding,
+            effectiveBom !== undefined ? { bom: effectiveBom } : undefined
+          ),
+        // File System Access 仕様上、showSaveFilePicker() で既存ファイルを選ぶと戻る前に 0 バイト化されるため、
+        // バックアップ有効時はピッカーを開く前にユーザーへ事前確認する（キャンセル時はピッカーを開かず中止）。
+        confirmSaveAsBackup: () => confirmSaveAsBackupBeforePicker(commonSettings.backup.createBackup),
+        pickSaveFile: async () => {
+          try {
+            return await (window as any).showSaveFilePicker({
+              suggestedName: targetTitle,
+              types: [
+                {
+                  description: 'テキストファイル (*.txt;*.c;*.cpp;*.js;*.py;*.*)',
+                  accept: { 'text/*': ['.txt', '.c', '.cpp', '.h', '.js', '.ts', '.py', '.html', '.md', '.log', '.ini', '.mac'] },
+                },
+              ],
+            });
+          } catch (pickerErr: any) {
+            if (pickerErr.name === 'AbortError') return undefined;
+            throw pickerErr;
           }
-        } else if (commonSettings.backup.createBackup) {
-          // 通常の上書き保存: 既存の fileHandle から原バイトを読み取って退避し、退避失敗時は上書きを中止確認
+        },
+        backupSourceBytes: backupSourceRawBytes,
+        // 通常の上書き保存: 既存の fileHandle から原バイトを読み取って退避し、退避失敗時は上書きを中止確認
+        backupExistingTarget: async (existingTargetHandle) => {
+          if (!commonSettings.backup.createBackup) return true;
           let existingBytes: Uint8Array | null = null;
           let existingName = targetTitle;
           try {
-            const origFile: File = await handle.getFile();
+            const origFile = await existingTargetHandle.getFile();
             existingName = origFile.name || targetTitle;
             if (origFile.size > 0) {
               existingBytes = new Uint8Array(await origFile.arrayBuffer());
@@ -3084,19 +3011,86 @@ export const App: React.FC = () => {
               maxGenerations: commonSettings.backup.maxGenerations,
             });
             if (!backupOk) {
-              const forceContinue = window.confirm(
+              return window.confirm(
                 `上書き前の原本バックアップ退避に失敗しました（容量上限等）。\nバックアップなしで「${existingName}」を上書き保存しますか？`
               );
-              if (!forceContinue) return false;
             }
           }
+          return true;
+        },
+        downloadFile: (encoded) => {
+          const blob = new Blob([encoded as any], { type: 'text/plain' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = targetTitle;
+          a.click();
+          URL.revokeObjectURL(url);
+        },
+      });
+
+      if (!result.saved) {
+        if (result.abortedAt === 'skipped-unmodified') {
+          showStatusNotification('変更がないため上書き保存をスキップしました（共通設定「ファイル」で変更可能）。');
+          return true;
+        }
+        if (result.abortedAt === 'macro') {
+          showStatusNotification(result.abortedMessage || '保存時マクロエラーにより保存を中止しました。');
+        }
+        return false;
+      }
+
+      if (exportOnly) return true;
+      const textToSave = result.textToSave ?? '';
+      const encoded = result.encoded!;
+      const savedHandle = result.handle as FileSystemFileHandle | undefined;
+
+      if (result.via === 'download') {
+        const editedDuringSave = snapshotBuffer.getVersion() !== snapshotVersion;
+        // S01: 明示改行変換は保存成功後にのみバッファへ反映
+        if (!editedDuringSave && explicitLineEnding && explicitLineEnding !== doc.lineEnding) {
+          doc.undoManager.pushState({
+            text: snapshotBuffer.getText(),
+            cursor: { ...doc.cursor },
+            selection: doc.selection ? { ...doc.selection } : null,
+            lineEnding: doc.lineEnding,
+            encoding: doc.encoding,
+            hasBom: doc.hasBom,
+          });
+          snapshotBuffer.convertAllLineEndings(explicitLineEnding);
         }
 
-        const writable = await handle.createWritable();
-        await writable.write(encoded);
-        await writable.close();
-        if (exportOnly) return true;
-        const file = await handle.getFile();
+        if (!editedDuringSave) {
+          snapshotBuffer.clearModifiedStatus();
+          doc.undoManager.setCleanText(textToSave);
+          PlatformService.clearAutoSave(doc.id);
+          PlatformService.clearAutoSave(doc.title);
+        }
+
+        const nextTypeId =
+          targetTitle !== doc.title ? detectTypeFromFilename(targetTitle, textToSave) : doc.typeSettingId;
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === doc.id
+              ? {
+                  ...t,
+                  title: targetTitle,
+                  encoding: targetEncoding,
+                  lineEnding: targetLineEnding,
+                  hasBom: effectiveBom,
+                  typeSettingId: nextTypeId,
+                  isModified: editedDuringSave ? true : false,
+                  rawBytes: encoded.byteLength <= 2 * 1024 * 1024 ? encoded : undefined,
+                }
+              : t
+          )
+        );
+        addRecentFile(targetTitle);
+        return !editedDuringSave;
+      }
+
+      if (savedHandle) {
+        const file = await savedHandle.getFile();
 
         // S09: 書き込み完了後に最新バッファ版数を検証し、保存中に追加編集があれば未保存状態を維持
         const editedDuringSave = snapshotBuffer.getVersion() !== snapshotVersion;
@@ -3136,15 +3130,15 @@ export const App: React.FC = () => {
                   lineEnding: targetLineEnding,
                   hasBom: effectiveBom,
                   typeSettingId: nextTypeId,
-                  fileHandle: handle,
+                  fileHandle: savedHandle,
                   isModified: editedDuringSave ? true : false,
                   rawBytes: encoded.byteLength <= 2 * 1024 * 1024 ? encoded : undefined,
                 }
               : t
           )
         );
-        addRecentFile(file.name, handle);
-        void FileHandleStore.saveTabHandle(doc.id, handle);
+        addRecentFile(file.name, savedHandle);
+        void FileHandleStore.saveTabHandle(doc.id, savedHandle);
         return !editedDuringSave;
       }
       return false;

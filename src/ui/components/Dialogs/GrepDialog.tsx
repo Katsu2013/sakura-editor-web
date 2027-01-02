@@ -9,6 +9,7 @@ import {
 import { CharEncoding } from '../../../core/encoding/CharEncoding';
 import { MAX_GREP_FILE_SIZE_BYTES } from '../../../core/platform/FileLimits';
 import { PlatformService } from '../../../core/platform/PlatformService';
+import { writeFileHandleAtomically } from '../../../core/platform/SafeSavePipeline';
 
 export interface GrepExecuteParams {
   query: string;
@@ -329,9 +330,7 @@ export const GrepDialog: React.FC<GrepDialogProps> = ({
 
               // S10: UTF-16 BOM 無しファイルの BOM 有無を保持してエンコード
               const encoded = CharEncoding.encode(repRes.newText, decoded.encoding, { bom: decoded.hasBom });
-              const writable = await entry.createWritable();
-              await writable.write(encoded);
-              await writable.close();
+              await writeFileHandleAtomically(entry, encoded);
 
               summary.replacedCount += repRes.replacedCount;
               summary.modifiedFileCount++;
