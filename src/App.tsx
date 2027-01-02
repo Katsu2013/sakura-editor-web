@@ -89,6 +89,7 @@ import {
 import {
   saveAllWithEntryRouting,
   saveDocumentWithEntryRouting,
+  saveQuietWithEntryRouting,
 } from './core/platform/SaveEntryCoordinator';
 import { lineEndingLength, lineEndingToString, type CharacterEncoding, type LineEnding, type Position, type SelectionRange } from './core/buffer/types';
 import { BookmarkManager, BracketMatcher } from './core/navigation/BookmarkManager';
@@ -3327,18 +3328,66 @@ export const App: React.FC = () => {
       overwriteDirectly: (target) => saveDocument(target, false),
     });
 
-  // C38: すべて上書き保存（未取得文書は前面切替して SaveAsDialog を順に開き、途中保存済みは維持・キャンセル時は残りを中断）
+  // C38: すべて上書き保存（本家仕様互換: 保存先未確定の無題文書・読み取り専用文書はダイアログを開かずスキップし件数通知）
   const handleSaveAll = async () => {
     await saveAllWithEntryRouting(tabs, {
-      focusTab: (tabId) => setActiveTabId(tabId),
-      promptSaveAsDialog: (tab) => requestSaveAsDialogForDoc(tab),
       overwriteDirectly: (tab) => saveDocument(tab, false),
-      onInterrupted: (tab) => {
+      onInterrupted: (tab, res) => {
+        const skippedParts: string[] = [];
+        if (res.skippedUntitledTabIds.length > 0) {
+          skippedParts.push(`無題 ${res.skippedUntitledTabIds.length} 件スキップ`);
+        }
+        if (res.skippedReadOnlyTabIds.length > 0) {
+          skippedParts.push(`読み取り専用 ${res.skippedReadOnlyTabIds.length} 件スキップ`);
+        }
+        const suffix = skippedParts.length > 0 ? `（${skippedParts.join('、')}）` : '';
         showStatusNotification(
-          `「${tab.title}」の保存がキャンセルまたは未完了のため、すべて保存を中断しました（途中まで保存済みの文書は保持しています）。`
+          `「${tab.title}」の保存がキャンセルまたは未完了のため、すべて保存を中断しました${suffix}。`
+        );
+      },
+      onComplete: (res) => {
+        const skippedUntitled = res.skippedUntitledTabIds.length;
+        const skippedReadOnly = res.skippedReadOnlyTabIds.length;
+        if (skippedUntitled > 0 || skippedReadOnly > 0) {
+          const parts: string[] = [`保存済み ${res.savedTabIds.length} 件`];
+          if (skippedUntitled > 0) parts.push(`無題（保存先未確定）${skippedUntitled} 件をスキップ`);
+          if (skippedReadOnly > 0) parts.push(`読み取り専用 ${skippedReadOnly} 件をスキップ`);
+          showStatusNotification(
+            `すべて上書き保存: ${parts.join('、')}しました（本家仕様により無題文書ではダイアログを開きません）。`
+          );
+        }
+      },
+    });
+  };
+
+  // F_FILESAVE_QUIET / save-quiet: 静かに上書き保存（本家互換として無題・読み取り専用文書はダイアログを開かずスキップして通知）
+  const handleSaveQuiet = async () => {
+    await saveQuietWithEntryRouting(currentDoc, {
+      overwriteDirectly: (target) => saveDocument(target, false),
+      onSkippedUntitled: (doc) => {
+        showStatusNotification(
+          `「${doc.title}」は保存先未確定（無題）のため、静かに上書き保存をスキップしました（ダイアログは開きません）。`
+        );
+      },
+      onSkippedReadOnly: (doc) => {
+        showStatusNotification(
+          `「${doc.title}」はビューモード（読み取り専用）のため、静かに上書き保存をスキップしました。`
         );
       },
     });
+  };
+
+  // transient activation 失効時の再試行ダイアログを閉じる共通キャンセル処理
+  const handleCancelPendingPickerRetry = () => {
+    const retry = pendingPickerRetryState;
+    setPendingPickerRetryState(null);
+    lastSaveAbortedByActivationRef.current = false;
+    if (retry && !retry.exportOnly) {
+      resolvePendingSaveAs(false);
+    } else if (!retry && pendingSaveAsResolveRef.current) {
+      resolvePendingSaveAs(false);
+    }
+    restoreEditorFocus();
   };
 
   // 行インデント (字下げ)
@@ -6214,7 +6263,7 @@ export const App: React.FC = () => {
       case 'save-as':
       case 'file-save-as': handleSave(true); break;
       case 'save-all': handleSaveAll(); break;
-      case 'save-quiet': handleSave(false); break;
+      case 'save-quiet': void handleSaveQuiet(); break;
       case 'save-close': {
         const targetTabId = currentDoc.id;
         void saveDocWithUnifiedRouting(currentDoc).then((ok) => {
@@ -7746,10 +7795,16 @@ export const App: React.FC = () => {
         if (isSearchOpen) { setIsSearchOpen(false); restoreEditorFocus(); break; }
         if (isGrepOpen) { setIsGrepOpen(false); restoreEditorFocus(); break; }
         if (isEncodingOpen) { setIsEncodingOpen(false); restoreEditorFocus(); break; }
+        if (pendingPickerRetryState) {
+          handleCancelPendingPickerRetry();
+          break;
+        }
         if (isSaveAsOpen) {
           setIsSaveAsOpen(false);
           setPutFileDialogState(null);
           setSaveAsTargetDoc(null);
+          setPendingPickerRetryState(null);
+          lastSaveAbortedByActivationRef.current = false;
           resolvePendingSaveAs(false);
           restoreEditorFocus();
           break;
@@ -9849,6 +9904,11 @@ export const App: React.FC = () => {
           setIsFontOpen(false);
           setIsEncodingOpen(false);
           setIsSaveAsOpen(false);
+          setPutFileDialogState(null);
+          setSaveAsTargetDoc(null);
+          setPendingPickerRetryState(null);
+          lastSaveAbortedByActivationRef.current = false;
+          resolvePendingSaveAs(false);
           setIsDiffOpen(false);
           setIsJumpOpen(false);
           setIsNumberingOpen(false);
@@ -10396,7 +10456,16 @@ export const App: React.FC = () => {
 
       <DialogErrorBoundary
         onReset={() => {
-          setSaveConfirmState(null);
+          setSaveConfirmState((prev) => {
+            prev?.onCancel();
+            return null;
+          });
+          setIsSaveAsOpen(false);
+          setPutFileDialogState(null);
+          setSaveAsTargetDoc(null);
+          setPendingPickerRetryState(null);
+          lastSaveAbortedByActivationRef.current = false;
+          resolvePendingSaveAs(false);
           setIsRecoveryOpen(false);
           restoreEditorFocus();
         }}
@@ -10650,13 +10719,16 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* 経路 B transient activation 失効時の再試行モーダル（ユーザー操作起点で準備済みバイトを即時保存） */}
+      {/* 経路 B transient activation 失効時の再試行モーダル（背景クリック・Esc・×・キャンセルすべて共通終了処理） */}
       {pendingPickerRetryState && (
         <div
           className="sakura-dialog-overlay"
-          onClick={() => {
-            setPendingPickerRetryState(null);
-            restoreEditorFocus();
+          onClick={handleCancelPendingPickerRetry}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              handleCancelPendingPickerRetry();
+            }
           }}
         >
           <div
@@ -10668,6 +10740,14 @@ export const App: React.FC = () => {
           >
             <div className="sakura-dialog-titlebar">
               <span>保存ダイアログの再試行</span>
+              <span
+                role="button"
+                aria-label="閉じる"
+                style={{ cursor: 'pointer', padding: '0 4px' }}
+                onClick={handleCancelPendingPickerRetry}
+              >
+                ✕
+              </span>
             </div>
             <div className="sakura-dialog-body" style={{ fontSize: '12px', lineHeight: '1.5' }}>
               <div style={{ marginBottom: '12px' }}>{pendingPickerRetryState.message}</div>
@@ -10710,14 +10790,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="sakura-dialog-btn"
-                  onClick={() => {
-                    const retry = pendingPickerRetryState;
-                    setPendingPickerRetryState(null);
-                    if (!retry.exportOnly) {
-                      resolvePendingSaveAs(false);
-                    }
-                    restoreEditorFocus();
-                  }}
+                  onClick={handleCancelPendingPickerRetry}
                 >
                   キャンセル
                 </button>

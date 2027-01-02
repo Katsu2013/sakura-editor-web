@@ -1,15 +1,18 @@
 /**
  * 保存入口の統一コーディネーター
  *
- * 保存先ハンドル（fileHandle）未取得の文書の初回保存は、
- * すべての入口から共通の SaveAsDialog（経路 A 主経路＋経路 B フォールバック）へ誘導する。
- * ハンドル取得済み文書の通常上書き保存のみダイアログなしで直接保存する。
+ * - 個別文書の初回保存（Ctrl+S、上書き保存、保存して閉じる、タブを閉じる保存確認、マクロ FileSave 等）:
+ *   保存先ハンドル（fileHandle）未取得の場合は共通の SaveAsDialog（経路 A 主経路＋経路 B フォールバック）へ誘導する。
+ * - 「すべて上書き保存」（FileSaveAll / save-all）および「静かに上書き保存」（F_FILESAVE_QUIET / save-quiet）:
+ *   本家仕様互換として保存先未確定（fileHandle 未取得／無題）の文書はスキップし、ダイアログを開かずに通知する。
+ * - ハンドル取得済み文書の通常上書き保存はダイアログなしで直接保存する（writeFileHandleAtomically）。
  */
 
 export interface SaveTargetLike {
   id: string;
   title: string;
   isModified: boolean;
+  isReadOnly?: boolean;
   fileHandle?: unknown;
 }
 
@@ -41,38 +44,115 @@ export async function saveDocumentWithEntryRouting<T extends SaveTargetLike>(
   return deps.overwriteDirectly(doc);
 }
 
+export interface SaveQuietResult {
+  saved: boolean;
+  skippedUntitled: boolean;
+  skippedReadOnly: boolean;
+}
+
+/**
+ * 「静かに上書き保存」（F_FILESAVE_QUIET / save-quiet）。
+ * 保存先未確定（fileHandle 未取得／無題）またはビューモード（読み取り専用）の文書は
+ * 保存ダイアログを開かずにスキップして通知する。
+ * 取得済み文書の安全確認（欠落検知・バックアップ・保存時マクロ）は省略しない。
+ */
+export async function saveQuietWithEntryRouting<T extends SaveTargetLike>(
+  doc: T,
+  deps: {
+    overwriteDirectly: (doc: T) => Promise<boolean>;
+    onSkippedUntitled?: (doc: T) => void;
+    onSkippedReadOnly?: (doc: T) => void;
+  }
+): Promise<SaveQuietResult> {
+  if (requiresSaveAsDialog(doc)) {
+    deps.onSkippedUntitled?.(doc);
+    return { saved: false, skippedUntitled: true, skippedReadOnly: false };
+  }
+  if (doc.isReadOnly) {
+    deps.onSkippedReadOnly?.(doc);
+    return { saved: false, skippedUntitled: false, skippedReadOnly: true };
+  }
+  const saved = await deps.overwriteDirectly(doc);
+  return { saved, skippedUntitled: false, skippedReadOnly: false };
+}
+
 export interface SaveAllResult {
   completed: boolean;
   savedTabIds: string[];
+  skippedUntitledTabIds: string[];
+  skippedReadOnlyTabIds: string[];
   stoppedAtTabId?: string;
   stoppedAtTitle?: string;
 }
 
 /**
- * 「すべて上書き保存」の入口。
- * タブ順に未保存文書を処理し、ハンドル未取得文書は前面切替して SaveAsDialog を順に開く。
- * 途中まで保存済みの文書はそのまま確定させ、キャンセルまたは失敗した文書で中断して残りは未保存のまま維持する。
+ * 「すべて上書き保存」（FileSaveAll / save-all）。
+ * 本家仕様に合わせ、保存先未確定（fileHandle 未取得／無題）およびビューモード（読み取り専用）の文書は
+ * 保存ダイアログを開かずにスキップし、完了時にスキップ件数を通知する。
  */
 export async function saveAllWithEntryRouting<T extends SaveTargetLike>(
   tabs: T[],
-  deps: SaveEntryDeps<T> & {
-    onInterrupted?: (doc: T) => void;
+  deps: {
+    overwriteDirectly: (doc: T) => Promise<boolean>;
+    onInterrupted?: (doc: T, result: SaveAllResult) => void;
+    onComplete?: (result: SaveAllResult) => void;
   }
 ): Promise<SaveAllResult> {
   const savedTabIds: string[] = [];
+  const skippedUntitledTabIds: string[] = [];
+  const skippedReadOnlyTabIds: string[] = [];
+
   for (const tab of tabs) {
     if (!tab.isModified) continue;
-    const ok = await saveDocumentWithEntryRouting(tab, deps);
+    if (requiresSaveAsDialog(tab)) {
+      skippedUntitledTabIds.push(tab.id);
+      continue;
+    }
+    if (tab.isReadOnly) {
+      skippedReadOnlyTabIds.push(tab.id);
+      continue;
+    }
+    const ok = await deps.overwriteDirectly(tab);
     if (!ok) {
-      deps.onInterrupted?.(tab);
-      return {
+      const partial: SaveAllResult = {
         completed: false,
         savedTabIds,
+        skippedUntitledTabIds,
+        skippedReadOnlyTabIds,
         stoppedAtTabId: tab.id,
         stoppedAtTitle: tab.title,
       };
+      deps.onInterrupted?.(tab, partial);
+      return partial;
     }
     savedTabIds.push(tab.id);
   }
-  return { completed: true, savedTabIds };
+
+  const finalResult: SaveAllResult = {
+    completed: true,
+    savedTabIds,
+    skippedUntitledTabIds,
+    skippedReadOnlyTabIds,
+  };
+  deps.onComplete?.(finalResult);
+  return finalResult;
+}
+
+/**
+ * 保存待ち Promise（pendingSaveAsResolveRef）の安全な終了処理。
+ * 背景クリック・Esc・×・キャンセルの全経路から共通で呼び出し、二重解決や未解決ロックを防ぐ。
+ */
+export function createPendingSaveResolver() {
+  let pending: ((ok: boolean) => void) | null = null;
+  return {
+    isPending: () => pending !== null,
+    begin: (resolve: (ok: boolean) => void) => {
+      pending = resolve;
+    },
+    resolve: (ok: boolean) => {
+      const fn = pending;
+      pending = null;
+      if (fn) fn(ok);
+    },
+  };
 }
