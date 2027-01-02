@@ -1,5 +1,7 @@
 # 🌸 Sakura Editor Web (非公式 Web クローン / Unofficial)
 
+🌐 **公開URL**: <https://katsu2013.github.io/sakura-editor-web/>（無料・インストール不要）
+
 > [!NOTE]
 > **非公式プロジェクトについて:** 本アプリケーションは、Windows向けテキストエディタ「サクラエディタ（Sakura Editor / 参考バージョン 2.4.3.7173）」の操作性やクラシックUIを参考に、React 19 + TypeScript + HTML5 Canvas でゼロから独立実装した**非公式のWebクローン**です。本家サクラエディタ開発プロジェクト（Sakura-Editor Project）とは無関係であり、本家のソースコード・バイナリ・画像資産は含まれていません。
 

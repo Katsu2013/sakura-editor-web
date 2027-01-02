@@ -1066,7 +1066,7 @@ export const App: React.FC = () => {
     const fmt = titleFormatRaw;
     const encLabel = CharEncoding.getEncodingLabel(currentDoc.encoding);
     if (!fmt || fmt === DEFAULT_COMMON_SETTINGS.window.activeTitleFormat || fmt.startsWith('${w?{h?')) {
-      return `${currentDoc.title}${currentDoc.isModified ? ' (更新)' : ''} - サクラエディタ 2.4.3.7173${
+      return `${currentDoc.title}${currentDoc.isModified ? ' (更新)' : ''} - サクラエディタ Web (非公式) 2.4.3.7173${
         currentDoc.isReadOnly ? ' (ビューモード)' : ''
       } - [${encLabel}]`;
     }
